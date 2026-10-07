@@ -159,7 +159,7 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 	}
 
 	st := *run.Adaptive
-	if err := adaptive.ApplyVerificationResult(&st, rec, now); err != nil {
+	if err := adaptive.ApplyVerificationResult(&st, rec); err != nil {
 		return app.Failf("apply verification: %v", err)
 	}
 	run.Adaptive = &st

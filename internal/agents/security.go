@@ -29,9 +29,7 @@ func denyBody(runtime, reason string) []byte {
 		}}
 	case CursorName:
 		value = map[string]any{"permission": "deny", "user_message": reason}
-	case AntigravityName:
-		value = map[string]any{"decision": "deny", "reason": reason}
-	default:
+	default: // Antigravity and OpenCode
 		value = map[string]any{"decision": "deny", "reason": reason}
 	}
 	body, _ := json.Marshal(value)

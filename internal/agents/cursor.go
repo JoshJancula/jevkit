@@ -161,7 +161,7 @@ func (c *Cursor) HandlePostTool(ctx context.Context, req Request) (Response, err
 	if strings.EqualFold(event, "afterShellExecution") {
 		return passthrough, nil
 	}
-	if event != "" && !strings.EqualFold(event, "postToolUse") && event != "PostToolUse" {
+	if event != "" && !strings.EqualFold(event, "postToolUse") {
 		return passthrough, nil
 	}
 
@@ -188,12 +188,10 @@ func (c *Cursor) HandlePostTool(ctx context.Context, req Request) (Response, err
 		return passthrough, nil
 	}
 
-	switch {
-	case isCursorMCPTool(tool):
-		return c.compactMCPResult(ctx, passthrough, payload)
-	default:
+	if !isCursorMCPTool(tool) {
 		return passthrough, nil
 	}
+	return c.compactMCPResult(ctx, passthrough, payload)
 }
 
 func (c *Cursor) HandleStop(ctx context.Context, req Request) (Response, error) {
@@ -278,10 +276,8 @@ type cursorPostPayload struct {
 }
 
 func isCursorMCPTool(name string) bool {
-	n := strings.TrimSpace(name)
-	return strings.HasPrefix(n, "MCP:") ||
-		strings.HasPrefix(n, "mcp__") ||
-		strings.HasPrefix(strings.ToLower(n), "mcp:")
+	n := strings.ToLower(strings.TrimSpace(name))
+	return strings.HasPrefix(n, "mcp:") || strings.HasPrefix(n, "mcp__")
 }
 
 // extractCursorToolOutput pulls the model-visible text from a Cursor

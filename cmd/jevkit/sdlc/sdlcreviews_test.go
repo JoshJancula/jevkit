@@ -120,7 +120,7 @@ func seedAssessingRun(t *testing.T, a *App, runID string, quorum, maxConcurrent 
 		Receipts: []adaptive.CheckReceipt{{
 			CheckID: "ok", Passed: true, CandidateFingerprint: "diff", WorktreeIdentity: "wt",
 		}},
-	}, a.Clock()); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	store := ledger.Open(a.SDLCRunsDir(), runID)

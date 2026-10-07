@@ -486,7 +486,7 @@ func TestSDLCConcurrentAssessmentsDoNotOverwriteEachOther(t *testing.T) {
 		Receipts: []adaptive.CheckReceipt{{
 			CheckID: "ok", Passed: true, CandidateFingerprint: "diff", WorktreeIdentity: "wt",
 		}},
-	}, a.Clock()); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"a", "b"} {

@@ -3,7 +3,6 @@ package adaptive
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/JoshJancula/jevkit/internal/textutil"
 )
@@ -151,7 +150,7 @@ func FormatReceiptsForAssessor(receipts []CheckReceipt, candidateFingerprint str
 // revision/run budgets remain; exhaustion pauses with a recovery message.
 // Assessors are assigned only after a successful verification for the same
 // candidate (stage becomes assessing).
-func ApplyVerificationResult(st *State, rec VerificationRecord, now time.Time) error {
+func ApplyVerificationResult(st *State, rec VerificationRecord) error {
 	if st == nil {
 		return fmt.Errorf("adaptive: nil state")
 	}
@@ -185,13 +184,11 @@ func ApplyVerificationResult(st *State, rec VerificationRecord, now time.Time) e
 		}
 		st.Stage = Implementing
 		st.PendingReason = reason
-		_ = now
 		return nil
 	}
 	st.Stage = Assessing
 	st.PendingReason = ""
 	st.Outcome = ""
-	_ = now
 	return nil
 }
 

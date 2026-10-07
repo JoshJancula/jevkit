@@ -24,7 +24,6 @@ type fanoutReservation struct {
 	id         string
 	assignment adaptive.Assignment
 	workspace  string
-	mode       string
 	agent      enrollment.Agent
 }
 
@@ -354,7 +353,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 			}
 			return true, app.Failf("reserve %s: %v", id, err)
 		}
-		reserved = append(reserved, fanoutReservation{id: id, assignment: assignment, workspace: workspace, mode: decision.Mode, agent: choice.Agent})
+		reserved = append(reserved, fanoutReservation{id: id, assignment: assignment, workspace: workspace, agent: choice.Agent})
 		a.Outf("  fan-out %s: %s via %s (%s)\n", id, choice.Agent.ID, choice.Agent.Runtime, decision.Mode)
 		run, _ = store.ReadRun()
 	}
@@ -370,7 +369,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errCh <- a.runFanoutSubtask(ctx, runID, store, r.id, r.assignment, r.agent, r.workspace, r.mode)
+			errCh <- a.runFanoutSubtask(ctx, runID, store, r.id, r.assignment, r.agent, r.workspace)
 		}()
 	}
 	wg.Wait()
@@ -410,7 +409,7 @@ func fanoutHasWritable(reserved []fanoutReservation) bool {
 	return false
 }
 
-func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.Store, subtaskID string, assignment adaptive.Assignment, agent enrollment.Agent, workspace, mode string) error {
+func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.Store, subtaskID string, assignment adaptive.Assignment, agent enrollment.Agent, workspace string) error {
 	now := a.Clock()
 	_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		return s.MarkRunning(subtaskID, os.Getpid(), now)
@@ -530,7 +529,6 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 		return err
 	}
 	_ = a.completeFanout(store, subtaskID, assignment, status, result, usage)
-	_ = mode
 	return nil
 }
 

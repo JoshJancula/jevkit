@@ -192,7 +192,7 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 				Status: adaptive.VerificationStatusPassed, AllPassed: true,
 				Receipts:             append([]adaptive.CheckReceipt(nil), st.CheckReceipts...),
 				CandidateFingerprint: st.DiffRevision,
-			}, a.Clock()); err != nil {
+			}); err != nil {
 				return nil, app.Failf("apply cached verification: %v", err)
 			}
 			run.Adaptive = &st
