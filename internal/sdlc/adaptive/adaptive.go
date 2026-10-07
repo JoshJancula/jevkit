@@ -469,7 +469,7 @@ func (s *State) apply(r Result) error {
 			}
 			s.RevisionCount++
 			if !s.TreeBudget && s.RevisionCount > s.MaxRevisions {
-				s.Stage, s.Outcome = Paused, "revision-budget-exhausted"
+				s.Pause("revision-budget-exhausted")
 				return nil
 			}
 			s.DiffRevision, s.Stage = r.Revision, Verifying

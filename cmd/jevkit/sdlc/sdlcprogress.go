@@ -113,7 +113,7 @@ func (a *App) progressEvent(p *sdlcProgress, root, run ledger.Run, event ledger.
 		}
 		_, _ = fmt.Fprintf(p.out, "%s%s: %s  %s\n", indent, run.Workflow, a.Styled(p.out, app.ANSICyan, label), progressElapsed(run.CreatedAt, event.At))
 		if run.RunID == p.root && root.Adaptive != nil {
-			if b, err := a.budgetView(root, mustPolicy(a)); err == nil {
+			if b, err := a.budgetView(root, a.policyOrDefault()); err == nil {
 				_, _ = fmt.Fprintf(p.out, "%s  left: %d assignments | %d revisions | %d children | %s active\n", indent, max(0, b.Limits.Assignments-b.Usage.Assignments), max(0, b.Limits.Revisions-b.Usage.Revisions-b.ReservedRevisions()), max(0, b.Limits.Children-b.Usage.Children), time.Duration((b.Limits.Seconds-b.Usage.Seconds)*float64(time.Second)).Round(time.Second))
 				if adaptive.BudgetPause(root.Adaptive.Outcome) {
 					_, _ = fmt.Fprintln(p.out, a.budgetCommand(root, b))

@@ -40,24 +40,6 @@ func (a *App) sdlcRunTreeQuotaBytes() int64 {
 	return defaultSDLCRunTreeQuotaBytes
 }
 
-// sdlcRunTreeRoot walks ParentRunID links up from runID to its topmost
-// ancestor, so run-tree quota accounting covers a whole delegated tree
-// (planner/implementer/assessor/specialist and every child run), not just
-// the one run currently being driven.
-func (a *App) sdlcRunTreeRoot(runID string) (string, error) {
-	id := runID
-	for {
-		r, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
-		if err != nil {
-			return "", err
-		}
-		if r.ParentRunID == "" {
-			return id, nil
-		}
-		id = r.ParentRunID
-	}
-}
-
 // sdlcQuotaCheck refuses to start another invocation once either the run
 // tree containing runID, or total saved SDLC state, has reached its quota.
 // It never deletes or truncates anything on its own; the returned error
@@ -65,10 +47,14 @@ func (a *App) sdlcRunTreeRoot(runID string) (string, error) {
 // a human can run to free space before retrying — never a claim that older
 // runs were silently removed.
 func (a *App) sdlcQuotaCheck(runID string) error {
-	root, err := a.sdlcRunTreeRoot(runID)
+	run, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	if err == nil {
+		run, err = a.rootRun(run)
+	}
 	if err != nil {
 		return fmt.Errorf("resolve run tree root: %w", err)
 	}
+	root := run.RunID
 	treeRuns, err := a.sdlcTree(root)
 	if err != nil {
 		return fmt.Errorf("size run tree: %w", err)

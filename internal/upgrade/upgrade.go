@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/JoshJancula/jevkit/internal/fsutil"
 )
@@ -38,20 +39,50 @@ func (c Client) Latest() (Release, error) {
 	err := c.getJSON(c.BaseURL+"/releases/latest", &r)
 	return r, err
 }
-func (c Client) getJSON(url string, into any) error {
-	h := c.HTTP
-	if h == nil {
-		h = http.DefaultClient
+
+// Download caps keep a misbehaving server from exhausting memory.
+const (
+	maxArchiveBytes  = 256 << 20
+	maxChecksumBytes = 1 << 20
+	maxMetadataBytes = 4 << 20
+)
+
+// defaultHTTP bounds a stalled transfer, unlike http.DefaultClient.
+var defaultHTTP = &http.Client{Timeout: 5 * time.Minute}
+
+func (c Client) client() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
 	}
-	resp, err := h.Get(url)
+	return defaultHTTP
+}
+
+// fetch GETs url and reads at most limit bytes of a 200 response.
+func (c Client) fetch(url string, limit int64) ([]byte, error) {
+	resp, err := c.client().Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("release server: GET %s: %s", url, resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("release server: %s is larger than %d bytes", url, limit)
+	}
+	return b, nil
+}
+
+func (c Client) getJSON(url string, into any) error {
+	b, err := c.fetch(url, maxMetadataBytes)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("release server: %s", resp.Status)
-	}
-	return json.NewDecoder(resp.Body).Decode(into)
+	return json.Unmarshal(b, into)
 }
 func (c Client) os() string {
 	if c.GOOS != "" {
@@ -69,9 +100,6 @@ func (c Client) arch() string {
 func (c Client) Download(r Release, dest string) error {
 	osn := c.os()
 	arch := c.arch()
-	if osn == "windows" {
-		osn = "windows"
-	}
 	ext := "tar.gz"
 	if osn == "windows" {
 		ext = "zip"
@@ -89,25 +117,11 @@ func (c Client) Download(r Release, dest string) error {
 	if archive == "" || checks == "" {
 		return fmt.Errorf("release is missing %s or checksums.txt", name)
 	}
-	h := c.HTTP
-	if h == nil {
-		h = http.DefaultClient
-	}
-	resp, err := h.Get(archive)
+	b, err := c.fetch(archive, maxArchiveBytes)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-	sumResp, err := h.Get(checks)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = sumResp.Body.Close() }()
-	sums, err := io.ReadAll(sumResp.Body)
+	sums, err := c.fetch(checks, maxChecksumBytes)
 	if err != nil {
 		return err
 	}

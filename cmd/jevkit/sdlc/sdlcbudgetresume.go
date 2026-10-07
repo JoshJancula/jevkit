@@ -26,7 +26,11 @@ func (a *App) extendBudget(id string, add ledger.Allowances, timeout time.Durati
 	if err != nil {
 		return err
 	}
-	b, err := a.updateBudget(run, mustPolicy(a), func(b *ledger.Budget) error {
+	pol, perr := a.policy()
+	if perr != nil {
+		return perr
+	}
+	b, err := a.updateBudget(run, pol, func(b *ledger.Budget) error {
 		if add != (ledger.Allowances{}) {
 			if err := b.Extend(id, action, add, a.Clock()); err != nil {
 				return err
@@ -121,7 +125,11 @@ func (a *App) continueBudgetTree(id string, retry bool) error {
 			if run.StageFlow != nil && run.StageFlow.PendingAnswer != "" {
 				kind = "step"
 			}
-			if err := a.budgetGate(&run, mustPolicy(a), kind); err != nil {
+			pol, perr := a.policy()
+			if perr != nil {
+				return perr
+			}
+			if err := a.budgetGate(&run, pol, kind); err != nil {
 				return err
 			}
 			run.Adaptive.Stage, run.Adaptive.Outcome = phase, ""
@@ -146,7 +154,7 @@ func (a *App) budgetDescription(run ledger.Run) string {
 	if run.Adaptive == nil {
 		return ""
 	}
-	b, err := a.budgetView(run, mustPolicy(a))
+	b, err := a.budgetView(run, a.policyOrDefault())
 	if err != nil {
 		return "Budget unavailable: " + err.Error()
 	}
@@ -170,7 +178,7 @@ func (a *App) sdlcRecoveryNext(run ledger.Run, id string) string {
 	if run.Adaptive != nil {
 		if adaptive.BudgetPause(run.Adaptive.Outcome) || run.Adaptive.Outcome == "automatic-child-paused" {
 			run = a.budgetRecoveryRun(run)
-			b, err := a.budgetView(run, mustPolicy(a))
+			b, err := a.budgetView(run, a.policyOrDefault())
 			if err == nil {
 				return a.budgetDescription(run) + "\n" + a.budgetCommand(run, b)
 			}
@@ -194,7 +202,7 @@ func (a *App) askBudgetExtension(ctx context.Context, id string) (bool, error) {
 	}
 	run = a.budgetRecoveryRun(run)
 	id = run.RunID
-	b, err := a.budgetView(run, mustPolicy(a))
+	b, err := a.budgetView(run, a.policyOrDefault())
 	if err != nil {
 		return false, err
 	}

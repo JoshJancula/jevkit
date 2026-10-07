@@ -73,7 +73,7 @@ func (o *OpenCode) HandlePostTool(ctx context.Context, req Request) (Response, e
 	if json.Unmarshal(req.Raw, &payload) != nil || !isShellTool(payload.Input.Tool) {
 		return pass, nil
 	}
-	pointer, _ := storeRawResult(o.StateDir, OpenCodeName, payload.Output.Output)
+	pointer, _ := StoreRawResult(o.StateDir, OpenCodeName, payload.Output.Output)
 	exit, authoritative := 0, false
 	if payload.Output.Status == "completed" {
 		authoritative = true
@@ -81,7 +81,7 @@ func (o *OpenCode) HandlePostTool(ctx context.Context, req Request) (Response, e
 	if payload.Output.Status == "error" {
 		exit, authoritative = 1, true
 	}
-	_, result := compact.JevCompact(payload.Input.Args.Command, payload.Output.Output, "", exit, o.Asker, compact.JevOptions{Enabled: true, Shadow: o.shadow(), ThresholdBytes: o.ThresholdBytes, StateDir: o.StateDir, RawPointer: pointer, AuthoritativeExit: authoritative, Policy: o.Policy, Runtime: OpenCodeName})
+	_, result := compact.JevCompact(ctx, payload.Input.Args.Command, payload.Output.Output, "", exit, o.Asker, compact.JevOptions{Enabled: true, Shadow: o.shadow(), ThresholdBytes: o.ThresholdBytes, StateDir: o.StateDir, RawPointer: pointer, AuthoritativeExit: authoritative, Policy: o.Policy, Runtime: OpenCodeName})
 	if !result.Compacted || result.Stdout == "" || o.shadow() {
 		return pass, nil
 	}

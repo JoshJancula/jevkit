@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/security"
 	securityconfig "github.com/JoshJancula/jevkit/internal/security/config"
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // MaxVerificationLogBytes caps each check's stored stdout+stderr locally.
@@ -56,18 +56,16 @@ type VerifyResult struct {
 // This is the candidate's actual worktree identity, distinct from patch.diff's
 // bounded report hash. When the workspace is not a Git worktree, a stable
 // nogit fingerprint of the resolved path is returned so verification can still
-// bind receipts (mutation detection is unavailable without Git).
+// bind receipts (mutation detection is unavailable without Git). A Git failure
+// inside a worktree is an error: a fallback identity there would read as the
+// candidate changing.
 func CaptureWorktreeIdentity(ctx context.Context, workspace string) (string, error) {
 	snap, err := newWorkspaceSnapshot(ctx, workspace)
 	if err != nil {
 		return nogitWorktreeIdentity(workspace), nil
 	}
 	defer snap.close()
-	id, err := snap.capture(ctx)
-	if err != nil {
-		return nogitWorktreeIdentity(workspace), nil
-	}
-	return id, nil
+	return snap.capture(ctx)
 }
 
 func nogitWorktreeIdentity(workspace string) string {
@@ -75,8 +73,7 @@ func nogitWorktreeIdentity(workspace string) string {
 	if err != nil {
 		abs = workspace
 	}
-	sum := sha256.Sum256([]byte("nogit\x00" + abs))
-	return "nogit:" + fmt.Sprintf("%x", sum[:16])
+	return "nogit:" + textutil.SHA256Hex([]byte("nogit\x00" + abs))[:32]
 }
 
 // RunVerification executes authorized argv checks against the exact candidate
@@ -165,21 +162,6 @@ func RunVerification(ctx context.Context, req VerifyRequest) (VerifyResult, erro
 			continue
 		}
 
-		before := worktreeID
-		if len(rec.Receipts) > 0 {
-			before, err = capture(ctx, req.Workspace)
-			if err != nil {
-				return VerifyResult{}, fmt.Errorf("worker: capture worktree before %q: %w", id, err)
-			}
-			if before != worktreeID {
-				rec.Invalidated = true
-				allPassed = false
-				rec.Status = adaptive.VerificationStatusInvalidated
-				rec.Summary = "candidate changed before check " + id
-				break
-			}
-		}
-
 		timeout := time.Duration(c.TimeoutSeconds) * time.Second
 		result, runErr := runArgv(ctx, security.ArgvRequest{
 			Argv:             append([]string(nil), c.Argv...),
@@ -243,7 +225,7 @@ func RunVerification(ctx context.Context, req VerifyRequest) (VerifyResult, erro
 		if capErr != nil {
 			return VerifyResult{}, fmt.Errorf("worker: capture worktree after %q: %w", id, capErr)
 		}
-		if after != before {
+		if after != worktreeID {
 			receipt.Passed = false
 			receipt.Invalidated = true
 			receipt.Detail = "verification command changed the candidate worktree"
@@ -314,23 +296,15 @@ func manualReceipt(c adaptive.Check, req VerifyRequest, worktreeID, at string) a
 }
 
 func commandIdentity(argv []string) string {
-	raw, err := json.Marshal(argv)
-	if err != nil {
-		sum := sha256.Sum256([]byte(strings.Join(argv, "\x00")))
-		return fmt.Sprintf("%x", sum[:])
-	}
-	sum := sha256.Sum256(raw)
-	return fmt.Sprintf("%x", sum[:])
+	raw, _ := json.Marshal(argv) // a []string always marshals
+	return textutil.SHA256Hex(raw)
 }
 
 func writeVerificationLog(logDir, prefix, checkID string, argv []string, result security.ArgvResult, at string, req VerifyRequest) (relPath, digest string, err error) {
-	relPath = filepath.ToSlash(filepath.Join(prefix, checkID+".log"))
-	payload := append(append([]byte{}, result.Stdout...), result.Stderr...)
-	sum := sha256.Sum256(payload)
-	digest = fmt.Sprintf("%x", sum[:])
 	if logDir == "" {
-		return relPath, digest, nil
+		return "", "", nil
 	}
+	relPath = filepath.ToSlash(filepath.Join(prefix, checkID+".log"))
 	safe := filepath.Base(checkID)
 	if safe != checkID || strings.ContainsAny(checkID, `/\\`) {
 		return "", "", fmt.Errorf("worker: invalid check id %q", checkID)
@@ -367,6 +341,5 @@ func writeVerificationLog(logDir, prefix, checkID string, argv []string, result 
 	if err := os.WriteFile(filepath.Join(logDir, safe+".log"), data, 0o600); err != nil {
 		return "", "", fmt.Errorf("worker: write verification log: %w", err)
 	}
-	sum = sha256.Sum256(data)
-	return relPath, fmt.Sprintf("%x", sum[:]), nil
+	return relPath, textutil.SHA256Hex(data), nil
 }

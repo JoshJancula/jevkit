@@ -43,6 +43,10 @@ const (
 // emptyPassthrough is the framework fallback when no agent is available.
 var emptyPassthrough = []byte("{}")
 
+// maxHookInput caps a hook payload. Anything larger fails open: the hook
+// passes the tool call through untouched rather than buffering it.
+const maxHookInput = 64 << 20
+
 // Run reads a JSON hook payload from in, dispatches to agent for event, writes
 // the response JSON to out, and returns the process exit code. It always fails
 // open: panics, timeouts, garbage stdin, version mismatches, and unknown
@@ -60,8 +64,8 @@ func Run(ctx context.Context, agent Agent, event Event, in io.Reader, out io.Wri
 	}
 	passthrough := safePassthrough(agent, event)
 
-	raw, err := io.ReadAll(in)
-	if err != nil {
+	raw, err := io.ReadAll(io.LimitReader(in, maxHookInput+1))
+	if err != nil || len(raw) > maxHookInput {
 		return failOpen(out, passthrough, opts, name, event, OutcomeGarbage, start, "")
 	}
 	raw = bytes.TrimSpace(raw)

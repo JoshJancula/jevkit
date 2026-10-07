@@ -51,11 +51,10 @@ func (GitWorktreeCreator) Create(ctx context.Context, repoRoot, baseRev, dest st
 	}
 	rev := strings.TrimSpace(baseRev)
 	if rev == "" {
-		out, err := exec.CommandContext(ctx, "git", "rev-parse", "HEAD").CombinedOutput()
-		if err != nil {
-			return IsolatedWorkspace{}, fmt.Errorf("worker: resolve HEAD: %w (%s)", err, strings.TrimSpace(string(out)))
+		var err error
+		if rev, err = ResolveSourceRevision(ctx, repoRoot); err != nil {
+			return IsolatedWorkspace{}, err
 		}
-		rev = strings.TrimSpace(string(out))
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return IsolatedWorkspace{}, err

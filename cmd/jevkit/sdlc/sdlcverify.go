@@ -35,7 +35,11 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 		return false, nil
 	}
 
-	if err := a.budgetGate(run, mustPolicy(a), "work"); err != nil {
+	pol, perr := a.policy()
+	if perr != nil {
+		return false, perr
+	}
+	if err := a.budgetGate(run, pol, "work"); err != nil {
 		return false, err
 	}
 	stop, err := a.budgetActivity(ctx, *run, run.RunID+"/verification")

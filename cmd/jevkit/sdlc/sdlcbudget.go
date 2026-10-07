@@ -297,7 +297,11 @@ func syncTreeUsage(run *ledger.Run, b ledger.Budget) {
 }
 
 func (a *App) completeBudget(run *ledger.Run, id string, changed bool, cost float64) error {
-	b, err := a.updateBudget(*run, mustPolicy(a), func(b *ledger.Budget) error { return b.Complete(id, changed, cost) })
+	pol, perr := a.policy()
+	if perr != nil {
+		return perr
+	}
+	b, err := a.updateBudget(*run, pol, func(b *ledger.Budget) error { return b.Complete(id, changed, cost) })
 	if err == nil {
 		syncTreeUsage(run, b)
 	}
@@ -307,7 +311,11 @@ func (a *App) completeBudget(run *ledger.Run, id string, changed bool, cost floa
 // A driver owns a short heartbeat lease; a crashed driver cannot charge all
 // subsequent offline time. Independent invocations share the same clock union.
 func (a *App) budgetActivity(ctx context.Context, run ledger.Run, id string) (func(), error) {
-	p := mustPolicy(a)
+	pol, perr := a.policy()
+	if perr != nil {
+		return nil, perr
+	}
+	p := pol
 	owner := fmt.Sprintf("%d/%d", os.Getpid(), time.Now().UnixNano())
 	beat := func() error {
 		_, err := a.updateOwnedBudget(run, p, id, owner, func(b *ledger.Budget) error {

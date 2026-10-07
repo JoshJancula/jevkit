@@ -60,7 +60,9 @@ install_message() {
 
 main() {
   command -v curl >/dev/null 2>&1 || fail "curl is required"
-  os=$(detect_os) arch=$(detect_arch)
+  # Separate assignments, so a failed detect_os stops the script under set -e.
+  os=$(detect_os)
+  arch=$(detect_arch)
   version=$(release_version)
   [ -n "$version" ] || fail "could not determine latest release; set JEVKIT_VERSION"
   archive="jevkit_${version}_${os}_${arch}.tar.gz"

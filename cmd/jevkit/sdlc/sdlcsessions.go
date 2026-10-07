@@ -196,7 +196,11 @@ func (a *App) saveInvocationUsage(store *ledger.Store, assignment adaptive.Assig
 			r.Usage = append(r.Usage, u)
 		}
 		if reply.CostReported || reply.CostUSD > 0 {
-			_, err := a.updateBudget(r, mustPolicy(a), func(b *ledger.Budget) error {
+			pol, perr := a.policy()
+			if perr != nil {
+				return perr
+			}
+			_, err := a.updateBudget(r, pol, func(b *ledger.Budget) error {
 				prior := b.Reservations[assignment.InvocationID]
 				if reply.CostUSD > prior.CostUSD {
 					b.Usage.CostUSD += reply.CostUSD - prior.CostUSD

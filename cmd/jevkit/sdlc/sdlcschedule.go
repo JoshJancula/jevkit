@@ -433,8 +433,12 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 	if plan, err := store.ReadArtifact(adaptive.ArtifactPlan); err == nil {
 		req.Plan = string(plan)
 	}
+	pol, err := a.policy()
+	if err != nil {
+		return err
+	}
 	if agent.Via == enrollment.Runtime {
-		strategy, sessionID, sessionErr := a.chooseSession(ctx, store, run, assignment, mustPolicy(a).SessionStrategy)
+		strategy, sessionID, sessionErr := a.chooseSession(ctx, store, run, assignment, pol.SessionStrategy)
 		if sessionErr != nil {
 			return a.pauseSessionRecovery(runID, assignment, sessionErr)
 		}
@@ -446,7 +450,7 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 	if executor == nil {
 		executor = worker.CLIExecutor{}
 	}
-	invokeCtx, cancel := context.WithTimeout(ctx, a.invocationTimeout(run, mustPolicy(a)))
+	invokeCtx, cancel := context.WithTimeout(ctx, a.invocationTimeout(run, pol))
 	stop, err := a.budgetActivity(ctx, run, assignment.InvocationID)
 	if err != nil {
 		cancel()
@@ -530,12 +534,20 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 	return nil
 }
 
-func mustPolicy(a *App) enrollment.Policy {
-	p, _, err := a.sdlcEnrollment()
-	if err != nil {
-		return enrollment.DefaultPolicy()
+// policy loads the project SDLC policy. Budget, timeout and session
+// enforcement must use it so a broken policy file stops the run instead of
+// silently applying default limits.
+func (a *App) policy() (enrollment.Policy, error) {
+	return enrollment.LoadPolicy(a.sdlcPolicyPath())
+}
+
+// policyOrDefault is policy for display only, where showing default limits
+// beats showing nothing.
+func (a *App) policyOrDefault() enrollment.Policy {
+	if p, err := a.policy(); err == nil {
+		return p
 	}
-	return p
+	return enrollment.DefaultPolicy()
 }
 
 func (a *App) completeFanout(store *ledger.Store, subtaskID string, assignment adaptive.Assignment, status string, result adaptive.Result, usage *adaptive.SubtaskUsage) error {

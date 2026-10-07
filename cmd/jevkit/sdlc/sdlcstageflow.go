@@ -20,7 +20,11 @@ func (a *App) advanceBudgetFlow(run *ledger.Run, st *adaptive.State, answer stri
 		return err
 	}
 	var blocked bool
-	b, err := a.updateBudget(*run, mustPolicy(a), func(b *ledger.Budget) error {
+	pol, perr := a.policy()
+	if perr != nil {
+		return perr
+	}
+	b, err := a.updateBudget(*run, pol, func(b *ledger.Budget) error {
 		id := fmt.Sprintf("%s/transition/%d", run.RunID, flow.Steps+1)
 		if _, admitted := b.Reservations[id]; admitted {
 			return nil

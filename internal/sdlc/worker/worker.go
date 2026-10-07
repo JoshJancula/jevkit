@@ -242,16 +242,14 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 		if err != nil {
 			return Reply{}, err
 		}
+		defer func() { _ = outLog.close() }()
 		errLog, err := newInvocationLog(req, "stderr")
 		if err != nil {
 			return Reply{}, err
 		}
+		defer func() { _ = errLog.close() }()
 		cmd.Stdout = io.MultiWriter(&stdout, toolCalls, outLog)
 		cmd.Stderr = io.MultiWriter(&stderr, errLog)
-		defer func() { _ = outLog.Flush() }()
-		defer func() { _ = errLog.Flush() }()
-		defer func() { _ = outLog.close() }()
-		defer func() { _ = errLog.close() }()
 	}
 	partialUsage := func() Reply {
 		partial := withPromptLayout(failedUsage(req.Agent.Runtime, stdout.Bytes()), layout)

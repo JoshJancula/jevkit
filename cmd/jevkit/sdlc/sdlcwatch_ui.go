@@ -97,7 +97,7 @@ func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state 
 	}
 	if !focused && root.Adaptive != nil {
 		budget := "Budget unavailable"
-		if b, err := a.budgetView(root, mustPolicy(a)); err == nil {
+		if b, err := a.budgetView(root, a.policyOrDefault()); err == nil {
 			budget = fmt.Sprintf("Budget  %d/%d assignments · %d/%d revisions · %s active left", b.Usage.Assignments, b.Limits.Assignments, b.Usage.Revisions, b.Limits.Revisions, time.Duration((b.Limits.Seconds-b.Usage.Seconds)*float64(time.Second)).Round(time.Second))
 		}
 		lines = append(lines, budget)
@@ -158,7 +158,7 @@ func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state 
 	}
 	if root.Adaptive != nil && (adaptive.BudgetPause(root.Adaptive.Outcome) || a.budgetRecoveryRun(root).RunID != root.RunID) {
 		recovery := a.budgetRecoveryRun(root)
-		if b, err := a.budgetView(recovery, mustPolicy(a)); err == nil {
+		if b, err := a.budgetView(recovery, a.policyOrDefault()); err == nil {
 			bottom = append(bottom, "NEXT  "+a.budgetCommand(recovery, b))
 		}
 		if state.canExtend {

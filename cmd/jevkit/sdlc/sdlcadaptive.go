@@ -634,7 +634,11 @@ func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artif
 		return app.Failf("store outcome: %v", err)
 	}
 	if st.Stage != adaptive.Done && st.Stage != adaptive.Paused {
-		if err := a.budgetGate(&run, mustPolicy(a), budgetKind(st)); err != nil && !adaptive.BudgetPause(run.Adaptive.Outcome) {
+		pol, perr := a.policy()
+		if perr != nil {
+			return perr
+		}
+		if err := a.budgetGate(&run, pol, budgetKind(st)); err != nil && !adaptive.BudgetPause(run.Adaptive.Outcome) {
 			return err
 		}
 		st = *run.Adaptive

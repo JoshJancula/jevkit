@@ -232,7 +232,7 @@ func (a *App) compactExplainCmd() *cobra.Command {
 				if err != nil {
 					return app.Failf("resolve input: %v", err)
 				}
-				jr, _ := compact.JevCompact(command, output, "", 0, client, compact.JevOptions{Enabled: true, Policy: p, RawPointer: pointer})
+				jr, _ := compact.JevCompact(cmd.Context(), command, output, "", 0, client, compact.JevOptions{Enabled: true, Policy: p, RawPointer: pointer})
 				body = jr.Body
 			} else {
 				result := compact.Compact(command, output, "", 0, compact.Options{Policy: p})
@@ -368,7 +368,7 @@ func (a *App) compactEvalCmd() *cobra.Command {
 					evalErr = err
 					return original
 				}
-				jr, _ := compact.JevCompact(c.Command, original, "", c.Exit, asker, compact.JevOptions{Enabled: true, AuthoritativeExit: true, RawPointer: pointer, Policy: policy, Runtime: "eval"})
+				jr, _ := compact.JevCompact(cmd.Context(), c.Command, original, "", c.Exit, asker, compact.JevOptions{Enabled: true, AuthoritativeExit: true, RawPointer: pointer, Policy: policy, Runtime: "eval"})
 				if jr.Err != nil {
 					if firstModelError == "" {
 						firstModelError = jr.Err.Error()

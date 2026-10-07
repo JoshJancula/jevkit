@@ -116,7 +116,7 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 		body := claudeResponseText(payload.ToolResponseRaw)
 		if body != "" {
 			key, workspace := hookSession(req.Raw, ClaudeName)
-			pointer, err := storeRawResult(c.StateDir, ClaudeName, body)
+			pointer, err := StoreRawResult(c.StateDir, ClaudeName, body)
 			if err == nil {
 				input := payload.ToolInput.Command
 				if input == "" {
@@ -151,7 +151,7 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 	command := payload.ToolInput.Command
 	stdout := payload.ToolResponse.Stdout
 	stderr := payload.ToolResponse.Stderr
-	pointer, err := storeRawResult(c.StateDir, ClaudeName, joinToolStreams(stdout, stderr))
+	pointer, err := StoreRawResult(c.StateDir, ClaudeName, joinToolStreams(stdout, stderr))
 	if err != nil {
 		return passthrough, nil
 	}
@@ -168,7 +168,7 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 		AuthoritativeExit: false,
 		Policy:            c.Policy,
 	}
-	_, result := compact.JevCompact(command, stdout, stderr, exitStatus, c.Asker, opts)
+	_, result := compact.JevCompact(ctx, command, stdout, stderr, exitStatus, c.Asker, opts)
 	if !result.Compacted || c.shadow() {
 		return passthrough, nil
 	}

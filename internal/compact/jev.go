@@ -55,7 +55,7 @@ type JevResult struct {
 // guards. The model tier runs only with a verified, retrievable raw original;
 // an unavailable model falls back to the deterministic result. Shadow mode
 // always returns the original bytes.
-func JevCompact(command, stdout, stderr string, exitStatus int, asker Asker, opts JevOptions) (JevResult, Result) {
+func JevCompact(ctx context.Context, command, stdout, stderr string, exitStatus int, asker Asker, opts JevOptions) (JevResult, Result) {
 	original := joinStreams(stdout, stderr)
 	passthrough := func(err error, family string) (JevResult, Result) {
 		return JevResult{Body: original, Err: err}, unchanged(stdout, stderr, exitStatus, family)
@@ -86,5 +86,5 @@ func JevCompact(command, stdout, stderr string, exitStatus int, asker Asker, opt
 		}
 		return JevResult{Body: joinStreams(base.Stdout, base.Stderr)}, base
 	}
-	return compactV2(command, stdout, stderr, exitStatus, asker, opts, base)
+	return compactV2(ctx, command, stdout, stderr, exitStatus, asker, opts, base)
 }

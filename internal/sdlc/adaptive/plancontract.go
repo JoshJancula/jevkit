@@ -233,9 +233,6 @@ func rejectSubtaskGraph(g *SubtaskGraph) string {
 			if p == "" || p == "." || p == "/" || p == "*" || p == "**" || strings.Contains(p, "..") {
 				return "unbounded owned path scope"
 			}
-			if other, ok := owned[p]; ok && other != id {
-				return "ambiguous ownership"
-			}
 			for prev, owner := range owned {
 				if owner != id && pathsOverlap(prev, p) {
 					return "ambiguous ownership"
@@ -257,7 +254,7 @@ func rejectSubtaskGraph(g *SubtaskGraph) string {
 			if _, ok := ids[dep]; !ok {
 				return "missing dependencies"
 			}
-			if dep == st.ID {
+			if dep == strings.TrimSpace(st.ID) {
 				return "cycles"
 			}
 		}
@@ -299,7 +296,10 @@ func hasAnyDeps(subtasks []Subtask) bool {
 func hasCycle(subtasks []Subtask) bool {
 	deps := map[string][]string{}
 	for _, st := range subtasks {
-		deps[st.ID] = append([]string(nil), st.DependsOn...)
+		id := strings.TrimSpace(st.ID)
+		for _, dep := range st.DependsOn {
+			deps[id] = append(deps[id], strings.TrimSpace(dep))
+		}
 	}
 	const (
 		white = 0

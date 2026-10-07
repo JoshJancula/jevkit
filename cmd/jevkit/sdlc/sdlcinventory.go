@@ -517,7 +517,7 @@ func (a *App) sdlcShowJSON(info sdlcRunInfo, task string, raw bool) error {
 		Artifacts: info.Artifacts, Task: task, TaskRaw: raw,
 	}
 	if info.Run.Adaptive != nil {
-		if b, err := a.budgetView(info.Run, mustPolicy(a)); err == nil {
+		if b, err := a.budgetView(info.Run, a.policyOrDefault()); err == nil {
 			out.Budget = &b
 		}
 		out.Next = a.sdlcRecoveryNext(info.Run, info.Run.RunID)

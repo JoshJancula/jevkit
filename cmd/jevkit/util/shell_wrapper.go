@@ -3,18 +3,15 @@ package util
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
+	"github.com/JoshJancula/jevkit/internal/agents"
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security"
@@ -112,7 +109,7 @@ func (a *App) runShellWrapperSession(workspace, runtime, command, session string
 				asker, policy := a.CompactionClient(context.Background())
 				asker = app.UsageOrigin(asker, "shell-wrapper", runtime)
 				if asker != nil {
-					jr, result := compact.JevCompact(command, raw, "", exitStatus, asker, compact.JevOptions{
+					jr, result := compact.JevCompact(context.Background(), command, raw, "", exitStatus, asker, compact.JevOptions{
 						Enabled: true, Shadow: app.Truthy(a.Getenv("JEVKIT_COMPACT_SHADOW")),
 						StateDir: a.StateHome(), RawPointer: pointer, AuthoritativeExit: true, Policy: policy, Runtime: runtime,
 					})
@@ -157,23 +154,8 @@ func compactShellResult(command, output string, exitStatus int, generic string) 
 }
 
 func (a *App) storeShellResult(runtime, body string) (string, error) {
-	if strings.TrimSpace(a.StateDir) == "" {
-		return "", errors.New("state directory unavailable")
-	}
 	if runtime == "" {
 		runtime = "shell"
 	}
-	idBytes := make([]byte, 12)
-	if _, err := rand.Read(idBytes); err != nil {
-		return "", err
-	}
-	dir := filepath.Join(a.StateDir, "tool-results", runtime)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, hex.EncodeToString(idBytes)+".log")
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		return "", err
-	}
-	return path, nil
+	return agents.StoreRawResult(a.StateDir, runtime, body)
 }

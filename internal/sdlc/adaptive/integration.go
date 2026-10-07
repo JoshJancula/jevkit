@@ -335,7 +335,10 @@ func (r *IntegrationRecord) CommitApply(combinedPatch []byte, now time.Time) err
 	if r.Status == IntegrationStatusApplied {
 		return fmt.Errorf("adaptive: integration already applied (no double-apply)")
 	}
-	if r.Status != IntegrationStatusPending && r.Status != IntegrationStatusRepair {
+	if r.Status == IntegrationStatusRepair {
+		return fmt.Errorf("adaptive: resolve repair before apply")
+	}
+	if r.Status != IntegrationStatusPending {
 		return fmt.Errorf("adaptive: cannot apply integration in status %s", r.Status)
 	}
 	if len(r.PendingSubtasks) == 0 && len(r.AppliedSubtasks) == 0 {
@@ -346,9 +349,6 @@ func (r *IntegrationRecord) CommitApply(combinedPatch []byte, now time.Time) err
 		if pa.Action != "apply" && pa.Action != "preserve-dirty" {
 			return fmt.Errorf("adaptive: path plan still has unresolved action %q", pa.Action)
 		}
-	}
-	if r.Status == IntegrationStatusRepair {
-		return fmt.Errorf("adaptive: resolve repair before apply")
 	}
 	fp := textutil.SHA256Hex(combinedPatch)
 	r.CandidateFingerprint = fp
