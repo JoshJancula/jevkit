@@ -3,19 +3,15 @@ package agents
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	jevmcp "github.com/JoshJancula/jevkit/internal/mcp"
 )
 
 const (
-	mcpBackupSuffix = ".jevkit-original"
-	codexMCPBegin   = "# BEGIN JEVKIT MCP"
-	codexMCPEnd     = "# END JEVKIT MCP"
+	codexMCPBegin = "# BEGIN JEVKIT MCP"
+	codexMCPEnd   = "# END JEVKIT MCP"
 )
 
 // InstallMCP merges the jevkit MCP server entry into the agent-specific
@@ -25,29 +21,10 @@ func InstallMCP(name string, opts InstallOptions) error {
 	if err != nil {
 		return err
 	}
-	binary := opts.Binary
-	if binary == "" {
-		binary = "jevkit"
-	}
-	existing, err := readFileOptional(path)
-	if err != nil {
-		return err
-	}
-	out, err := mergeMCP(name, existing, binary)
-	if err != nil {
-		return err
-	}
-	reportPreview(opts, path, existing, out)
-	if opts.DryRun {
-		return nil
-	}
-	if bytes.Equal(existing, out) {
-		return nil
-	}
-	if err := ensureMCPBackup(path, existing); err != nil {
-		return err
-	}
-	return writeFileAtomic(path, out)
+	binary := withBinary(opts.Binary, "jevkit")
+	return installFile(opts, path, func(existing []byte) ([]byte, error) {
+		return mergeMCP(name, existing, binary)
+	})
 }
 
 // UninstallMCP restores the MCP config from its first-install backup, or
@@ -57,41 +34,9 @@ func UninstallMCP(name string, opts InstallOptions) error {
 	if err != nil {
 		return err
 	}
-	existing, err := readFileOptional(path)
-	if err != nil {
-		return err
-	}
-	var after []byte
-	bak := path + mcpBackupSuffix
-	if data, err := os.ReadFile(bak); err == nil {
-		if string(data) == absentSentinel {
-			after = nil
-		} else {
-			after = data
-		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		stripped, err := stripMCP(name, existing)
-		if err != nil {
-			return err
-		}
-		after = stripped
-	} else {
-		return err
-	}
-	reportPreview(opts, path, existing, after)
-	if opts.DryRun {
-		return nil
-	}
-	if after == nil {
-		_ = os.Remove(path)
-		_ = os.Remove(bak)
-		return nil
-	}
-	if err := writeFileAtomic(path, after); err != nil {
-		return err
-	}
-	_ = os.Remove(bak)
-	return nil
+	return uninstallFile(opts, path, func(existing []byte) ([]byte, error) {
+		return stripMCP(name, existing)
+	})
 }
 
 func mergeMCP(name string, existing []byte, binary string) ([]byte, error) {
@@ -121,16 +66,9 @@ func stripMCP(name string, existing []byte) ([]byte, error) {
 }
 
 func mergeOpenCodeMCP(existing []byte, binary string) ([]byte, error) {
-	doc := map[string]any{}
-	if len(bytes.TrimSpace(existing)) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(existing))
-		dec.UseNumber()
-		if err := dec.Decode(&doc); err != nil {
-			return nil, fmt.Errorf("opencode mcp: not a JSON object: %w", err)
-		}
-		if doc == nil {
-			return nil, errors.New("opencode mcp: not a JSON object")
-		}
+	doc, err := decodeJSONObject(existing, "opencode mcp")
+	if err != nil {
+		return nil, err
 	}
 	mcpObj, _ := doc["mcp"].(map[string]any)
 	if mcpObj == nil {
@@ -154,10 +92,8 @@ func mergeOpenCodeMCP(existing []byte, binary string) ([]byte, error) {
 }
 
 func stripOpenCodeMCP(existing []byte) ([]byte, error) {
-	doc := map[string]any{}
-	dec := json.NewDecoder(bytes.NewReader(existing))
-	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
+	doc, err := decodeJSONObject(existing, "mcp config")
+	if err != nil {
 		return nil, err
 	}
 	mcpObj, _ := doc["mcp"].(map[string]any)
@@ -177,10 +113,8 @@ func stripOpenCodeMCP(existing []byte) ([]byte, error) {
 }
 
 func stripJSONServersMCP(existing []byte) ([]byte, error) {
-	doc := map[string]any{}
-	dec := json.NewDecoder(bytes.NewReader(existing))
-	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
+	doc, err := decodeJSONObject(existing, "mcp config")
+	if err != nil {
 		return nil, err
 	}
 	servers, _ := doc["mcpServers"].(map[string]any)
@@ -264,29 +198,4 @@ command = %q
 args = ["mcp", "start"]
 %s
 `, codexMCPBegin, binary, codexMCPEnd)
-}
-
-func ensureMCPBackup(path string, existing []byte) error {
-	bak := path + mcpBackupSuffix
-	if _, err := os.Stat(bak); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	var body []byte
-	if len(existing) == 0 {
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			body = []byte(absentSentinel)
-		} else if err != nil {
-			return err
-		} else {
-			body = existing
-		}
-	} else {
-		body = existing
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return writeFileAtomic(bak, body)
 }
