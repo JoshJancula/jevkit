@@ -5,11 +5,12 @@
 package spec
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
 	"sort"
+
+	"github.com/JoshJancula/jevkit/internal/yamlutil"
 
 	"gopkg.in/yaml.v3"
 )
@@ -174,10 +175,8 @@ var idRE = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 // Load parses and validates raw YAML into a Workflow, applying budget
 // defaults. Unknown fields are rejected so a typo never silently no-ops.
 func Load(raw []byte) (*Workflow, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
 	w := Workflow{Budgets: Budgets{MaxReroutes: unsetMaxReroutes}}
-	if err := dec.Decode(&w); err != nil {
+	if err := yamlutil.Decode(raw, &w); err != nil {
 		return nil, fmt.Errorf("sdlc: parse workflow: %w", err)
 	}
 	w.Budgets.applyDefaults()

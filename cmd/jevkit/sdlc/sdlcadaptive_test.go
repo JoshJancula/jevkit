@@ -208,7 +208,7 @@ agents:
 func TestSDLCHostDriverUsesOnlyExposedEnrolledNative(t *testing.T) {
 	a := newApp(t)
 	a.SdlcReach = func() enrollment.Reach {
-		return enrollment.Reach{Driver: "host", Self: true, Native: map[string]enrollment.HostCapability{
+		return enrollment.Reach{Driver: "host", Self: true, Native: map[string]enrollment.RuntimeCapability{
 			"writer": {Write: true}, "reviewer": {Write: true},
 		}}
 	}

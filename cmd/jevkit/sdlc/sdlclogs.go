@@ -45,36 +45,31 @@ func (a *App) sdlcTree(root string) ([]ledger.Run, error) {
 	if !app.RunIDPattern.MatchString(root) {
 		return nil, app.Usagef("invalid run ID")
 	}
-	entries, err := os.ReadDir(a.SDLCRunsDir())
+	runs, err := a.LoadRuns()
 	if err != nil {
 		return nil, err
 	}
-	runs := map[string]ledger.Run{}
-	for _, e := range entries {
-		if !e.IsDir() || !app.RunIDPattern.MatchString(e.Name()) {
-			continue
-		}
-		r, err := a.RunStore(e.Name()).ReadRun()
-		if err == nil {
-			runs[r.RunID] = r
-		}
+	children := map[string][]string{}
+	for _, run := range runs {
+		children[run.ParentRunID] = append(children[run.ParentRunID], run.RunID)
 	}
+	for id := range children {
+		sort.Strings(children[id])
+	}
+	seen := map[string]bool{}
 	if _, ok := runs[root]; !ok {
 		return nil, fmt.Errorf("run %s not found", root)
 	}
 	var out []ledger.Run
 	var visit func(string)
 	visit = func(id string) {
-		out = append(out, runs[id])
-		var children []string
-		for _, r := range runs {
-			if r.ParentRunID == id {
-				children = append(children, r.RunID)
-			}
+		if seen[id] {
+			return
 		}
-		sort.Strings(children)
-		for _, id := range children {
-			visit(id)
+		seen[id] = true
+		out = append(out, runs[id])
+		for _, child := range children[id] {
+			visit(child)
 		}
 	}
 	visit(root)
@@ -153,6 +148,9 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 	var out []ledger.Run
 	var visit func(string)
 	visit = func(id string) {
+		if w.member[id] {
+			return
+		}
 		w.member[id] = true
 		out = append(out, w.known[id])
 		kids := append([]string(nil), children[id]...)

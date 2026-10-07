@@ -80,12 +80,11 @@ type Roster struct {
 type Reach struct {
 	Driver   string
 	Self     bool
-	Native   map[string]HostCapability
+	Native   map[string]RuntimeCapability
 	Runtimes map[string]RuntimeCapability
 	Binaries map[string]RuntimeCapability
 }
 
-type HostCapability struct{ ReadOnly, Isolated, Write, Scopes bool }
 type RuntimeCapability struct{ ReadOnly, Isolated, Write, Scopes bool }
 
 type Requirement struct {

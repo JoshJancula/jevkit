@@ -22,6 +22,7 @@ type App struct {
 	sdlcInputBytes     chan byte
 	sdlcPendingByte    byte
 	sdlcHasPending     bool
+	watchCache         map[string]watchAgentCache
 	outputMu           *sync.Mutex
 }
 

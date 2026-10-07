@@ -536,9 +536,9 @@ func (a *App) sdlcDoctorCmd() *cobra.Command {
 			case "cli":
 				reach = a.cliReach()
 			case "host":
-				reach = enrollment.Reach{Driver: "host", Self: hostSelf, Native: map[string]enrollment.HostCapability{}, Runtimes: a.cliReach().Runtimes}
+				reach = enrollment.Reach{Driver: "host", Self: hostSelf, Native: map[string]enrollment.RuntimeCapability{}, Runtimes: a.cliReach().Runtimes}
 				for _, n := range native {
-					reach.Native[n] = enrollment.HostCapability{Write: true}
+					reach.Native[n] = enrollment.RuntimeCapability{Write: true}
 				}
 			default:
 				return app.Usagef("--driver must be cli or host")

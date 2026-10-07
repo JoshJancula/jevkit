@@ -101,69 +101,75 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			allActivity = false
 		}
 		var b strings.Builder
-		if drive != nil {
-			fmt.Fprintf(&b, "SDLC run %s  (n next agent, a all activity, d details, l log tail)\n", root)
-		} else {
-			fmt.Fprintf(&b, "SDLC run %s  (q detach, n next agent, a all activity, d details, l log tail)\n", root)
-		}
-		if len(runs) > 0 && runs[0].Adaptive != nil {
-			fmt.Fprintln(&b, a.budgetDescription(runs[0]))
-		}
-		active := false
 		usage := usagecmd.AggregateRuntime(runs).Totals
-		for _, r := range runs {
-			stage := "unknown"
-			outcome := ""
-			assignments := 0
-			budget := ""
-			if r.Adaptive != nil {
-				stage = r.Adaptive.Stage
-				outcome = r.Adaptive.Outcome
-				assignments = len(r.Adaptive.Assignments)
-				budget = fmt.Sprintf("%d/%d assignments, %d/%d revisions", r.Adaptive.AssignmentCount, r.Adaptive.MaxAssignments, r.Adaptive.RevisionCount, r.Adaptive.MaxRevisions)
-			}
-			if stage != "done" && stage != "paused" {
+		active := false
+		for _, run := range runs {
+			if run.Adaptive == nil || (run.Adaptive.Stage != "done" && run.Adaptive.Stage != "paused") {
 				active = true
 			}
-			shownStage := stage
-			if tty {
-				shownStage = a.Styled(a.Stdout, app.ANSICyan, stage)
-			}
-			fmt.Fprintf(&b, "%s%s: %s %s  %s\n", strings.Repeat("  ", r.Depth), r.RunID, shownStage, outcome, budget)
-			if r.Adaptive != nil && assignments > 0 {
-				for _, v := range r.Adaptive.Pending() {
-					fmt.Fprintf(&b, "%s  %s via %s (%s)\n", strings.Repeat("  ", r.Depth), v.AgentID, v.Runtime, v.Role)
-				}
-			}
 		}
-		fmt.Fprintf(&b, "Measured agent tokens: %s input, %s output\n", app.UsageCount(usage.InputTokens, usage.UnknownInput), app.UsageCount(usage.OutputTokens, usage.UnknownOutput))
-		if usage.SuppliedCostUSD != nil {
-			fmt.Fprintf(&b, "Supplied cost: $%.4f\n", *usage.SuppliedCostUSD)
+		cause := ""
+		if paused {
+			cause = a.sdlcPauseCause(root, driveErr)
 		}
-		var events []ledger.Event
-		for _, r := range runs {
-			items, err := a.RunStore(r.RunID).ReadEvents()
-			if err == nil {
-				events = append(events, items...)
+		if !tty {
+			if drive != nil {
+				fmt.Fprintf(&b, "SDLC run %s  (n next agent, a all activity, d details, l log tail)\n", root)
+			} else {
+				fmt.Fprintf(&b, "SDLC run %s  (q detach, n next agent, a all activity, d details, l log tail)\n", root)
 			}
-		}
-		sort.SliceStable(events, func(i, j int) bool { return events[i].At < events[j].At })
-		if len(events) > 0 {
-			fmt.Fprintln(&b, "Recent events:")
-			start := max(len(events)-3, 0)
-			for _, e := range events[start:] {
-				fmt.Fprintf(&b, "  %s %s %s", e.At, e.RunID, e.Stage)
-				if e.Agent != "" {
-					fmt.Fprintf(&b, " %s via %s", e.Agent, e.Runtime)
-				}
-				if e.Outcome != "" {
-					fmt.Fprintf(&b, " (%s)", e.Outcome)
-				}
-				if e.Reason != "" {
-					fmt.Fprintf(&b, " — %s", e.Reason)
-				}
-				fmt.Fprintln(&b)
+			if len(runs) > 0 && runs[0].Adaptive != nil {
+				fmt.Fprintln(&b, a.budgetDescription(runs[0]))
 			}
+			for _, r := range runs {
+				stage := "unknown"
+				outcome := ""
+				assignments := 0
+				budget := ""
+				if r.Adaptive != nil {
+					stage = r.Adaptive.Stage
+					outcome = r.Adaptive.Outcome
+					assignments = len(r.Adaptive.Assignments)
+					budget = fmt.Sprintf("%d/%d assignments, %d/%d revisions", r.Adaptive.AssignmentCount, r.Adaptive.MaxAssignments, r.Adaptive.RevisionCount, r.Adaptive.MaxRevisions)
+				}
+				shownStage := stage
+				fmt.Fprintf(&b, "%s%s: %s %s  %s\n", strings.Repeat("  ", r.Depth), r.RunID, shownStage, outcome, budget)
+				if r.Adaptive != nil && assignments > 0 {
+					for _, v := range r.Adaptive.Pending() {
+						fmt.Fprintf(&b, "%s  %s via %s (%s)\n", strings.Repeat("  ", r.Depth), v.AgentID, v.Runtime, v.Role)
+					}
+				}
+			}
+			fmt.Fprintf(&b, "Measured agent tokens: %s input, %s output\n", app.UsageCount(usage.InputTokens, usage.UnknownInput), app.UsageCount(usage.OutputTokens, usage.UnknownOutput))
+			if usage.SuppliedCostUSD != nil {
+				fmt.Fprintf(&b, "Supplied cost: $%.4f\n", *usage.SuppliedCostUSD)
+			}
+			var events []ledger.Event
+			for _, r := range runs {
+				items, err := a.RunStore(r.RunID).ReadEvents()
+				if err == nil {
+					events = append(events, items...)
+				}
+			}
+			sort.SliceStable(events, func(i, j int) bool { return events[i].At < events[j].At })
+			if len(events) > 0 {
+				fmt.Fprintln(&b, "Recent events:")
+				start := max(len(events)-3, 0)
+				for _, e := range events[start:] {
+					fmt.Fprintf(&b, "  %s %s %s", e.At, e.RunID, e.Stage)
+					if e.Agent != "" {
+						fmt.Fprintf(&b, " %s via %s", e.Agent, e.Runtime)
+					}
+					if e.Outcome != "" {
+						fmt.Fprintf(&b, " (%s)", e.Outcome)
+					}
+					if e.Reason != "" {
+						fmt.Fprintf(&b, " — %s", e.Reason)
+					}
+					fmt.Fprintln(&b)
+				}
+			}
+
 		}
 		var decisions []ledger.Decision
 		for _, r := range runs {
@@ -173,7 +179,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			}
 		}
 		sort.SliceStable(decisions, func(i, j int) bool { return decisions[i].At < decisions[j].At })
-		if len(decisions) > 0 {
+		if !tty && len(decisions) > 0 {
 			fmt.Fprintln(&b, "Decisions (recorded evidence; Jev does not provide prose reasoning):")
 			start := max(0, len(decisions)-4)
 			for _, d := range decisions[start:] {
@@ -194,9 +200,9 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			}
 		}
 		if !tty {
-			agents := a.sdlcWatchAgents(runs)
+			agents := a.discoverWatchAgents(runs)
 			if len(agents) > 0 {
-				latest := agents[len(agents)-1]
+				latest := a.loadWatchAgent(agents[len(agents)-1])
 				if len(latest.detail) > 0 {
 					fmt.Fprintf(&b, "Latest agent text (%s):\n", latest.meta.Agent)
 					for _, line := range latest.detail[max(0, len(latest.detail)-12):] {
@@ -204,19 +210,20 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 					}
 				}
 			}
-		}
-		if drive != nil && driveDone != nil {
-			fmt.Fprintln(&b, "Agent run in progress. Logs and status refresh each second.")
-		}
-		if paused {
-			if canRetry {
-				fmt.Fprintf(&b, "Paused. r: %s; g: type guidance for the next agent, then retry; f/s/c: retry in a new/same/compacted session; q: leave paused.\n", retryAction)
-			} else {
-				fmt.Fprintln(&b, "Paused. Review the cause and logs; press q to leave this run paused.")
+			if drive != nil && driveDone != nil {
+				fmt.Fprintln(&b, "Agent run in progress. Logs and status refresh each second.")
 			}
-			if cause := a.sdlcPauseCause(root, driveErr); cause != "" {
-				fmt.Fprintf(&b, "Cause: %s\n", a.sdlcRedactedDisplay(cause))
+			if paused {
+				if canRetry {
+					fmt.Fprintf(&b, "Paused. r: %s; g: type guidance for the next agent, then retry; f/s/c: retry in a new/same/compacted session; q: leave paused.\n", retryAction)
+				} else {
+					fmt.Fprintln(&b, "Paused. Review the cause and logs; press q to leave this run paused.")
+				}
+				if cause != "" {
+					fmt.Fprintf(&b, "Cause: %s\n", a.sdlcRedactedDisplay(cause))
+				}
 			}
+
 		}
 		view := b.String()
 		if tty {
@@ -232,7 +239,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 				focusInvocation: invocation,
 				paused:          paused, canRetry: canRetry, canExtend: canExtend, driving: driveDone != nil, frozen: frozen,
 				retryAction: retryAction, composing: composing, draft: string(draft),
-				cause:       a.sdlcPauseCause(root, driveErr),
+				cause:       cause,
 				inputTokens: usage.InputTokens, outputTokens: usage.OutputTokens,
 				unknownInput: usage.UnknownInput, unknownOutput: usage.UnknownOutput,
 				cost: usage.SuppliedCostUSD,

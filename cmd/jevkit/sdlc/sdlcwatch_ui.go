@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
+	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
@@ -183,7 +183,7 @@ func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state 
 	}
 	available := max(3, height-1-len(lines)-len(bottom)-1)
 
-	agents := a.sdlcWatchAgents(runs)
+	agents := a.discoverWatchAgents(runs)
 	if len(agents) == 0 {
 		message := "Waiting for the next agent invocation"
 		if focused {
@@ -216,7 +216,7 @@ func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state 
 			if available < 3 {
 				break
 			}
-			agent := agents[i]
+			agent := a.loadWatchAgent(agents[i])
 			title := fmt.Sprintf("AGENT %d/%d  %s · %s", i+1, len(agents), agent.meta.Agent, agent.meta.Runtime)
 			if agent.role != "" {
 				title += " · " + agent.role
@@ -427,8 +427,9 @@ func ttyWrapPreserve(raw string, width int) []string {
 		continuation = ""
 	}
 	var out []string
-	for utf8.RuneCountInString(line) > width {
-		runes := []rune(line)
+	runes := []rune(line)
+	prefix := []rune(continuation)
+	for len(runes) > width {
 		cut := width
 		for i := width; i > width/2; i-- {
 			if unicode.IsSpace(runes[i-1]) {
@@ -437,9 +438,13 @@ func ttyWrapPreserve(raw string, width int) []string {
 			}
 		}
 		out = append(out, string(runes[:cut]))
-		line = continuation + strings.TrimLeft(string(runes[cut:]), " ")
+		runes = runes[cut:]
+		for len(runes) > 0 && runes[0] == ' ' {
+			runes = runes[1:]
+		}
+		runes = append(append([]rune(nil), prefix...), runes...)
 	}
-	return append(out, line)
+	return append(out, string(runes))
 }
 
 func ttyFrame(lines []string, width, height int) string {
@@ -607,11 +612,14 @@ func ttyFit(s string, width int) string {
 	var b strings.Builder
 	styled, seen := false, 0
 	for i := 0; i < len(s); {
-		if loc := app.ANSISGR.FindStringIndex(s[i:]); loc != nil && loc[0] == 0 {
-			b.WriteString(s[i : i+loc[1]])
-			i += loc[1]
-			styled = true
-			continue
+		if loc := []int(nil); s[i] == '\x1b' {
+			loc = app.ANSISGR.FindStringIndex(s[i:])
+			if loc != nil && loc[0] == 0 {
+				b.WriteString(s[i : i+loc[1]])
+				i += loc[1]
+				styled = true
+				continue
+			}
 		}
 		if seen == width-1 {
 			break
@@ -694,7 +702,7 @@ func watchTail(path string, maxBytes int64) []byte {
 	return raw
 }
 
-func (a *App) sdlcWatchAgents(runs []ledger.Run) []watchAgent {
+func (a *App) discoverWatchAgents(runs []ledger.Run) []watchAgent {
 	var agents []watchAgent
 	for _, run := range runs {
 		dir := filepath.Join(a.SDLCRunsDir(), run.RunID, "logs")
@@ -723,13 +731,38 @@ func (a *App) sdlcWatchAgents(runs []ledger.Run) []watchAgent {
 		}
 	}
 	sort.SliceStable(agents, func(i, j int) bool { return agents[i].meta.StartedAt < agents[j].meta.StartedAt })
-	cfg, err := config.Load(a.LoadOptions())
+	return agents
+}
+
+// watchAgentStamp tracks every stream used by a rendered agent view.
+type watchAgentStamp struct {
+	size int64
+	mod  time.Time
+}
+type watchAgentCache struct {
+	stamp    [3]watchAgentStamp
+	workDir  string
+	redactor *redact.Redactor
+	agent    watchAgent
+}
+
+func (a *App) loadWatchAgent(agent watchAgent) watchAgent {
+	_, redactor, err := a.Redaction(nil)
 	if err != nil {
-		return agents
+		return agent
 	}
-	redactor, err := cfg.Redactor()
-	if err != nil {
-		return agents
+	key := filepath.Join(agent.dir, agent.meta.Invocation)
+	var stamp [3]watchAgentStamp
+	for i, suffix := range []string{".lines.jsonl", ".stdout", ".stderr"} {
+		if info, err := os.Stat(key + suffix); err == nil {
+			stamp[i] = watchAgentStamp{info.Size(), info.ModTime()}
+		}
+	}
+	if a.watchCache == nil {
+		a.watchCache = map[string]watchAgentCache{}
+	}
+	if cached, ok := a.watchCache[key]; ok && cached.stamp == stamp && cached.workDir == agent.workDir && cached.redactor == redactor && cached.agent.active == agent.active && cached.agent.role == agent.role {
+		return cached.agent
 	}
 	redact := func(s string) string {
 		clean, err := redactor.Apply(s)
@@ -745,137 +778,138 @@ func (a *App) sdlcWatchAgents(runs []ledger.Run) []watchAgent {
 		}
 		return ttySafeLine(clean.Text)
 	}
-	for i := range agents {
-		agent := &agents[i]
-		raw := watchTail(filepath.Join(agent.dir, agent.meta.Invocation+".lines.jsonl"), 1<<20)
-		var recent []string
-		var history []watchHistory
-		var toolTitle string
-		var toolDetail []string
-		activeTools := map[string]string{}
-		var activeOrder []string
-		for line := range strings.SplitSeq(string(raw), "\n") {
-			var saved worker.LogLine
-			if json.Unmarshal([]byte(line), &saved) != nil {
-				continue
-			}
-			previewTitle, previewDetail := watchToolPreview(saved.Text)
-			if len(previewDetail) == 0 {
-				previewTitle, previewDetail = watchCodexToolPreview(saved.Text)
-			}
-			if len(previewDetail) == 0 {
-				previewTitle, previewDetail = watchClaudeToolResult(saved.Text)
-			}
-			if len(previewDetail) == 0 {
-				previewTitle, previewDetail = watchEditPreview(saved.Text, agent.workDir)
-			}
-			fileLabel, fileTitle, fileDetail := watchFileChanges(saved.Text, agent.workDir)
-			if fileLabel != "" {
-				previewTitle, previewDetail = fileTitle, fileDetail
-			}
-			if len(previewDetail) > 0 {
-				toolTitle, toolDetail = previewTitle, previewDetail
-			}
-			activity, key, started, completed := watchActivity(saved)
-			if fileLabel != "" {
-				activity = fileLabel
-			}
-			if activity == "" {
-				continue
-			}
-			activity = redact(activity)
-			if started && key != "" {
-				activeTools[key] = activity
-				activeOrder = append(activeOrder, key)
-			}
-			if completed && key != "" {
-				delete(activeTools, key)
-			}
-			recent = append(recent, activity)
-			event := watchHistory{key: key, started: started, label: activity, detailTitle: redact(previewTitle)}
-			for _, detail := range previewDetail {
-				event.detail = append(event.detail, redactLine(detail))
-			}
-			updated := false
-			if completed && key != "" {
-				for h := len(history) - 1; h >= 0; h-- {
-					if history[h].key == key && history[h].started {
-						history[h] = event
-						updated = true
-						break
-					}
-				}
-			}
-			if !updated {
-				history = append(history, event)
-				if len(history) > 200 {
-					history = history[1:]
+	raw := watchTail(filepath.Join(agent.dir, agent.meta.Invocation+".lines.jsonl"), 1<<20)
+	var recent []string
+	var history []watchHistory
+	var toolTitle string
+	var toolDetail []string
+	activeTools := map[string]string{}
+	var activeOrder []string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		var saved worker.LogLine
+		if json.Unmarshal([]byte(line), &saved) != nil {
+			continue
+		}
+		previewTitle, previewDetail := watchToolPreview(saved.Text)
+		if len(previewDetail) == 0 {
+			previewTitle, previewDetail = watchCodexToolPreview(saved.Text)
+		}
+		if len(previewDetail) == 0 {
+			previewTitle, previewDetail = watchClaudeToolResult(saved.Text)
+		}
+		if len(previewDetail) == 0 {
+			previewTitle, previewDetail = watchEditPreview(saved.Text, agent.workDir)
+		}
+		fileLabel, fileTitle, fileDetail := watchFileChanges(saved.Text, agent.workDir)
+		if fileLabel != "" {
+			previewTitle, previewDetail = fileTitle, fileDetail
+		}
+		if len(previewDetail) > 0 {
+			toolTitle, toolDetail = previewTitle, previewDetail
+		}
+		activity, key, started, completed := watchActivity(saved)
+		if fileLabel != "" {
+			activity = fileLabel
+		}
+		if activity == "" {
+			continue
+		}
+		activity = redact(activity)
+		if started && key != "" {
+			activeTools[key] = activity
+			activeOrder = append(activeOrder, key)
+		}
+		if completed && key != "" {
+			delete(activeTools, key)
+		}
+		recent = append(recent, activity)
+		event := watchHistory{key: key, started: started, label: activity, detailTitle: redact(previewTitle)}
+		for _, detail := range previewDetail {
+			event.detail = append(event.detail, redactLine(detail))
+		}
+		updated := false
+		if completed && key != "" {
+			for h := len(history) - 1; h >= 0; h-- {
+				if history[h].key == key && history[h].started {
+					history[h] = event
+					updated = true
+					break
 				}
 			}
 		}
-		if len(recent) > 3 {
-			recent = recent[len(recent)-3:]
+		if !updated {
+			history = append(history, event)
+			if len(history) > 200 {
+				history = history[1:]
+			}
 		}
-		agent.recent = recent
-		agent.history = history
-		for _, a := range slices.Backward(activeOrder) {
-			if current, ok := activeTools[a]; ok {
-				agent.current = current
+	}
+	if len(recent) > 3 {
+		recent = recent[len(recent)-3:]
+	}
+	agent.recent = recent
+	agent.history = history
+	for _, a := range slices.Backward(activeOrder) {
+		if current, ok := activeTools[a]; ok {
+			agent.current = current
+			break
+		}
+	}
+	if agent.current == "Waiting for runtime activity" && len(recent) > 0 {
+		agent.current = recent[len(recent)-1]
+	}
+	if !agent.active {
+		agent.current = "Invocation finished"
+	}
+	var finalTitle string
+	var finalDetail []string
+	for _, stream := range []string{"stdout", "stderr"} {
+		for line := range strings.SplitSeq(string(watchTail(filepath.Join(agent.dir, agent.meta.Invocation+"."+stream), 64<<10)), "\n") {
+			if summary := sdlcStreamSummary(stream, line); summary != "" {
+				agent.output = append(agent.output, redact(stream+": "+summary))
+			}
+			if stream == "stdout" {
+				if title, detail := watchFinalPreview(line); len(detail) > 0 {
+					finalTitle, finalDetail = title, detail
+				}
+			}
+		}
+	}
+	if len(agent.output) > 2 {
+		agent.output = agent.output[len(agent.output)-2:]
+	}
+	if !agent.active {
+		for _, v := range slices.Backward(agent.output) {
+			if after, ok := strings.CutPrefix(v, "stdout: result "); ok {
+				outcome := after
+				if before, _, ok := strings.Cut(outcome, ":"); ok {
+					agent.current = "Invocation finished: " + before
+				}
+				break
+			}
+			if after, ok := strings.CutPrefix(v, "stdout: reported "); ok {
+				agent.current = "Invocation finished: " + after
 				break
 			}
 		}
-		if agent.current == "Waiting for runtime activity" && len(recent) > 0 {
-			agent.current = recent[len(recent)-1]
-		}
-		if !agent.active {
-			agent.current = "Invocation finished"
-		}
-		var finalTitle string
-		var finalDetail []string
-		for _, stream := range []string{"stdout", "stderr"} {
-			for line := range strings.SplitSeq(string(watchTail(filepath.Join(agent.dir, agent.meta.Invocation+"."+stream), 64<<10)), "\n") {
-				if summary := sdlcStreamSummary(stream, line); summary != "" {
-					agent.output = append(agent.output, redact(stream+": "+summary))
-				}
-				if stream == "stdout" {
-					if title, detail := watchFinalPreview(line); len(detail) > 0 {
-						finalTitle, finalDetail = title, detail
-					}
-				}
-			}
-		}
-		if len(agent.output) > 2 {
-			agent.output = agent.output[len(agent.output)-2:]
-		}
-		if !agent.active {
-			for _, v := range slices.Backward(agent.output) {
-				if after, ok := strings.CutPrefix(v, "stdout: result "); ok {
-					outcome := after
-					if before, _, ok := strings.Cut(outcome, ":"); ok {
-						agent.current = "Invocation finished: " + before
-					}
-					break
-				}
-				if after, ok := strings.CutPrefix(v, "stdout: reported "); ok {
-					agent.current = "Invocation finished: " + after
-					break
-				}
-			}
-		}
-		agent.toolTitle, agent.toolDetail = redact(toolTitle), toolDetail
-		for j := range agent.toolDetail {
-			agent.toolDetail[j] = redactLine(agent.toolDetail[j])
-		}
-		agent.detailTitle, agent.detail = agent.toolTitle, agent.toolDetail
-		if len(finalDetail) > 0 {
-			agent.detailTitle, agent.detail = finalTitle, finalDetail
-			for j := range agent.detail {
-				agent.detail[j] = redactLine(agent.detail[j])
-			}
-			agent.history = append(agent.history, watchHistory{label: redact(finalTitle), detailTitle: redact(finalTitle), detail: agent.detail})
-		}
 	}
-	return agents
+	agent.toolTitle, agent.toolDetail = redact(toolTitle), toolDetail
+	for j := range agent.toolDetail {
+		agent.toolDetail[j] = redactLine(agent.toolDetail[j])
+	}
+	agent.detailTitle, agent.detail = agent.toolTitle, agent.toolDetail
+	if len(finalDetail) > 0 {
+		agent.detailTitle, agent.detail = finalTitle, finalDetail
+		for j := range agent.detail {
+			agent.detail[j] = redactLine(agent.detail[j])
+		}
+		agent.history = append(agent.history, watchHistory{label: redact(finalTitle), detailTitle: redact(finalTitle), detail: agent.detail})
+	}
+	if len(a.watchCache) >= 256 {
+		clear(a.watchCache)
+	}
+	a.watchCache[key] = watchAgentCache{stamp: stamp, workDir: agent.workDir, redactor: redactor, agent: agent}
+	return agent
 }
 
 func watchActivity(saved worker.LogLine) (label, key string, started, completed bool) {

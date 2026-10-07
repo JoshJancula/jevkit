@@ -207,15 +207,14 @@ func (a *App) sdlcInventory() (map[string]sdlcRunInfo, []string, error) {
 		}
 		runs[r.RunID] = r
 	}
+	childrenByParent := map[string][]string{}
+	for _, run := range runs {
+		childrenByParent[run.ParentRunID] = append(childrenByParent[run.ParentRunID], run.RunID)
+	}
 	out := make(map[string]sdlcRunInfo, len(runs))
 	for id, r := range runs {
 		dir := filepath.Join(a.SDLCRunsDir(), id)
-		var children []string
-		for _, other := range runs {
-			if other.ParentRunID == id {
-				children = append(children, other.RunID)
-			}
-		}
+		children := childrenByParent[id]
 		sort.Strings(children)
 		size, _ := dirSize(dir)
 		out[id] = sdlcRunInfo{
@@ -380,15 +379,18 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 				return app.Failf("%v", err)
 			}
 			dir := filepath.Join(a.SDLCRunsDir(), runID)
-			infos, _, err := a.sdlcInventory()
+			runs, err := a.LoadRuns()
 			if err != nil {
 				return app.Failf("read saved runs: %v", err)
 			}
-			info, ok := infos[runID]
-			if !ok {
-				info = sdlcRunInfo{Run: r, Path: dir, Artifacts: sdlcArtifactNames(dir), Logs: sdlcInvocationLogs(dir)}
-				info.Bytes, _ = dirSize(dir)
+			info := sdlcRunInfo{Run: r, Path: dir, Artifacts: sdlcArtifactNames(dir), Logs: sdlcInvocationLogs(dir)}
+			info.Bytes, _ = dirSize(dir)
+			for _, child := range runs {
+				if child.ParentRunID == runID {
+					info.Children = append(info.Children, child.RunID)
+				}
 			}
+			sort.Strings(info.Children)
 			task := r.Task
 			if !raw && task != "" {
 				task = a.sdlcRedactedDisplay(task)
@@ -420,7 +422,23 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 				a.Outf("  Task:     %s\n", ttyClean(task))
 			}
 			a.Outf("\n")
-			a.sdlcShowTimeline(infos, runID)
+			a.sdlcShowTimeline(func() map[string]sdlcRunInfo {
+				infos := make(map[string]sdlcRunInfo, len(runs))
+				for id, run := range runs {
+					infos[id] = sdlcRunInfo{Run: run}
+				}
+				for _, run := range runs {
+					if parent, ok := infos[run.ParentRunID]; ok {
+						parent.Children = append(parent.Children, run.RunID)
+						infos[run.ParentRunID] = parent
+					}
+				}
+				for id, info := range infos {
+					sort.Strings(info.Children)
+					infos[id] = info
+				}
+				return infos
+			}(), runID)
 			a.Outf("\n")
 			a.Heading("ARTIFACTS")
 			if len(info.Artifacts) == 0 {

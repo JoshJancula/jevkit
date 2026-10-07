@@ -415,13 +415,8 @@ func writeAtomicBytes(path string, data []byte) error {
 	return fsutil.WriteFile(path, data, 0o600)
 }
 
-// readJSON reads and decodes path under the same lock a writer uses.
+// readJSON sees a complete file because writers replace it atomically.
 func readJSON(path string, v any) error {
-	l, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer l.Release()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err

@@ -1,12 +1,12 @@
 package catalog
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 
+	"github.com/JoshJancula/jevkit/internal/yamlutil"
+
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
-	"gopkg.in/yaml.v3"
 )
 
 // LedgerAgent is one .jevkit/sdlc/agents.yaml entry.
@@ -44,10 +44,8 @@ func LoadLedger(path string) (LedgerFile, error) {
 	if err != nil {
 		return LedgerFile{}, fmt.Errorf("sdlc: catalog: read %s: %w", path, err)
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
 	var l LedgerFile
-	if err := dec.Decode(&l); err != nil {
+	if err := yamlutil.Decode(raw, &l); err != nil {
 		return LedgerFile{}, fmt.Errorf("sdlc: catalog: parse %s: %w", path, err)
 	}
 	l.Path = path
