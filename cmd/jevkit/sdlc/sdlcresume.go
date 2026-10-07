@@ -74,7 +74,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 					return err
 				}
 			} else if a.sdlcInteractive() && !silent {
-				run, err := ledger.Open(a.SDLCRunsDir(), args[0]).ReadRun()
+				run, err := a.RunStore(args[0]).ReadRun()
 				if err != nil {
 					return err
 				}
@@ -93,7 +93,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 					return err
 				}
 				// Guidance on a failure pause is an instruction to try again.
-				if run, err := ledger.Open(a.SDLCRunsDir(), args[0]).ReadRun(); err == nil && run.Adaptive != nil &&
+				if run, err := a.RunStore(args[0]).ReadRun(); err == nil && run.Adaptive != nil &&
 					run.Adaptive.Stage == adaptive.Paused && pauseRetryable(run.Adaptive.Outcome) && !approvePlan && !authorizeChecks && authorizeChecksDigest == "" {
 					retryFailed = true
 				}
@@ -147,7 +147,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 			a.Stdout = io.Discard
 			defer func() { a.Stdout = out }()
 			completed := ""
-			if initial, err := ledger.Open(a.SDLCRunsDir(), args[0]).ReadRun(); err == nil && initial.Adaptive != nil {
+			if initial, err := a.RunStore(args[0]).ReadRun(); err == nil && initial.Adaptive != nil {
 				completed = initial.Adaptive.Stage
 			}
 			err := a.sdlcResume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
@@ -196,7 +196,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			return err
 		}
 	}
-	run, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err := a.RunStore(runID).ReadRun()
 	if err != nil {
 		return app.Failf("read run: %v", err)
 	}
@@ -211,7 +211,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		run.Adaptive.PendingPhase = ""
 		run.Adaptive.Outcome = ""
 		run.Adaptive.PendingReason = ""
-		if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
+		if err := a.RunStore(runID).WriteRun(run); err != nil {
 			return err
 		}
 	}
@@ -227,7 +227,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 	if wasBudget {
 		retryFailed = false
 	}
-	run, err = ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err = a.RunStore(runID).ReadRun()
 	if err != nil {
 		return err
 	}
@@ -249,7 +249,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			for id, sub := range run.Fanout.Subtasks {
 				if sub.Status == adaptive.SubtaskTimedOut {
 					data, _ := json.MarshalIndent(sub, "", "  ")
-					if err := ledger.Open(a.SDLCRunsDir(), runID).WriteArtifact(fmt.Sprintf("fanout/%s-attempt-%d.json", id, sub.Attempt), data); err != nil {
+					if err := a.RunStore(runID).WriteArtifact(fmt.Sprintf("fanout/%s-attempt-%d.json", id, sub.Attempt), data); err != nil {
 						return err
 					}
 					sub.Status = adaptive.SubtaskPending
@@ -263,7 +263,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			run.Fanout.PauseReason = ""
 		}
 		run.Adaptive.Stage, run.Adaptive.Outcome, run.Adaptive.RetryPhase = phase, "", ""
-		if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
+		if err := a.RunStore(runID).WriteRun(run); err != nil {
 			return err
 		}
 		retryFailed = false
@@ -271,7 +271,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 	if err := a.recoverReview(ctx, runID); err != nil {
 		return err
 	}
-	run, err = ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err = a.RunStore(runID).ReadRun()
 	if err != nil {
 		return err
 	}
@@ -293,7 +293,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		if retryFailed && run.Adaptive.Outcome == adaptive.OutcomeVerificationEnvironment {
 			// The candidate is unchanged; re-run the supervisor checks without
 			// spending an implementer revision.
-			store := ledger.Open(a.SDLCRunsDir(), runID)
+			store := a.RunStore(runID)
 			run.Adaptive.Stage = adaptive.Verifying
 			run.Adaptive.Outcome, run.Adaptive.PendingReason = "", ""
 			if err := store.WriteRun(run); err != nil {
@@ -312,7 +312,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			if role == "" && pauseOutcome != "handoff-budget-exhausted" {
 				return app.Usagef("--retry-failed requires a run paused after an agent failure")
 			}
-			store := ledger.Open(a.SDLCRunsDir(), runID)
+			store := a.RunStore(runID)
 			if pauseOutcome == "handoff-budget-exhausted" {
 				run.Adaptive.Stage = run.Adaptive.PendingPhase
 				run.Adaptive.PendingPhase = ""
@@ -330,7 +330,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			run.Adaptive.ExcludedRuntimes = map[string]bool{}
 			run.Adaptive.NoProgressCount = 0
 			if pauseOutcome == "review-recovery-invalid" {
-				patch, err := ledger.Open(a.SDLCRunsDir(), runID).ReadArtifact("patch.diff")
+				patch, err := a.RunStore(runID).ReadArtifact("patch.diff")
 				if err != nil {
 					return app.Failf("read patch.diff before reassessment: %v", err)
 				}
@@ -355,14 +355,14 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "retry", Stage: run.Adaptive.Stage, Choice: "retry failed bindings", Next: "reserve next assignment"})
 		} else {
 			if run.Adaptive.Outcome == "automatic-child-paused" && run.AutoChildRunID != "" {
-				child, err := ledger.Open(a.SDLCRunsDir(), run.AutoChildRunID).ReadRun()
+				child, err := a.RunStore(run.AutoChildRunID).ReadRun()
 				if err != nil {
 					return app.Failf("read automatic child: %v", err)
 				}
 				if child.Adaptive != nil && (child.Adaptive.Stage == adaptive.Done || child.Adaptive.Stage != adaptive.Paused) {
 					run.Adaptive.Stage = adaptive.Implementing
 					run.Adaptive.Outcome = ""
-					if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
+					if err := a.RunStore(runID).WriteRun(run); err != nil {
 						return err
 					}
 				}
@@ -389,10 +389,10 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			}
 			if remaining <= 0 {
 				run.Adaptive.Pause("run-time-budget-exhausted")
-				_ = ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run)
+				_ = a.RunStore(runID).WriteRun(run)
 				return app.Failf("run %s paused: %s", runID, run.Adaptive.Outcome)
 			}
-			store := ledger.Open(a.SDLCRunsDir(), runID)
+			store := a.RunStore(runID)
 			if run.Adaptive.PendingDecision == "delegation" {
 				run.Adaptive.Stage = run.Adaptive.PendingPhase
 				run.Adaptive.PendingDecision, run.Adaptive.PendingPhase, run.Adaptive.Outcome = "", "", ""
@@ -446,7 +446,7 @@ func (a *App) sdlcDashboardRetry(ctx context.Context, runID, strategy string) er
 	if err := a.setRunSessionStrategy(runID, strategy); err != nil {
 		return err
 	}
-	run, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err := a.RunStore(runID).ReadRun()
 	if err != nil {
 		return err
 	}
@@ -484,7 +484,7 @@ func (a *App) sdlcSetOperatorGuidance(runID, guidance string) error {
 	if !app.RunIDPattern.MatchString(runID) {
 		return app.Usagef("invalid run ID")
 	}
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {

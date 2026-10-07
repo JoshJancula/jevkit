@@ -20,7 +20,7 @@ func (a *App) sdlcReviewFollowup(ctx context.Context, reviewID string) error {
 	if a.Confirm == nil && !a.sdlcInteractive() {
 		return nil
 	}
-	store := ledger.Open(a.SDLCRunsDir(), reviewID)
+	store := a.RunStore(reviewID)
 	run, err := store.ReadRun()
 	if err != nil {
 		return err

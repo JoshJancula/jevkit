@@ -107,7 +107,7 @@ func (a *App) readKey() (string, error) {
 // readTerminalSecret prompts on stderr when stdin is a terminal.
 func (a *App) readTerminalSecret() ([]byte, bool, error) {
 	f, ok := a.Stdin.(*os.File)
-	if !ok || !term.IsTerminal(int(f.Fd())) {
+	if !ok || !app.IsTerminal(f) {
 		return nil, false, nil
 	}
 	a.Errf("Typesafe API key (input hidden): ")

@@ -118,7 +118,7 @@ func (a *App) sdlcAssignNext(ctx context.Context, runID string) (*adaptive.Assig
 	if !app.RunIDPattern.MatchString(runID) {
 		return nil, app.Usagef("invalid run ID")
 	}
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	var assignment *adaptive.Assignment
 	err := store.WithRunLock(func() error {
 		var innerErr error
@@ -433,7 +433,7 @@ workers' outcomes automatically.`,
 			if err := hostMayNotForgeSupervisorOutcome(outcome); err != nil {
 				return err
 			}
-			store := ledger.Open(a.SDLCRunsDir(), args[0])
+			store := a.RunStore(args[0])
 			run, err := store.ReadRun()
 			if err != nil {
 				return app.Failf("read run: %v", err)
@@ -492,7 +492,7 @@ func (a *App) sdlcRecordResult(runID string, result adaptive.Result, artifactNam
 }
 
 func (a *App) sdlcRecordResultExtras(runID string, result adaptive.Result, artifactName string, artifact []byte, extras map[string][]byte) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		return a.sdlcRecordResultLocked(runID, result, artifactName, artifact, extras, store)
 	})

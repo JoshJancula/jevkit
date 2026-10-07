@@ -200,7 +200,7 @@ func (a *App) sdlcInventory() (map[string]sdlcRunInfo, []string, error) {
 		if !e.IsDir() {
 			continue
 		}
-		r, err := ledger.Open(a.SDLCRunsDir(), e.Name()).ReadRun()
+		r, err := a.RunStore(e.Name()).ReadRun()
 		if err != nil {
 			refused = append(refused, e.Name())
 			continue
@@ -352,9 +352,7 @@ func (a *App) sdlcRunsJSON(infos map[string]sdlcRunInfo, ids, refused, largest [
 			HasLogs: len(info.Logs) > 0, Path: info.Path,
 		})
 	}
-	enc := json.NewEncoder(a.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return a.PrintJSON(out)
 }
 
 // sdlcShowCmd is a read-only, single-run detail view: status, size,
@@ -377,7 +375,7 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 			if !app.RunIDPattern.MatchString(runID) {
 				return app.Usagef("invalid run ID")
 			}
-			r, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+			r, err := a.RunStore(runID).ReadRun()
 			if err != nil {
 				return app.Failf("%v", err)
 			}
@@ -525,9 +523,7 @@ func (a *App) sdlcShowJSON(info sdlcRunInfo, task string, raw bool) error {
 	for _, l := range info.Logs {
 		out.Logs = append(out.Logs, jsonLog(l))
 	}
-	enc := json.NewEncoder(a.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return a.PrintJSON(out)
 }
 
 // formatBytes renders n as a human-scaled binary size (e.g. "4.2 MiB").

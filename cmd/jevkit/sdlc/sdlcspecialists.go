@@ -44,7 +44,7 @@ func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adapt
 		prior[d.Role+"/"+d.Revision] = d.Choice + "/" + d.Reason
 	}
 	defer func() {
-		store := ledger.Open(a.SDLCRunsDir(), run.RunID)
+		store := a.RunStore(run.RunID)
 		for _, d := range st.SpecialistDecisions {
 			if prior[d.Role+"/"+d.Revision] == d.Choice+"/"+d.Reason {
 				continue
@@ -103,7 +103,7 @@ func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adapt
 		if kind == "diff" {
 			artifactName = "patch.diff"
 		}
-		if artifact, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadArtifact(artifactName); err == nil {
+		if artifact, err := a.RunStore(run.RunID).ReadArtifact(artifactName); err == nil {
 			state += "\nArtifact excerpt:\n" + textutil.Bound(string(artifact), 4000, "")
 		}
 		needed := false
@@ -198,7 +198,7 @@ func recordSpecialistDecision(st *adaptive.State, decision adaptive.SpecialistDe
 // A result is committed before a Jev decision. If the process exits during
 // that decision, drive resumes it without invoking the completed worker.
 func (a *App) retryActiveSpecialistDecision(ctx context.Context, runID string) (bool, error) {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	run, err := store.ReadRun()
 	if err != nil {
 		return false, err

@@ -29,7 +29,7 @@ func (a *App) sdlcUsageCmd() *cobra.Command {
 				if !e.IsDir() || !app.RunIDPattern.MatchString(e.Name()) {
 					continue
 				}
-				r, err := ledger.Open(a.SDLCRunsDir(), e.Name()).ReadRun()
+				r, err := a.RunStore(e.Name()).ReadRun()
 				if err == nil {
 					runs = append(runs, r)
 				}

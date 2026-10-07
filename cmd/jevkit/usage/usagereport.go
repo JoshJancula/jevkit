@@ -144,7 +144,7 @@ func (a *App) AllUsageRuns() ([]ledger.Run, error) {
 		if !entry.IsDir() || !app.RunIDPattern.MatchString(entry.Name()) {
 			continue
 		}
-		if run, err := ledger.Open(a.SDLCRunsDir(), entry.Name()).ReadRun(); err == nil {
+		if run, err := a.RunStore(entry.Name()).ReadRun(); err == nil {
 			runs = append(runs, run)
 		}
 	}

@@ -49,7 +49,7 @@ func (a *App) sdlcDriveUntilDone(ctx context.Context, runID string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		run, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+		run, err := a.RunStore(runID).ReadRun()
 		if err != nil {
 			return app.Failf("read run: %v", err)
 		}
@@ -71,7 +71,7 @@ func (a *App) sdlcDriveUntilDone(ctx context.Context, runID string) error {
 }
 
 func (a *App) pauseDriveError(runID string, cause error) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -112,7 +112,7 @@ func (a *App) sdlcDrive(ctx context.Context, runID string) (driveErr error) {
 			_ = a.pauseDriveError(runID, driveErr)
 		}
 	}()
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	run, err := store.ReadRun()
 	if err != nil {
 		return app.Failf("read run: %v", err)
@@ -192,7 +192,7 @@ func (a *App) sdlcDrive(ctx context.Context, runID string) (driveErr error) {
 
 func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmentVal adaptive.Assignment) error {
 	assignment := &assignmentVal
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	run, err := store.ReadRun()
 	if err != nil {
 		return app.Failf("read run: %v", err)
@@ -516,7 +516,7 @@ func validateReviewArtifact(diff []byte) error {
 }
 
 func (a *App) sdlcPauseUnsafeReview(runID string, assignment adaptive.Assignment, cause error) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -552,7 +552,7 @@ func (a *App) sdlcTimeoutAssignment(runID string, assignment adaptive.Assignment
 }
 
 func (a *App) sdlcFailAssignment(runID string, assignment adaptive.Assignment, cause error) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	if err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {

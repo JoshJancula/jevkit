@@ -46,7 +46,7 @@ func (a *App) progressFlush() {
 	}
 	root := runs[0]
 	for _, run := range runs {
-		if decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions(); err == nil {
+		if decisions, err := a.RunStore(run.RunID).ReadDecisions(); err == nil {
 			start := p.decisionSeen[run.RunID]
 			if start > len(decisions) {
 				start = 0
@@ -82,7 +82,7 @@ func (a *App) progressFlush() {
 				_, _ = fmt.Fprintln(p.out)
 			}
 		}
-		events, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadEvents()
+		events, err := a.RunStore(run.RunID).ReadEvents()
 		if err != nil {
 			continue
 		}
@@ -170,7 +170,7 @@ func (a *App) progressEvent(p *sdlcProgress, root, run ledger.Run, event ledger.
 }
 
 func (a *App) progressChildName(runID string) string {
-	if child, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun(); err == nil {
+	if child, err := a.RunStore(runID).ReadRun(); err == nil {
 		return child.Workflow
 	}
 	return "child"

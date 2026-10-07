@@ -23,7 +23,7 @@ func (a *App) setRunSessionStrategy(id, strategy string) error {
 	if !app.RunIDPattern.MatchString(id) {
 		return app.Usagef("invalid run ID")
 	}
-	store := ledger.Open(a.SDLCRunsDir(), id)
+	store := a.RunStore(id)
 	return store.WithRunLock(func() error {
 		r, err := store.ReadRun()
 		if err != nil {
@@ -104,7 +104,7 @@ func sessionCompactAvailable(runtime string) bool {
 }
 
 func (a *App) pauseSessionRecovery(runID string, assignment adaptive.Assignment, cause error) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	if err := store.WithRunLock(func() error {
 		r, err := store.ReadRun()
 		if err != nil {

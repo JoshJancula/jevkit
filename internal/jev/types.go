@@ -259,7 +259,7 @@ func (r Request) Validate() error {
 }
 
 // Answer is a sealed set: NoulAnswer, ChoiceAnswer and ScoreAnswer.
-type Answer interface{ answerType() string }
+type Answer interface{ Kind() string }
 
 // NoulAnswer is the answer to a noul question.
 type NoulAnswer struct{ Noul float64 }
@@ -285,9 +285,9 @@ type ScoreAnswer struct {
 	RawDistribution json.RawMessage
 }
 
-func (NoulAnswer) answerType() string   { return "noul" }
-func (ChoiceAnswer) answerType() string { return "choice" }
-func (ScoreAnswer) answerType() string  { return "score" }
+func (NoulAnswer) Kind() string   { return "noul" }
+func (ChoiceAnswer) Kind() string { return "choice" }
+func (ScoreAnswer) Kind() string  { return "score" }
 
 // Usage reports token accounting from the API.
 type Usage struct {

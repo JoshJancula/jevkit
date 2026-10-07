@@ -58,7 +58,7 @@ func (a *App) saveReviewRecovery(store *ledger.Store, assignment adaptive.Assign
 }
 
 func (a *App) finishReviewRecovery(runID string, assignment adaptive.Assignment, reply worker.Reply) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	if reply.Outcome == "approved" && len(reply.WorkspaceDrift) > 0 {
 		cause := "workspace changed during assessment; assess the changed workspace again"
 		return store.WithRunLock(func() error {
@@ -105,7 +105,7 @@ func (a *App) finishReviewRecovery(runID string, assignment adaptive.Assignment,
 // legacy path is restricted to the historical drift failure with a saved final
 // stream, a matching invocation and a verified patch digest.
 func (a *App) recoverReview(ctx context.Context, runID string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	run, err := store.ReadRun()
 	if err != nil {
 		return err

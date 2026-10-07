@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
 // sdlcShowTimeline turns durable decisions into a short account of a run.
@@ -22,7 +21,7 @@ func (a *App) sdlcShowTimeline(infos map[string]sdlcRunInfo, rootID string) {
 		if !ok {
 			return
 		}
-		decisions, err := ledger.Open(a.SDLCRunsDir(), id).ReadDecisions()
+		decisions, err := a.RunStore(id).ReadDecisions()
 		if err == nil {
 			for _, d := range decisions {
 				if !sdlcTimelineKind(d.Kind, d.Trigger) {

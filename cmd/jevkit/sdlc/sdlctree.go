@@ -17,7 +17,7 @@ func (a *App) rootRun(run ledger.Run) (ledger.Run, error) {
 			return ledger.Run{}, fmt.Errorf("sdlc: run %s: parent chain is deeper than %d; the ledger may be corrupt", run.RunID, sdlcMaxChildDepth)
 		}
 		var err error
-		run, err = ledger.Open(a.SDLCRunsDir(), run.ParentRunID).ReadRun()
+		run, err = a.RunStore(run.ParentRunID).ReadRun()
 		if err != nil {
 			return ledger.Run{}, err
 		}

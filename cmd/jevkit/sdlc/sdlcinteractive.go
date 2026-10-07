@@ -116,7 +116,7 @@ func (a *App) sdlcReadKey(ctx context.Context) (int, error) {
 }
 
 func (a *App) sdlcApprovalTarget(rootID string) (string, ledger.Run, error) {
-	run, err := ledger.Open(a.SDLCRunsDir(), rootID).ReadRun()
+	run, err := a.RunStore(rootID).ReadRun()
 	if err != nil {
 		return "", ledger.Run{}, err
 	}
@@ -131,7 +131,7 @@ func (a *App) sdlcApprovalTarget(rootID string) (string, ledger.Run, error) {
 			return "", ledger.Run{}, app.Failf("run %s has no child plan", rootID)
 		}
 		childID := run.StageFlow.ChildRunID
-		child, err := ledger.Open(a.SDLCRunsDir(), childID).ReadRun()
+		child, err := a.RunStore(childID).ReadRun()
 		return childID, child, err
 	default:
 		return "", ledger.Run{}, nil
@@ -151,7 +151,7 @@ func (a *App) sdlcShowPlan(rootID string) error {
 		a.WorkDir = run.WorkDir
 		defer func() { a.WorkDir = old }()
 	}
-	store := ledger.Open(a.SDLCRunsDir(), targetID)
+	store := a.RunStore(targetID)
 	st := run.Adaptive
 	b, err := ensurePlanSideArtifacts(store, st, st.MaxConcurrent, remainingAssignmentBudget(run))
 	if err != nil {
@@ -193,7 +193,7 @@ func (a *App) sdlcAskPlanDecision(ctx context.Context, rootID string) (string, s
 	if err := a.sdlcShowPlan(rootID); err != nil {
 		return "", "", err
 	}
-	if input, ok := a.Stdin.(*os.File); ok && term.IsTerminal(int(input.Fd())) {
+	if input, ok := a.Stdin.(*os.File); ok && app.IsTerminal(input) {
 		old, err := term.MakeRaw(int(input.Fd()))
 		if err != nil {
 			return "", "", err
@@ -262,7 +262,7 @@ func (a *App) sdlcRenderReviewMenu(selected int, redraw bool) {
 
 func (a *App) sdlcFeedbackBoxWidth() int {
 	width := 70
-	if out, ok := a.Stdout.(*os.File); ok && term.IsTerminal(int(out.Fd())) {
+	if out, ok := a.Stdout.(*os.File); ok && app.IsTerminal(out) {
 		if columns, _, err := term.GetSize(int(out.Fd())); err == nil {
 			width = min(width, max(12, columns-2))
 		}
@@ -397,7 +397,7 @@ func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
 	if targetID == "" || strings.TrimSpace(feedback) == "" {
 		return app.Usagef("a pending plan and a change request are required")
 	}
-	store := ledger.Open(a.SDLCRunsDir(), targetID)
+	store := a.RunStore(targetID)
 	if err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -447,7 +447,7 @@ func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
 	if targetID == rootID {
 		return nil
 	}
-	parentStore := ledger.Open(a.SDLCRunsDir(), rootID)
+	parentStore := a.RunStore(rootID)
 	return parentStore.WithRunLock(func() error {
 		parent, err := parentStore.ReadRun()
 		if err != nil {

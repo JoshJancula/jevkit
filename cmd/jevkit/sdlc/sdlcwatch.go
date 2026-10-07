@@ -44,13 +44,13 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 	stdout, ok := a.Stdout.(*os.File)
 	tty := false
 	if ok {
-		tty = term.IsTerminal(int(stdout.Fd()))
+		tty = app.IsTerminal(stdout)
 	}
 	var inputBytes <-chan byte
 	var inputParser watchInputParser
 	if tty {
 		var restore func()
-		if input, ok := a.Stdin.(*os.File); ok && term.IsTerminal(int(input.Fd())) {
+		if input, ok := a.Stdin.(*os.File); ok && app.IsTerminal(input) {
 			if old, err := term.MakeRaw(int(input.Fd())); err == nil {
 				restore = func() { _ = term.Restore(int(input.Fd()), old) }
 			}
@@ -142,7 +142,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 		}
 		var events []ledger.Event
 		for _, r := range runs {
-			items, err := ledger.Open(a.SDLCRunsDir(), r.RunID).ReadEvents()
+			items, err := a.RunStore(r.RunID).ReadEvents()
 			if err == nil {
 				events = append(events, items...)
 			}
@@ -167,7 +167,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 		}
 		var decisions []ledger.Decision
 		for _, r := range runs {
-			items, err := ledger.Open(a.SDLCRunsDir(), r.RunID).ReadDecisions()
+			items, err := a.RunStore(r.RunID).ReadDecisions()
 			if err == nil {
 				decisions = append(decisions, items...)
 			}
@@ -260,7 +260,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 		case err := <-driveDone:
 			driveDone = nil
 			driveErr = err
-			fresh, readErr := ledger.Open(a.SDLCRunsDir(), root).ReadRun()
+			fresh, readErr := a.RunStore(root).ReadRun()
 			if readErr != nil {
 				return readErr
 			}
@@ -513,10 +513,10 @@ func watchTTYLeave() string {
 }
 
 func (a *App) sdlcPauseCause(root string, driveErr error) string {
-	if run, err := ledger.Open(a.SDLCRunsDir(), root).ReadRun(); err == nil && run.Adaptive != nil && run.Adaptive.Stage == "paused" && run.Adaptive.PendingReason != "" {
+	if run, err := a.RunStore(root).ReadRun(); err == nil && run.Adaptive != nil && run.Adaptive.Stage == "paused" && run.Adaptive.PendingReason != "" {
 		return run.Adaptive.PendingReason
 	}
-	if decisions, err := ledger.Open(a.SDLCRunsDir(), root).ReadDecisions(); err == nil {
+	if decisions, err := a.RunStore(root).ReadDecisions(); err == nil {
 		latestPause := -1
 		for i, decision := range slices.Backward(decisions) {
 			if decision.Kind == "stage-transition" && decision.Choice == "paused" {

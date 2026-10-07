@@ -72,7 +72,7 @@ func (a *App) sdlcDeleteApply(scope []ledger.Run) (deleted []string, usageRemove
 		ordered[i], ordered[j] = ordered[j], ordered[i]
 	}
 	for _, r := range ordered {
-		store := ledger.Open(a.SDLCRunsDir(), r.RunID)
+		store := a.RunStore(r.RunID)
 		lockErr := store.WithRunLock(func() error {
 			fresh, readErr := store.ReadRun()
 			if os.IsNotExist(readErr) {
@@ -209,9 +209,7 @@ func (a *App) sdlcEncodeDeleteReport(rows []sdlcDeleteRunSummary, activeIDs []st
 		Applied: applied, DeletedRunIDs: deletedIDs, UsageRecordsRemoved: usageRemoved,
 		Note: "jevkit cannot erase session state kept by the agent runtime itself; it only removes what it saved locally",
 	}
-	enc := json.NewEncoder(a.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return a.PrintJSON(out)
 }
 
 // sdlcPruneLogs removes saved diagnostic streams (stdout/stderr/lines.jsonl,
@@ -493,9 +491,7 @@ func (a *App) sdlcRunPruneLogsOnly(selections []sdlcPruneSelection, apply bool, 
 				EstimatedTotalBytes int64 `json:"estimatedTotalBytes"`
 				Applied             bool  `json:"applied"`
 			}{Runs: rows, EstimatedTotalBytes: totalLogBytes}
-			enc := json.NewEncoder(a.Stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(out)
+			return a.PrintJSON(out)
 		}
 		a.Heading("WOULD PRUNE LOGS (preview; pass --apply to prune)")
 		if len(rows) == 0 {
@@ -533,9 +529,7 @@ func (a *App) sdlcRunPruneLogsOnly(selections []sdlcPruneSelection, apply bool, 
 			FreedBytes             int64               `json:"freedBytes"`
 			Applied                bool                `json:"applied"`
 		}{PrunedInvocationsByRun: pruned, FreedBytes: freedTotal, Applied: true}
-		enc := json.NewEncoder(a.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(out)
+		return a.PrintJSON(out)
 	}
 	a.Heading("PRUNED LOGS")
 	if len(pruned) == 0 {

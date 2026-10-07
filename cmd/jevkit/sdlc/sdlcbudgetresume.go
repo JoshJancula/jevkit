@@ -15,7 +15,7 @@ import (
 )
 
 func (a *App) extendBudget(id string, add ledger.Allowances, timeout time.Duration, action string) error {
-	run, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
+	run, err := a.RunStore(id).ReadRun()
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func recoverBudgetPhase(run ledger.Run, retry bool) (string, error) {
 // Reopen only budget checkpoints whose relevant allowances are now available.
 // Read each run afresh under its own lock; never nest child locks under root.
 func (a *App) continueBudgetTree(id string, retry bool) error {
-	selected, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
+	selected, err := a.RunStore(id).ReadRun()
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (a *App) continueBudgetTree(id string, retry bool) error {
 		if candidate.Adaptive == nil || !adaptive.BudgetPause(candidate.Adaptive.Outcome) {
 			continue
 		}
-		store := ledger.Open(a.SDLCRunsDir(), candidate.RunID)
+		store := a.RunStore(candidate.RunID)
 		if err := store.WithRunLock(func() error {
 			run, err := store.ReadRun()
 			if err != nil {
@@ -196,7 +196,7 @@ func (a *App) sdlcRecoveryNext(run ledger.Run, id string) string {
 // This prompt uses the existing shared input pump, including from the dashboard.
 // Enter accepts an editable amount, but only an explicit final yes grants it.
 func (a *App) askBudgetExtension(ctx context.Context, id string) (bool, error) {
-	run, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
+	run, err := a.RunStore(id).ReadRun()
 	if err != nil {
 		return false, err
 	}

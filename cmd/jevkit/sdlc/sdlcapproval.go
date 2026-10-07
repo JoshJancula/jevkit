@@ -14,7 +14,7 @@ import (
 // A run only needs a gate when it is about to assign implementation work.
 // Approval is bound to plan.md, checks.json, and subtasks.json digests.
 func (a *App) sdlcPlanApprovalGate(runID string) (bool, error) {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	var paused bool
 	err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
@@ -113,14 +113,14 @@ func (a *App) sdlcCommandAuthorizationGateLocked(run ledger.Run, store *ledger.S
 }
 
 func (a *App) sdlcApprovePlan(runID string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	initial, err := store.ReadRun()
 	if err != nil {
 		return app.Failf("read run: %v", err)
 	}
 	if initial.Adaptive != nil && initial.Adaptive.Outcome == "child-plan-approval-required" && initial.StageFlow != nil && initial.StageFlow.ChildRunID != "" {
 		childID := initial.StageFlow.ChildRunID
-		child, err := ledger.Open(a.SDLCRunsDir(), childID).ReadRun()
+		child, err := a.RunStore(childID).ReadRun()
 		if err != nil {
 			return err
 		}
@@ -191,7 +191,7 @@ func (a *App) sdlcApprovePlan(runID string) error {
 }
 
 func (a *App) sdlcAuthorizeChecks(runID string, expectedDigest string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 // These are personal, project-specific preferences. Agent hook files remain
@@ -218,7 +217,7 @@ func (a *App) sdlcAskYesNo(ctx context.Context, prompt string) (bool, error) {
 		return a.Confirm(prompt)
 	}
 	input, ok := a.Stdin.(*os.File)
-	if !ok || !term.IsTerminal(int(input.Fd())) {
+	if !ok || !app.IsTerminal(input) {
 		return false, nil
 	}
 	_, _ = fmt.Fprintf(a.Stdout, "%s [y/N]: ", prompt)

@@ -6,11 +6,10 @@ import (
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
-	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
 func (a *App) sdlcPauseInjectionReview(runID, id string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {

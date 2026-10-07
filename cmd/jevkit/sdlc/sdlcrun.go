@@ -8,10 +8,8 @@ import (
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
-	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 // run is the ordinary one-command path. Lower-level commands remain for host
@@ -105,7 +103,7 @@ func (a *App) sdlcRunSilent(ctx context.Context, name, task, taskFile string, fi
 	}
 	_, _ = fmt.Fprintf(out, "%s\n", id)
 	completed := ""
-	if initial, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun(); err == nil && initial.Adaptive != nil {
+	if initial, err := a.RunStore(id).ReadRun(); err == nil && initial.Adaptive != nil {
 		completed = initial.Adaptive.Stage
 	}
 	if step {
@@ -118,7 +116,7 @@ func (a *App) sdlcRunSilent(ctx context.Context, name, task, taskFile string, fi
 }
 
 func (a *App) sdlcSilentStatus(out io.Writer, id string, step bool, completed string) {
-	r, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
+	r, err := a.RunStore(id).ReadRun()
 	if err != nil {
 		return
 	}
@@ -196,7 +194,7 @@ func (a *App) sdlcRunCreated(ctx context.Context, name, task, taskFile string, f
 func (a *App) sdlcInteractive() bool {
 	input, inputOK := a.Stdin.(*os.File)
 	output, outputOK := a.Stdout.(*os.File)
-	return inputOK && outputOK && term.IsTerminal(int(input.Fd())) && term.IsTerminal(int(output.Fd()))
+	return inputOK && outputOK && app.IsTerminal(input) && app.IsTerminal(output)
 }
 
 func (a *App) sdlcDashboardWorker() *App {

@@ -245,38 +245,18 @@ func optionsArg(args map[string]json.RawMessage, setID string) ([]string, error)
 // buildQuestions turns a registry set into wire questions, filling the
 // call-time options of any choice that declares none.
 func buildQuestions(set *registry.Set, options []string) (map[string]jev.Question, error) {
-	out := make(map[string]jev.Question, len(set.Questions))
+	dynamic := map[string]map[string]json.RawMessage{}
 	for id, q := range set.Questions {
-		switch q.Type {
-		case "choice":
-			criteria := map[string]json.RawMessage{}
-			if emptyCriteria(q.Criteria) {
-				for _, o := range options {
-					criteria[o] = jev.Null()
-				}
-			} else if err := json.Unmarshal(q.Criteria, &criteria); err != nil {
-				return nil, err
-			}
-			out[id] = jev.ChoiceQuestion{Instructions: q.Instructions, Criteria: criteria}
-		case "score":
-			var levels []json.RawMessage
-			if err := json.Unmarshal(q.Criteria, &levels); err != nil {
-				return nil, err
-			}
-			out[id] = jev.ScoreQuestion{Instructions: q.Instructions, Criteria: levels}
-		case "noul":
-			criteria := map[string]json.RawMessage{}
-			if len(q.Criteria) > 0 {
-				if err := json.Unmarshal(q.Criteria, &criteria); err != nil {
-					return nil, err
-				}
-			}
-			out[id] = jev.NoulQuestion{Instructions: q.Instructions, Criteria: criteria}
-		default:
-			return nil, fmt.Errorf("unknown question type %q", q.Type)
+		if q.CriteriaMode != "call-time" {
+			continue
 		}
+		criteria := map[string]json.RawMessage{}
+		for _, option := range options {
+			criteria[option] = jev.Null()
+		}
+		dynamic[id] = criteria
 	}
-	return out, nil
+	return set.JevQuestions(dynamic)
 }
 
 // ask calls Jev. On any failure it returns the finished tool result or
@@ -334,41 +314,14 @@ func answersJSON(answers map[string]jev.Answer) map[string]any {
 }
 
 // answerKind names an answer's SystemOne type.
-func answerKind(a jev.Answer) string {
-	switch a.(type) {
-	case jev.NoulAnswer:
-		return "noul"
-	case jev.ChoiceAnswer:
-		return "choice"
-	case jev.ScoreAnswer:
-		return "score"
-	default:
-		return ""
-	}
-}
 
 // fullAnswerJSON renders one answer with every field SystemOne returned:
 // type, confidence, probabilities and (for Score) legend/distribution.
 func fullAnswerJSON(a jev.Answer) map[string]any {
-	out := map[string]any{"type": answerKind(a)}
-	switch v := a.(type) {
-	case jev.NoulAnswer:
-		out["noul"] = v.Noul
-	case jev.ChoiceAnswer:
-		out["choice"] = v.Choice
-		out["confidence"] = v.Confidence
-		if len(v.Probabilities) > 0 {
-			out["probabilities"] = v.Probabilities
-		}
-	case jev.ScoreAnswer:
-		out["score"] = v.Score
-		out["confidence"] = v.Confidence
-		if len(v.Legend) > 0 {
-			out["legend"] = v.Legend
-		}
-		if len(v.Distribution) > 0 {
-			out["distribution"] = v.Distribution
-		}
+	out := jev.AnswerJSON(a)
+	out["type"] = a.Kind()
+	if v, ok := a.(jev.ChoiceAnswer); ok && len(v.Probabilities) == 0 {
+		delete(out, "probabilities")
 	}
 	return out
 }

@@ -114,3 +114,18 @@ func RedactRawJSON(r *redact.Redactor, raw json.RawMessage) (json.RawMessage, er
 	}
 	return out, nil
 }
+
+// PrintJSON writes an indented JSON value followed by a newline.
+func (a *App) PrintJSON(v any) error {
+	enc := json.NewEncoder(a.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// ValidateFormat checks the common CLI output formats.
+func ValidateFormat(format string) error {
+	if format != "text" && format != "json" {
+		return Usagef("--format must be text or json")
+	}
+	return nil
+}

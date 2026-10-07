@@ -268,8 +268,8 @@ func (a *App) sdlcStart(ctx context.Context, workflowName, task, taskFile string
 
 // sdlcStartWithRunID is shared by start and run.
 func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFile string, fileArgs []string, selectOnly bool, format, profile string, created *string, drive bool) error {
-	if format != "text" && format != "json" {
-		return app.Usagef("--format must be text or json")
+	if err := app.ValidateFormat(format); err != nil {
+		return err
 	}
 	if (task == "") == (taskFile == "") {
 		return app.Usagef("exactly one of --task or --task-file is required")
@@ -344,7 +344,7 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 				return startErr
 			}
 			if created != nil && *created != "" {
-				store := ledger.Open(a.SDLCRunsDir(), *created)
+				store := a.RunStore(*created)
 				run, err := store.ReadRun()
 				if err != nil {
 					return err
@@ -456,7 +456,7 @@ func (a *App) startStageFlow(wf availableWorkflow, task string, files []seed.Fil
 	if err != nil {
 		return err
 	}
-	if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
+	if err := a.RunStore(runID).WriteRun(run); err != nil {
 		return app.Failf("create run: %v", err)
 	}
 	if created != nil {
@@ -601,7 +601,7 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 	}
 	now := a.Clock()
 	runID := a.newRunID(now)
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	ts := now.UTC().Format(time.RFC3339)
 	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, AllowRead: append([]string(nil), a.sdlcAllowRead...), Workflow: name, Task: task, CreatedAt: ts, UpdatedAt: ts, Adaptive: &st, TreeUsage: &ledger.TreeUsage{}, SessionStrategy: a.sdlcSessionChoice, RuntimeIntegration: a.sdlcRuntimeChoice, RequirePlanApproval: !a.sdlcAutoChoice}
 	snapshotBudget(&run, p)

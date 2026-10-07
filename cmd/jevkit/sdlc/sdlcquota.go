@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
@@ -47,7 +46,7 @@ func (a *App) sdlcRunTreeQuotaBytes() int64 {
 // a human can run to free space before retrying — never a claim that older
 // runs were silently removed.
 func (a *App) sdlcQuotaCheck(runID string) error {
-	run, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err := a.RunStore(runID).ReadRun()
 	if err == nil {
 		run, err = a.rootRun(run)
 	}

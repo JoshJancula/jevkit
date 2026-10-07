@@ -15,7 +15,7 @@ func (a *App) advanceBudgetFlow(run *ledger.Run, st *adaptive.State, answer stri
 	flow := run.StageFlow
 	flow.PendingAnswer = answer
 	run.Adaptive = st
-	store := ledger.Open(a.SDLCRunsDir(), run.RunID)
+	store := a.RunStore(run.RunID)
 	if err := store.WriteRun(*run); err != nil {
 		return err
 	}

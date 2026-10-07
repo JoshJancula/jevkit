@@ -69,7 +69,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			if transition.ChildRunID == "" {
 				continue
 			}
-			previous, err := ledger.Open(a.SDLCRunsDir(), transition.ChildRunID).ReadRun()
+			previous, err := a.RunStore(transition.ChildRunID).ReadRun()
 			if err != nil {
 				return app.Failf("read previous child run: %v", err)
 			}
@@ -99,7 +99,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			return nil
 		}
 		childID = fmt.Sprintf("%s-c%d", runID, parent.StageFlow.Steps)
-		childStore := ledger.Open(a.SDLCRunsDir(), childID)
+		childStore := a.RunStore(childID)
 		if child, err := childStore.ReadRun(); err == nil {
 			if child.ParentRunID != runID || child.Depth != parent.Depth+1 {
 				return app.Failf("child run ID %s is already in use", childID)
@@ -127,7 +127,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 		return err
 	}
 	a.progressFlush()
-	childStore := ledger.Open(a.SDLCRunsDir(), childID)
+	childStore := a.RunStore(childID)
 	child, err := childStore.ReadRun()
 	if err != nil {
 		return app.Failf("read child run: %v", err)
@@ -252,7 +252,7 @@ func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID strin
 		if ancestor.ParentRunID == "" {
 			break
 		}
-		ancestor, err = ledger.Open(a.SDLCRunsDir(), ancestor.ParentRunID).ReadRun()
+		ancestor, err = a.RunStore(ancestor.ParentRunID).ReadRun()
 		if err != nil {
 			return fmt.Errorf("read ancestor run: %w", err)
 		}

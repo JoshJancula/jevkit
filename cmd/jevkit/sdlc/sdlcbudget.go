@@ -103,7 +103,7 @@ func (a *App) historicalActiveTime(root ledger.Run) (float64, bool) {
 	type interval struct{ start, end time.Time }
 	var intervals []interval
 	for _, run := range runs {
-		decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions()
+		decisions, err := a.RunStore(run.RunID).ReadDecisions()
 		if err != nil {
 			return 0, false
 		}
@@ -157,7 +157,7 @@ func (a *App) updateOwnedBudget(run ledger.Run, p enrollment.Policy, id, owner s
 	}
 	var result ledger.Budget
 	var warnings []string
-	err = ledger.Open(a.SDLCRunsDir(), root.RunID).UpdateBudget(func() (ledger.Budget, error) { return a.initialBudget(root, p) }, func(b *ledger.Budget) error {
+	err = a.RunStore(root.RunID).UpdateBudget(func() (ledger.Budget, error) { return a.initialBudget(root, p) }, func(b *ledger.Budget) error {
 		if id != "" {
 			if activity, ok := b.Activities[id]; ok && activity.Owner == owner {
 				activity.Seen = a.Clock()
@@ -187,7 +187,7 @@ func (a *App) budgetView(run ledger.Run, p enrollment.Policy) (ledger.Budget, er
 	if err != nil {
 		return ledger.Budget{}, err
 	}
-	b, err := ledger.Open(a.SDLCRunsDir(), root.RunID).ReadBudget()
+	b, err := a.RunStore(root.RunID).ReadBudget()
 	if os.IsNotExist(err) {
 		b, err = a.initialBudget(root, p)
 	}
@@ -243,7 +243,7 @@ func (a *App) budgetGate(run *ledger.Run, p enrollment.Policy, kind string) erro
 		reason = "stage-step-budget-exhausted"
 	}
 	run.Adaptive.Pause(reason)
-	if err := ledger.Open(a.SDLCRunsDir(), run.RunID).WriteRun(*run); err != nil {
+	if err := a.RunStore(run.RunID).WriteRun(*run); err != nil {
 		return err
 	}
 	return fmt.Errorf("run %s %s: budgets exhausted: %s; %s", run.RunID, run.Adaptive.Stage, strings.Join(blocked, ", "), a.budgetCommand(*run, b))
@@ -424,7 +424,7 @@ func (a *App) budgetRecoveryRun(run ledger.Run) ledger.Run {
 		if id == "" {
 			break
 		}
-		child, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
+		child, err := a.RunStore(id).ReadRun()
 		if err != nil || child.Adaptive == nil || !adaptive.BudgetPause(child.Adaptive.Outcome) {
 			break
 		}

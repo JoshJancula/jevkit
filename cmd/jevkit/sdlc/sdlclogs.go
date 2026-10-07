@@ -54,7 +54,7 @@ func (a *App) sdlcTree(root string) ([]ledger.Run, error) {
 		if !e.IsDir() || !app.RunIDPattern.MatchString(e.Name()) {
 			continue
 		}
-		r, err := ledger.Open(a.SDLCRunsDir(), e.Name()).ReadRun()
+		r, err := a.RunStore(e.Name()).ReadRun()
 		if err == nil {
 			runs[r.RunID] = r
 		}
@@ -133,7 +133,7 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 		if seen && !w.member[name] {
 			continue
 		}
-		r, err := ledger.Open(a.SDLCRunsDir(), name).ReadRun()
+		r, err := a.RunStore(name).ReadRun()
 		if err != nil {
 			continue
 		}
@@ -199,7 +199,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 		}
 		for _, run := range runs {
 			if f.stream == "" || f.stream == "decisions" {
-				decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions()
+				decisions, err := a.RunStore(run.RunID).ReadDecisions()
 				if err != nil {
 					return err
 				}

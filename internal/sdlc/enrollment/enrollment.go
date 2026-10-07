@@ -3,14 +3,13 @@
 package enrollment
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"slices"
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/JoshJancula/jevkit/internal/yamlutil"
 )
 
 const (
@@ -132,9 +131,7 @@ func LoadPolicy(path string) (Policy, error) {
 		return Policy{}, fmt.Errorf("read project policy %s: %w", path, err)
 	}
 	p := DefaultPolicy()
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(&p); err != nil {
+	if err := yamlutil.Decode(raw, &p); err != nil {
 		return Policy{}, fmt.Errorf("parse project policy %s: %w", path, err)
 	}
 	if err := p.Validate(); err != nil {
@@ -192,9 +189,7 @@ func LoadRoster(path string) (Roster, error) {
 		return Roster{}, fmt.Errorf("read user roster %s: %w", path, err)
 	}
 	var r Roster
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(&r); err != nil {
+	if err := yamlutil.Decode(raw, &r); err != nil {
 		return Roster{}, fmt.Errorf("parse user roster %s: %w", path, err)
 	}
 	if err := r.Validate(); err != nil {

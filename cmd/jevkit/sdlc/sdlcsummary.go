@@ -72,18 +72,18 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		_, _ = fmt.Fprintf(out, "  Note:     %s\n", summaryText(a, driveErr.Error()))
 	}
 	if root.Adaptive != nil && root.RequirePlanApproval && root.Adaptive.PlanRevision != "" && !planApprovalComplete(root) {
-		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", ledger.Open(a.SDLCRunsDir(), rootID).Dir+"/artifacts/plan.md")
+		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", a.RunStore(rootID).Dir+"/artifacts/plan.md")
 	}
 	if root.Adaptive != nil && root.Adaptive.Outcome == "command-authorization-required" {
-		_, _ = fmt.Fprintf(out, "  Checks:   %s\n", ledger.Open(a.SDLCRunsDir(), rootID).Dir+"/artifacts/checks.json")
+		_, _ = fmt.Fprintf(out, "  Checks:   %s\n", a.RunStore(rootID).Dir+"/artifacts/checks.json")
 	}
 	if root.Adaptive != nil && root.Adaptive.Outcome == "child-plan-approval-required" && root.StageFlow != nil {
-		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", ledger.Open(a.SDLCRunsDir(), root.StageFlow.ChildRunID).Dir+"/artifacts/plan.md")
+		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", a.RunStore(root.StageFlow.ChildRunID).Dir+"/artifacts/plan.md")
 	}
 
 	var actions []ledger.Decision
 	for _, run := range runs {
-		decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions()
+		decisions, err := a.RunStore(run.RunID).ReadDecisions()
 		if err != nil {
 			continue
 		}
@@ -98,7 +98,7 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 	if len(actions) == 0 {
 		var events []ledger.Event
 		for _, run := range runs {
-			items, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadEvents()
+			items, err := a.RunStore(run.RunID).ReadEvents()
 			if err == nil {
 				events = append(events, items...)
 			}
@@ -185,7 +185,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 			continue
 		}
 		artifact := "responses/" + d.Invocation + ".txt"
-		data, err := ledger.Open(a.SDLCRunsDir(), d.RunID).ReadArtifact(artifact)
+		data, err := a.RunStore(d.RunID).ReadArtifact(artifact)
 		if err != nil || strings.TrimSpace(string(data)) == "" {
 			continue
 		}

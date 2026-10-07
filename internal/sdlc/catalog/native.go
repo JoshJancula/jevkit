@@ -159,9 +159,7 @@ func parseAgentFile(path string) NativeAgent {
 		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: missing --- frontmatter delimiters", path)}}
 	}
 	var fm frontmatter
-	dec := yaml.NewDecoder(bytes.NewReader(body))
-	dec.KnownFields(false) // a subagent's frontmatter may carry fields jevkit doesn't use (tools, color, ...).
-	if err := dec.Decode(&fm); err != nil {
+	if err := yaml.Unmarshal(body, &fm); err != nil {
 		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: invalid frontmatter: %v", path, err)}}
 	}
 	if fm.Name == "" || fm.Description == "" {

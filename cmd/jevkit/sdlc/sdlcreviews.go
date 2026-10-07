@@ -21,7 +21,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 	if a.outputMu == nil {
 		a.outputMu = &sync.Mutex{}
 	}
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	policy, _, err := a.sdlcEnrollment()
 	if err != nil {
 		return app.Failf("%v", err)
@@ -199,7 +199,7 @@ func (a *App) reviewAdmitCap(run ledger.Run, policy enrollment.Policy) (int, err
 }
 
 func (a *App) sdlcNoteCancelledReview(runID string, assignment adaptive.Assignment, reason string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
