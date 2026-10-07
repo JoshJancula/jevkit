@@ -363,7 +363,7 @@ func TestFanoutUnavailableIsolationPauses(t *testing.T) {
 	// Drive again after manually injecting an in-flight writable sequential slot.
 	now := a.Clock()
 	store := ledger.Open(a.SDLCRunsDir(), id)
-	_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		st := s.Subtasks["api"]
 		st.Status = adaptive.SubtaskRunning
 		st.ReadOnly = false
@@ -420,7 +420,7 @@ func TestFanoutCancellationAndCrashRecovery(t *testing.T) {
 
 	// Crash recovery: leave a running lease with dead pid, then drive reconciles.
 	store := ledger.Open(a.SDLCRunsDir(), id)
-	_ = store.UpdateFanout(a.Clock(), func(r *ledger.Run, s *adaptive.Schedule) error {
+	_ = store.ReserveFanoutSlot(a.Clock(), func(r *ledger.Run, s *adaptive.Schedule) error {
 		st := s.Subtasks["api"]
 		st.Status = adaptive.SubtaskRunning
 		st.PID = 1 << 28 // unlikely live

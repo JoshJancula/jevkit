@@ -20,9 +20,6 @@ const legacyAntigravityHookMarker = "hook antigravity"
 
 const AntigravityPreToolMarker = "_runtime dispatch --protocol 1 antigravity pre-tool"
 
-// AntigravityPostToolMarker is retained for removal of old telemetry hooks.
-const AntigravityPostToolMarker = "_runtime dispatch --protocol 1 antigravity post-tool"
-
 // AntigravityHooksGroup is the top-level group key written into .agents/hooks.json
 // (ralph uses "ralph-native"; jevkit owns its own group).
 const AntigravityHooksGroup = "jevkit"

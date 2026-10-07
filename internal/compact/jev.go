@@ -17,12 +17,11 @@ type Asker interface {
 // JevOptions controls optional model-assisted compaction. The zero value is
 // safe: compaction is disabled by default.
 type JevOptions struct {
-	Enabled            bool
-	Shadow             bool
-	ThresholdBytes     int
-	MaxLinesPerRequest int
-	StateDir           string
-	AuthoritativeExit  bool
+	Enabled           bool
+	Shadow            bool
+	ThresholdBytes    int
+	StateDir          string
+	AuthoritativeExit bool
 	// RawPointer must contain the complete, byte-identical original output.
 	RawPointer   string
 	Runtime      string
@@ -43,10 +42,7 @@ func (o JevOptions) threshold() int {
 }
 
 func (o JevOptions) maxLines() int {
-	if o.MaxLinesPerRequest <= 0 {
-		return DefaultMaxLinesPerRequest
-	}
-	return min(o.MaxLinesPerRequest, jev.MaxChoiceOptions)
+	return min(DefaultMaxLinesPerRequest, jev.MaxChoiceOptions)
 }
 
 type JevResult struct {

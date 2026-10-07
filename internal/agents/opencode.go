@@ -19,9 +19,6 @@ const OpenCodePluginFile = "jevkit-runtime-hooks.ts"
 // staged TypeScript plugin. Installer matching is substring-based.
 const OpenCodePluginMarker = "JEVKIT_OPENCODE_PLUGIN"
 
-// OpenCodeHookMarker identifies the plugin's private runtime dispatcher call.
-const OpenCodeHookMarker = "_runtime dispatch --protocol 1 opencode"
-
 var opencodeEmptyPassthrough = []byte(`{}`)
 
 // OpenCode is the OpenCode adapter.

@@ -111,7 +111,7 @@ func TestIsolationNeverSharesLiveWorktreeConcurrently(t *testing.T) {
 	}
 }
 
-func TestScheduleReconcileDeadLeaseAndRetryConsumesAttempt(t *testing.T) {
+func TestScheduleReconcileDeadLease(t *testing.T) {
 	s := NewSchedule(testFanoutGraph(), "g", "rev")
 	now := time.Now().UTC()
 	if err := s.Reserve("api", Assignment{InvocationID: "i1", AgentID: "a1", Binding: "b1", Role: "implementer"}, "/wt", WorkspaceWorktree, "lease-1", now); err != nil {
@@ -121,15 +121,6 @@ func TestScheduleReconcileDeadLeaseAndRetryConsumesAttempt(t *testing.T) {
 	recovered := s.Reconcile(nil, now.Add(time.Second))
 	if len(recovered) != 1 || s.Subtasks["api"].Status != SubtaskFailed || s.Subtasks["api"].Attempt != 1 {
 		t.Fatalf("reconcile: %v %+v", recovered, s.Subtasks["api"])
-	}
-	if err := s.RetryFailed("api"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Reserve("api", Assignment{InvocationID: "i2", AgentID: "a1", Binding: "b1", Role: "implementer"}, "/wt", WorkspaceWorktree, "lease-2", now); err != nil {
-		t.Fatal(err)
-	}
-	if s.Subtasks["api"].Attempt != 2 {
-		t.Fatalf("retry did not consume another attempt: %+v", s.Subtasks["api"])
 	}
 }
 

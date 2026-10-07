@@ -80,7 +80,7 @@ func TestSchemaEmbedded(t *testing.T) {
 	var s struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	if err := json.Unmarshal(SchemaJSON(), &s); err != nil {
+	if err := json.Unmarshal(schemaJSON, &s); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(s.Properties["version"]), "1") {

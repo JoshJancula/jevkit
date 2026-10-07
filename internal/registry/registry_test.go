@@ -125,24 +125,3 @@ func TestParseRejects(t *testing.T) {
 		})
 	}
 }
-
-func TestThreshold(t *testing.T) {
-	r, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := r.IDs()[0]
-	s, _ := r.Set(id)
-	if got, err := r.Threshold(id, "act"); err != nil || got != s.Policy.ActThreshold {
-		t.Errorf("act = %v, %v", got, err)
-	}
-	if got, err := r.Threshold(id, "escalate"); err != nil || got != s.Policy.EscalateThreshold {
-		t.Errorf("escalate = %v, %v", got, err)
-	}
-	if _, err := r.Threshold(id, "other"); err == nil {
-		t.Error("bad which accepted")
-	}
-	if _, err := r.Threshold("nope", "act"); err == nil {
-		t.Error("unknown set accepted")
-	}
-}

@@ -10,19 +10,16 @@ import (
 
 // Integration outcome statuses persisted on the supervisor-owned record.
 const (
-	IntegrationStatusPending    = "pending"
-	IntegrationStatusApplied    = "applied"
-	IntegrationStatusConflict   = "conflict"
-	IntegrationStatusRepair     = "repair"
-	IntegrationStatusPaused     = "paused-for-human"
-	IntegrationStatusRolledBack = "rolled-back"
+	IntegrationStatusPending  = "pending"
+	IntegrationStatusApplied  = "applied"
+	IntegrationStatusConflict = "conflict"
+	IntegrationStatusRepair   = "repair"
+	IntegrationStatusPaused   = "paused-for-human"
 )
 
-// Apply/rollback policies are explicit so operators can inspect intent.
-const (
-	ApplyPreserveDirty = "preserve-dirty"
-	RollbackExplicit   = "explicit-rollback-of-applied-paths"
-)
+// ApplyPreserveDirty is the recorded apply policy: dirty project files are
+// never overwritten.
+const ApplyPreserveDirty = "preserve-dirty"
 
 // ArtifactIntegration is the durable integration decision JSON under the run.
 const ArtifactIntegration = "integration/decision.json"
@@ -103,17 +100,13 @@ type IntegrationRecord struct {
 	PathPlan              []PathApply           `json:"pathPlan,omitempty"`
 	PreservedDirty        []string              `json:"preservedDirty,omitempty"`
 	ApplyPolicy           string                `json:"applyPolicy,omitempty"`
-	RollbackPolicy        string                `json:"rollbackPolicy,omitempty"`
 	Decisions             []IntegrationDecision `json:"decisions,omitempty"`
 	Provenance            []SubtaskProvenance   `json:"provenance,omitempty"`
 	Repair                *RepairBrief          `json:"repair,omitempty"`
 	RepairAssignment      *Assignment           `json:"repairAssignment,omitempty"`
 	Summary               string                `json:"summary,omitempty"`
 	CombinedPatchArtifact string                `json:"combinedPatchArtifact,omitempty"`
-	CheckReceiptsCleared  bool                  `json:"checkReceiptsCleared,omitempty"`
-	AssessmentsCleared    bool                  `json:"assessmentsCleared,omitempty"`
 	AppliedAt             string                `json:"appliedAt,omitempty"`
-	RolledBackAt          string                `json:"rolledBackAt,omitempty"`
 }
 
 // CollectContributions builds contributions from a durable schedule plus driver-
@@ -178,7 +171,6 @@ func PlanIntegration(s Schedule, contribs []SubtaskContribution, project Project
 		SourceRevision:        s.SourceRevision,
 		ProjectHead:           project.HeadRevision,
 		ApplyPolicy:           ApplyPreserveDirty,
-		RollbackPolicy:        RollbackExplicit,
 		CombinedPatchArtifact: "patch.diff",
 	}
 	appliedSet := map[string]bool{}
@@ -362,29 +354,8 @@ func (r *IntegrationRecord) CommitApply(combinedPatch []byte, now time.Time) err
 	r.AppliedAt = now.UTC().Format(time.RFC3339)
 	r.AppliedSubtasks = uniqueSorted(append(r.AppliedSubtasks, r.PendingSubtasks...))
 	r.PendingSubtasks = nil
-	r.CheckReceiptsCleared = true
-	r.AssessmentsCleared = true
 	r.Decisions = append(r.Decisions, IntegrationDecision{
 		At: r.AppliedAt, Kind: "applied", Detail: "candidate fingerprint " + fp,
-	})
-	return nil
-}
-
-// Rollback clears applied state explicitly without touching preserved dirty files.
-func (r *IntegrationRecord) Rollback(now time.Time) error {
-	if r == nil {
-		return fmt.Errorf("adaptive: nil integration record")
-	}
-	if r.Status != IntegrationStatusApplied {
-		return fmt.Errorf("adaptive: rollback requires applied integration")
-	}
-	r.Status = IntegrationStatusRolledBack
-	r.RolledBackAt = now.UTC().Format(time.RFC3339)
-	r.CandidateFingerprint = ""
-	r.PendingSubtasks = append([]string(nil), r.AppliedSubtasks...)
-	r.AppliedSubtasks = nil
-	r.Decisions = append(r.Decisions, IntegrationDecision{
-		At: r.RolledBackAt, Kind: "rollback", Detail: r.RollbackPolicy,
 	})
 	return nil
 }

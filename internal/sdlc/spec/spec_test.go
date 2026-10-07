@@ -140,33 +140,6 @@ nodes:
 	}
 }
 
-func TestSeedableArtifacts(t *testing.T) {
-	y := `
-version: 1
-name: seed
-description: test
-nodes:
-  - id: a
-    kind: work
-    agent: self
-    next: done
-    produces:
-      - path: spec.md
-        seedable: true
-  - id: done
-    kind: terminal
-    outcome: succeeded
-`
-	w, err := Load([]byte(y))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	got := w.SeedableArtifacts()
-	if len(got) != 1 || got[0] != "spec.md" {
-		t.Fatalf("SeedableArtifacts() = %v, want [spec.md]", got)
-	}
-}
-
 func TestGateRoutesMustBeBinaryWithDefaultMatchingOne(t *testing.T) {
 	cases := []struct {
 		name, yaml, want string

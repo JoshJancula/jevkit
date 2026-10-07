@@ -131,15 +131,3 @@ func SelectAgents(target string, look func(string) (string, error), detectedOnly
 	}
 	return []Agent{a}, nil
 }
-
-// SupportedInstallAgents is the set of adapters available for new installs.
-func SupportedInstallAgents(in []Agent) []Agent {
-	out := make([]Agent, 0, len(in))
-	for _, a := range in {
-		if a == nil {
-			continue
-		}
-		out = append(out, a)
-	}
-	return out
-}

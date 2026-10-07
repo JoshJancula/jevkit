@@ -154,9 +154,6 @@ func compiledSchema() (*jsonschema.Schema, error) {
 	return schema, schemaErr
 }
 
-// SchemaJSON returns the embedded JSON Schema for version 1.
-func SchemaJSON() []byte { return append([]byte(nil), schemaJSON...) }
-
 // keyPath renders a JSON-pointer location as rules[1].pattern.
 func keyPath(loc []string) string {
 	var b strings.Builder

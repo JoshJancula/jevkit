@@ -168,21 +168,6 @@ func (r *Registry) IDs() []string {
 	return ids
 }
 
-// Threshold returns a set's "act" or "escalate" threshold.
-func (r *Registry) Threshold(id, which string) (float64, error) {
-	s, ok := r.Set(id)
-	if !ok {
-		return 0, fmt.Errorf("%w: %q", ErrUnknownSet, id)
-	}
-	switch which {
-	case "act":
-		return s.Policy.ActThreshold, nil
-	case "escalate":
-		return s.Policy.EscalateThreshold, nil
-	}
-	return 0, fmt.Errorf("registry: threshold must be act or escalate, got %q", which)
-}
-
 // ErrUnknownSet reports a question set id that is not registered.
 var ErrUnknownSet = errors.New("registry: unknown question set")
 

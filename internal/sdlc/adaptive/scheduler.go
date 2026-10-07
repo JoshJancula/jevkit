@@ -298,23 +298,6 @@ func (s *Schedule) MarkRunning(id string, pid int, now time.Time) error {
 	return nil
 }
 
-// Heartbeat refreshes a live lease.
-func (s *Schedule) Heartbeat(id, leaseOwner string, now time.Time) error {
-	st, ok := s.Subtasks[id]
-	if !ok {
-		return fmt.Errorf("adaptive: unknown subtask %q", id)
-	}
-	if st.Status != SubtaskReserved && st.Status != SubtaskRunning {
-		return fmt.Errorf("adaptive: subtask %q is not live", id)
-	}
-	if leaseOwner != "" && st.LeaseOwner != "" && st.LeaseOwner != leaseOwner {
-		return fmt.Errorf("adaptive: lease mismatch for subtask %q", id)
-	}
-	st.HeartbeatAt = now.UTC().Format(time.RFC3339)
-	s.Subtasks[id] = st
-	return nil
-}
-
 // Complete records a terminal result. Attempt budget was already consumed at Reserve.
 func (s *Schedule) Complete(id, status string, result Result, usage *SubtaskUsage, now time.Time) error {
 	st, ok := s.Subtasks[id]
@@ -340,36 +323,6 @@ func (s *Schedule) Complete(id, status string, result Result, usage *SubtaskUsag
 	if s.AllTerminal() && !s.HasFailures() {
 		s.IntegrationPending = true
 	}
-	return nil
-}
-
-// RetryFailed moves a failed/timed-out/cancelled subtask back to pending so
-// another attempt can be reserved. The prior attempt still consumed budget.
-func (s *Schedule) RetryFailed(id string) error {
-	st, ok := s.Subtasks[id]
-	if !ok {
-		return fmt.Errorf("adaptive: unknown subtask %q", id)
-	}
-	switch st.Status {
-	case SubtaskFailed, SubtaskTimedOut, SubtaskCancelled:
-	default:
-		return fmt.Errorf("adaptive: subtask %q cannot be retried from %s", id, st.Status)
-	}
-	st.Status = SubtaskPending
-	st.Assignment = nil
-	st.Workspace = ""
-	st.WorkspaceMode = ""
-	st.Result = nil
-	st.Usage = nil
-	st.PID = 0
-	st.LeaseOwner = ""
-	st.StartedAt = ""
-	st.FinishedAt = ""
-	st.HeartbeatAt = ""
-	st.PauseReason = ""
-	s.Subtasks[id] = st
-	s.IntegrationPending = false
-	s.PauseReason = ""
 	return nil
 }
 

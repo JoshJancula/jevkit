@@ -184,12 +184,6 @@ func TestIntegrationPartialRetryNoDoubleApply(t *testing.T) {
 	if rec2.CandidateFingerprint == fp1 {
 		t.Fatal("fingerprint should change after additional apply content")
 	}
-	if err := rec2.Rollback(now); err != nil {
-		t.Fatal(err)
-	}
-	if rec2.Status != IntegrationStatusRolledBack || rec2.CandidateFingerprint != "" {
-		t.Fatalf("rollback: %+v", rec2)
-	}
 }
 
 func TestSubtaskCannotMarkAggregateComplete(t *testing.T) {

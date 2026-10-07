@@ -1,6 +1,5 @@
-// Package route wraps registry.Decider with everything internal/sdlc/engine
-// needs to turn an AskJev effect into a JevDecided event: call-time criteria
-// assembly for a select node's candidates and for top-level workflow
+// Package route wraps registry.Decider with what SDLC routing needs: call-time
+// criteria assembly for a stage's candidates and for top-level workflow
 // selection (one assembler serving both, so their criteria have identical
 // shape), bounded and redacted state, and Jev-unavailable/shadow-mode
 // handling that always yields a usable decision — "a run never stalls on the
@@ -61,7 +60,7 @@ func New(cfg Config) (*Router, error) {
 	return &Router{cfg: cfg}, nil
 }
 
-// Result is what a caller turns into an engine.JevDecided event.
+// Result is a routing decision and whether Jev was reachable.
 type Result struct {
 	Decision  registry.Decision
 	Available bool

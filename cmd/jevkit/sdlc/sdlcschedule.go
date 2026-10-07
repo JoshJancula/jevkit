@@ -118,7 +118,7 @@ func (a *App) reconcileFanout(store *ledger.Store, run *ledger.Run, now time.Tim
 		}
 		live = append(live, adaptive.LiveLease{SubtaskID: id, LeaseOwner: st.LeaseOwner, PID: st.PID, Alive: alive})
 	}
-	return store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	return store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		_ = s.Reconcile(live, now)
 		*run = *r
 		run.Fanout = s
@@ -295,7 +295,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 		decision := adaptive.DecideIsolation(wantParallel, writable, readOnlyEnforced, worktreeOK, run.Fanout.WritableInFlight() || fanoutHasWritable(reserved))
 		if decision.Mode == adaptive.WorkspaceUnavailable {
 			if len(reserved) == 0 && run.Fanout.InFlight() == 0 {
-				_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+				_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 					s.Pause(decision.Reason)
 					return nil
 				})
@@ -314,7 +314,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 			dest := filepath.Join(store.Dir, "workspaces", id+"-"+assignment.InvocationID)
 			ws, werr := creator.Create(ctx, a.WorkDir, run.Fanout.SourceRevision, dest)
 			if werr != nil {
-				_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+				_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 					s.Pause("worktree-create-failed: " + werr.Error())
 					return nil
 				})
@@ -410,7 +410,7 @@ func fanoutHasWritable(reserved []fanoutReservation) bool {
 
 func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.Store, subtaskID string, assignment adaptive.Assignment, agent enrollment.Agent, workspace, mode string) error {
 	now := a.Clock()
-	_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		return s.MarkRunning(subtaskID, os.Getpid(), now)
 	})
 	req := worker.Request{
@@ -538,7 +538,7 @@ func mustPolicy(a *App) enrollment.Policy {
 
 func (a *App) completeFanout(store *ledger.Store, subtaskID string, assignment adaptive.Assignment, status string, result adaptive.Result, usage *adaptive.SubtaskUsage) error {
 	now := a.Clock()
-	return store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	return store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		if err := s.Complete(subtaskID, status, result, usage, now); err != nil {
 			return err
 		}

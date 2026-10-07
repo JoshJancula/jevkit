@@ -48,7 +48,7 @@ func (a *App) ResolveBinary(flag string) string {
 // usage.Path, or registry.DecisionsPath that does), so stateHome() always
 // returns the same directory a "jevkit" segment is about to be appended to.
 // Ownership under <stateHome()>/jevkit/:
-//   - sdlc/runs/<runID>/run.json, nodes/, artifacts/, events.jsonl,
+//   - sdlc/runs/<runID>/run.json, artifacts/, events.jsonl,
 //     decisions.jsonl, logs/ — internal/sdlc/ledger, one directory per run
 //     (see sdlcRunsDir).
 //   - usage.jsonl — internal/usage, one shared append-only log for every run

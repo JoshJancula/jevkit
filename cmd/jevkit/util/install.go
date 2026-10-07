@@ -79,7 +79,6 @@ func (a *App) runInstall(target, scope, binary, componentsRaw string, dryRun, un
 		return app.ExitFail
 	}
 	if !uninstall {
-		list = agents.SupportedInstallAgents(list)
 		if len(list) == 0 {
 			a.Errf("jevkit: no supported agents detected on PATH; pass an agent name explicitly\n")
 			return app.ExitFail

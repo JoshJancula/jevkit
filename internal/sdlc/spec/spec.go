@@ -417,20 +417,6 @@ func (n Node) validateKind() error {
 	return nil
 }
 
-// SeedableArtifacts lists every seedable artifact path declared anywhere in
-// the workflow, in node order, for `--file` entry-point resolution.
-func (w *Workflow) SeedableArtifacts() []string {
-	var out []string
-	for _, n := range w.Nodes {
-		for _, a := range n.Produces {
-			if a.Seedable {
-				out = append(out, a.Path)
-			}
-		}
-	}
-	return out
-}
-
 // Node looks up a node by id.
 func (w *Workflow) Node(id string) (Node, bool) {
 	for _, n := range w.Nodes {
