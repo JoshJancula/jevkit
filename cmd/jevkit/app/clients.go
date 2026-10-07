@@ -11,7 +11,7 @@ import (
 	securityconfig "github.com/JoshJancula/jevkit/internal/security/config"
 )
 
-// store is the injected keystore, or one built from the app's directories.
+// Store is the injected keystore, or one built from the app's directories.
 func (a *App) Store() *keystore.Store {
 	if a.Keystore != nil {
 		return a.Keystore

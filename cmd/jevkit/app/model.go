@@ -39,7 +39,7 @@ func (a *App) storedModel() (string, error) {
 	return model, nil
 }
 
-// modelSelection chooses the process override, user setting, then built-in default.
+// ModelSelection chooses the process override, user setting, then built-in default.
 func (a *App) ModelSelection() (model, source string, err error) {
 	if model = a.Getenv("JEVKIT_MODEL"); model != "" {
 		if !ValidModelName(model) {

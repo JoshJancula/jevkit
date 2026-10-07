@@ -80,7 +80,7 @@ func (a *App) Table(headers []string, rows [][]string) {
 	WriteTable(a.Stdout, colored, rows)
 }
 
-// helpText preserves Cobra's layout while making section labels and command
+// HelpText preserves Cobra's layout while making section labels and command
 // names easier to scan on an interactive terminal.
 func (a *App) HelpText(w io.Writer, body string) string {
 	if !a.ColorEnabled(w) {

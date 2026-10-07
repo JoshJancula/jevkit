@@ -17,7 +17,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/redact"
 )
 
-// readInputSource reads path (or stdin, for "-"), bounded by maxTestInput.
+// ReadInputSource reads path (or stdin, for "-"), bounded by maxTestInput.
 func ReadInputSource(a *App, path string) (string, error) {
 	in := a.Stdin
 	if path != "-" {
@@ -101,7 +101,7 @@ func FormatInt(n int64) string {
 	return string(formatted)
 }
 
-// maxTestInput bounds what `redact test` reads.
+// MaxTestInput bounds what `redact test` reads.
 const MaxTestInput = 8 << 20
 
 func RedactRawJSON(r *redact.Redactor, raw json.RawMessage) (json.RawMessage, error) {

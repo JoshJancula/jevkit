@@ -7,7 +7,7 @@ import (
 
 const DiffContext = 3
 
-// unifiedDiff renders a unified diff of two texts with the same number of
+// UnifiedDiff renders a unified diff of two texts with the same number of
 // lines (redaction never adds or removes a line). It returns "" when the texts
 // are equal.
 func UnifiedDiff(fromName, toName, from, to string) string {

@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// exitError carries a process exit code out of a cobra RunE. An empty msg
+// ExitError carries a process exit code out of a cobra RunE. An empty msg
 // means the command already reported the failure itself.
 type ExitError struct {
 	Code int
@@ -18,7 +18,7 @@ type ExitError struct {
 
 func (e *ExitError) Error() string { return e.msg }
 
-// failf is a runtime failure (exit 1); usagef is a usage error (exit 2).
+// Failf is a runtime failure (exit 1); usagef is a usage error (exit 2).
 func Failf(format string, args ...any) error {
 	return &ExitError{Code: ExitFail, msg: fmt.Sprintf(format, args...)}
 }
@@ -27,7 +27,7 @@ func Usagef(format string, args ...any) error {
 	return &ExitError{Code: ExitUsage, msg: fmt.Sprintf(format, args...)}
 }
 
-// codeErr turns a handler's exit code into an error; zero is success.
+// CodeErr turns a handler's exit code into an error; zero is success.
 func CodeErr(code int) error {
 	if code == ExitOK {
 		return nil
@@ -62,7 +62,7 @@ func (a *App) RunContext(ctx context.Context, args []string, commands ...*cobra.
 	return ExitUsage
 }
 
-// group makes a command that only holds subcommands.
+// Group makes a command that only holds subcommands.
 func (a *App) Group(use, short string, subs ...*cobra.Command) *cobra.Command {
 	c := &cobra.Command{
 		Use:   use,
@@ -77,7 +77,7 @@ func (a *App) Group(use, short string, subs ...*cobra.Command) *cobra.Command {
 	return c
 }
 
-// getenv reads the injected environment (KEY=value pairs).
+// Getenv reads the injected environment (KEY=value pairs).
 func (a *App) Getenv(key string) string {
 	prefix := key + "="
 	for _, kv := range a.Environ {

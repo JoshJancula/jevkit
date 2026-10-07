@@ -16,7 +16,7 @@ func (a *App) LoadConfig(cmd string) (*config.Config, bool) {
 	return cfg, true
 }
 
-// unwrapReason prefers the wrapped config error, which names file and key.
+// UnwrapReason prefers the wrapped config error, which names file and key.
 func UnwrapReason(err error) error {
 	var ce *config.Error
 	if errors.As(err, &ce) {

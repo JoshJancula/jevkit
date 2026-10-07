@@ -257,7 +257,7 @@ func entropyRule(allow []*regexp.Regexp, re *regexp.Regexp, threshold float64, m
 	}}
 }
 
-// Boundary prefixes used by keepBoundary: a single non-token character.
+// boundary prefixes used by keepBoundary: a single non-token character.
 var boundary = regexp.MustCompile(`^[^A-Za-z0-9_-]`)
 var envBoundary = regexp.MustCompile(`^[^A-Za-z0-9_]`)
 

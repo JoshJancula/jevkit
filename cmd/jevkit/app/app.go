@@ -104,11 +104,7 @@ func (a *App) Clock() time.Time {
 	return time.Now()
 }
 
-// auditPath and reviewPath resolve through stateHome()+"jevkit" (the same
-// resolver breaker.New, usage.Path, and registry.DecisionsPath use) rather
-// than a.StateDir directly, so a JEVKIT_STATE_DIR override that doesn't
-// itself end in "jevkit" still lands these files next to every other
-// jevkit-owned state file instead of one directory up.
+// AuditPath and ReviewPath are the redaction audit log and review store.
 func (a *App) AuditPath() string { return filepath.Join(a.StateHome(), "jevkit", audit.FileName) }
 func (a *App) ReviewPath() string {
 	return filepath.Join(a.StateHome(), "jevkit", audit.ReviewFileName)
@@ -131,7 +127,7 @@ func (a *App) LoadOptions() config.LoadOptions {
 	return o
 }
 
-// layerName labels a config file as the user or project layer.
+// LayerName labels a config file as the user or project layer.
 func (a *App) LayerName(file string) string {
 	switch file {
 	case a.UserPath():
@@ -142,7 +138,7 @@ func (a *App) LayerName(file string) string {
 	return file
 }
 
-// target returns the layer file a write command edits.
+// Target returns the layer file a write command edits.
 func (a *App) Target(project bool) (string, error) {
 	if project {
 		return a.ProjectPath(), nil
