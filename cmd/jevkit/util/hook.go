@@ -122,7 +122,7 @@ func (a *App) runtimeAgent(ctx context.Context, name string) (agents.Agent, stri
 		return &clone, loadError
 	case *agents.Codex:
 		clone := *typed
-		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.StateDir = a.StateHome()
 		clone.Security, clone.SecurityDecider = securityCfg, decider
 		return &clone, loadError
 	case *agents.Antigravity:

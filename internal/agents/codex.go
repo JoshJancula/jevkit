@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/JoshJancula/jevkit/internal/jev"
-
-	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
 	"github.com/JoshJancula/jevkit/internal/security/review"
@@ -51,17 +48,8 @@ var (
 type Codex struct {
 	// Binary is the jevkit executable name/path used in rewrites and install
 	// commands. Empty means "jevkit".
-	Binary string
-	// Getenv reads process env; nil means os.Getenv. JEVKIT_COMPACT enables
-	// result replacement, while JEVKIT_COMPACT_SHADOW preserves original output.
-	Getenv func(string) string
-	// ThresholdBytes overrides the compaction threshold; zero uses the default.
-	ThresholdBytes int
-	// Asker is the optional Jev ranked-line tier. A nil or unavailable client
-	// fails open and preserves Codex's original tool result.
-	Asker           jev.Asker
+	Binary          string
 	StateDir        string
-	Policy          *compact.Policy
 	Security        *config.Config
 	SecurityDecider *registry.Decider
 }
