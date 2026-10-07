@@ -46,7 +46,6 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 		tty = app.IsTerminal(stdout)
 	}
 	var inputBytes <-chan byte
-	var inputParser watchInputParser
 	if tty {
 		var restore func()
 		if input, ok := a.Stdin.(*os.File); ok && app.IsTerminal(input) {
@@ -64,29 +63,10 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			}
 		}()
 	}
-	last := ""
-	selected := -1 // Follow the newest invocation until the user switches agents.
-	following := ""
-	logScroll := 0
-	detailScroll := 0
-	details, showLogs, allActivity, toolView, help := false, true, false, false, true
-	var driveDone chan error
-	startDrive := func(fn func() error) {
-		driveDone = make(chan error, 1)
-		go func() { driveDone <- fn() }()
-	}
+	m := watchModel{app: a, ctx: ctx, root: root, retry: retry, drive: drive, selected: -1, showLogs: true, help: true}
 	if drive != nil {
-		startDrive(drive)
+		m.startDrive(drive)
 	}
-	var driveErr error
-	paused := false
-	frozen := false
-	canRetry := false
-	canExtend := false
-	retryAction := ""
-	composing := false
-	var draft []byte
-	finished := false
 	tree := newSdlcTreeWatcher(root)
 	for {
 		runs, err := tree.refresh(a)
@@ -94,10 +74,10 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			return app.Failf("%v", err)
 		}
 		invocation := watchActiveInvocation(runs)
-		if invocation != following {
-			following = invocation
-			selected, logScroll, detailScroll = -1, 0, 0
-			allActivity = false
+		if invocation != m.following {
+			m.following = invocation
+			m.selected, m.logScroll, m.detailScroll = -1, 0, 0
+			m.allActivity = false
 		}
 		var b strings.Builder
 		usage := usagecmd.AggregateRuntime(runs).Totals
@@ -108,8 +88,8 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			}
 		}
 		cause := ""
-		if paused {
-			cause = a.sdlcPauseCause(root, driveErr)
+		if m.paused {
+			cause = a.sdlcPauseCause(root, m.driveErr)
 		}
 		if !tty {
 			if drive != nil {
@@ -190,7 +170,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 					fmt.Fprintf(&b, " → %s", d.Next)
 				}
 				fmt.Fprintln(&b)
-				if details {
+				if m.details {
 					fmt.Fprintf(&b, "    trigger: %s; detail: %s\n", d.Trigger, d.Detail)
 					for _, c := range d.Candidates {
 						fmt.Fprintf(&b, "    candidate %s %s\n", c.ID, c.Reason)
@@ -209,12 +189,12 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 					}
 				}
 			}
-			if drive != nil && driveDone != nil {
+			if drive != nil && m.driveDone != nil {
 				fmt.Fprintln(&b, "Agent run in progress. Logs and status refresh each second.")
 			}
-			if paused {
-				if canRetry {
-					fmt.Fprintf(&b, "Paused. r: %s; g: type guidance for the next agent, then retry; f/s/c: retry in a new/same/compacted session; q: leave paused.\n", retryAction)
+			if m.paused {
+				if m.canRetry {
+					fmt.Fprintf(&b, "Paused. r: %s; g: type guidance for the next agent, then retry; f/s/c: retry in a new/same/compacted session; q: leave paused.\n", m.retryAction)
 				} else {
 					fmt.Fprintln(&b, "Paused. Review the cause and logs; press q to leave this run paused.")
 				}
@@ -234,25 +214,25 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 				height = 24
 			}
 			view = a.sdlcTTYView(runs, decisions, watchTTYState{
-				selected: selected, scroll: logScroll, detailScroll: detailScroll, details: details, logs: showLogs, all: allActivity, toolView: toolView, help: help,
+				selected: m.selected, scroll: m.logScroll, detailScroll: m.detailScroll, details: m.details, logs: m.showLogs, all: m.allActivity, toolView: m.toolView, help: m.help,
 				focusInvocation: invocation,
-				paused:          paused, canRetry: canRetry, canExtend: canExtend, driving: driveDone != nil, frozen: frozen,
-				retryAction: retryAction, composing: composing, draft: string(draft),
+				paused:          m.paused, canRetry: m.canRetry, canExtend: m.canExtend, driving: m.driveDone != nil, frozen: m.frozen,
+				retryAction: m.retryAction, composing: m.composing, draft: string(m.draft),
 				cause:       cause,
 				inputTokens: usage.InputTokens, outputTokens: usage.OutputTokens,
 				unknownInput: usage.UnknownInput, unknownOutput: usage.UnknownOutput,
 				cost: usage.SuppliedCostUSD,
 			}, width, height)
-			if view != last && (!frozen || last == "") {
+			if view != m.last && (!m.frozen || m.last == "") {
 				a.Outf("\x1b[H\x1b[J%s", view)
-				last = view
+				m.last = view
 			}
-		} else if view != last {
+		} else if view != m.last {
 			a.Outf("%s", view)
-			last = view
+			m.last = view
 		}
-		if finished {
-			return driveErr
+		if m.finished {
+			return m.driveErr
 		}
 		if drive == nil && !tty && !active {
 			return nil
@@ -263,140 +243,35 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 				return ctx.Err()
 			}
 			return nil
-		case err := <-driveDone:
-			driveDone = nil
-			driveErr = err
+		case err := <-m.driveDone:
+			m.driveDone = nil
+			m.driveErr = err
 			fresh, readErr := a.RunStore(root).ReadRun()
 			if readErr != nil {
 				return readErr
 			}
-			paused = fresh.Adaptive != nil && fresh.Adaptive.Stage == "paused"
-			canExtend = paused && (adaptive.BudgetPause(fresh.Adaptive.Outcome) || a.budgetRecoveryRun(fresh).RunID != fresh.RunID) && retry != nil
-			canRetry = paused && (pauseRetryable(fresh.Adaptive.Outcome) || fresh.Adaptive.PendingDecision != "" || fresh.Adaptive.Outcome == "automatic-child-paused")
-			retryAction = ""
-			if canRetry {
-				retryAction = sdlcRetryAction(fresh)
+			m.paused = fresh.Adaptive != nil && fresh.Adaptive.Stage == "paused"
+			m.canExtend = m.paused && (adaptive.BudgetPause(fresh.Adaptive.Outcome) || a.budgetRecoveryRun(fresh).RunID != fresh.RunID) && retry != nil
+			m.canRetry = m.paused && (pauseRetryable(fresh.Adaptive.Outcome) || fresh.Adaptive.PendingDecision != "" || fresh.Adaptive.Outcome == "automatic-child-paused")
+			m.retryAction = ""
+			if m.canRetry {
+				m.retryAction = sdlcRetryAction(fresh)
 			}
-			if !paused || !tty || fresh.Adaptive.Outcome == "plan-approval-required" || fresh.Adaptive.Outcome == "child-plan-approval-required" {
-				finished = true
+			if !m.paused || !tty || fresh.Adaptive.Outcome == "plan-approval-required" || fresh.Adaptive.Outcome == "child-plan-approval-required" {
+				m.finished = true
 			}
 		case b, open := <-inputBytes:
 			if !open {
 				inputBytes = nil
-				if paused || drive == nil {
-					return driveErr
+				if m.paused || drive == nil {
+					return m.driveErr
 				}
 				continue
 			}
-			if composing {
-				// The guidance box takes raw bytes so p, q and r are ordinary text.
-				switch b {
-				case 3: // Ctrl-C
-					return context.Canceled
-				case 0x1b:
-					composing, draft = false, nil
-				case '\r', '\n':
-					text := strings.TrimSpace(string(draft))
-					composing, draft = false, nil
-					if text == "" || !paused || !canRetry || retry == nil {
-						continue
-					}
-					if err := a.sdlcSetOperatorGuidance(root, text); err != nil {
-						driveErr = err
-						continue
-					}
-					paused = false
-					startDrive(func() error { return retry("auto") })
-				case 0x7f, 0x08:
-					if len(draft) > 0 {
-						_, size := utf8.DecodeLastRune(draft)
-						draft = draft[:len(draft)-size]
-					}
-				case 0x15: // Ctrl-U
-					draft = draft[:0]
-				default:
-					if (b >= 0x20 || b == '\t') && len(draft) < worker.MaxPlanFeedbackInlineBytes {
-						if b == '\t' {
-							b = ' '
-						}
-						draft = append(draft, b)
-					}
-				}
-				last = ""
-				continue
+			if done, err := m.handleInput(b); done {
+				return err
 			}
-			event, complete := inputParser.feed(b)
-			if !complete {
-				continue
-			}
-			key := event.key
-			if key == 3 { // Ctrl-C is a byte while the terminal is in raw mode.
-				if drive == nil || driveDone == nil {
-					return nil
-				}
-				return context.Canceled
-			}
-			if (key == 'e' || key == 'E') && canExtend && driveDone == nil {
-				_, _ = fmt.Fprint(a.Stdout, "\x1b[H\x1b[J")
-				accepted, err := a.askBudgetExtension(ctx, root)
-				last = ""
-				if err != nil {
-					driveErr = err
-					continue
-				}
-				if accepted {
-					paused = false
-					canExtend = false
-					startDrive(func() error { return retry("auto") })
-				}
-				continue
-			}
-			if strategy := watchRetryStrategy(key); strategy != "" && paused && canRetry && retry != nil {
-				paused = false
-				startDrive(func() error { return retry(strategy) })
-				continue
-			}
-			if (key == 'g' || key == 'G') && paused && canRetry && retry != nil {
-				composing, draft = true, nil
-				frozen = false
-				last = ""
-				continue
-			}
-			switch key {
-			case 'p', 'P':
-				frozen = !frozen
-				last = ""
-			case 'q', 'Q':
-				if drive == nil {
-					return nil
-				}
-				if paused {
-					return driveErr
-				}
-			case 'n', 'N':
-				logScroll = 0
-				detailScroll = 0
-				if selected < 0 {
-					selected = 0
-				} else {
-					selected++
-				}
-			case '?', 'h', 'H':
-				help = !help
-			case 'd', 'D':
-				details = !details
-			case 'l', 'L':
-				showLogs = !showLogs
-			case 'a', 'A':
-				allActivity = !allActivity
-				logScroll = 0
-				detailScroll = 0
-			case watchKeyHistoryOlder, watchKeyHistoryNewer, watchKeyHistoryPageOlder, watchKeyHistoryPageNewer, 'j', 'J', 'k', 'K':
-				logScroll, detailScroll = watchScrollOffsets(key, logScroll, detailScroll)
-			case 't', 'T':
-				toolView = !toolView
-				detailScroll = 0
-			}
+
 		case <-time.After(time.Second):
 		}
 	}
@@ -623,4 +498,139 @@ func sdlcRetryAction(run ledger.Run) string {
 	default:
 		return "retry the " + role
 	}
+}
+
+// watchModel owns dashboard state and the explicitly requested recovery actions.
+type watchModel struct {
+	app                                                      *App
+	ctx                                                      context.Context
+	root                                                     string
+	drive                                                    func() error
+	retry                                                    func(string) error
+	last, following, retryAction                             string
+	selected, logScroll, detailScroll                        int
+	details, showLogs, allActivity, toolView, help           bool
+	paused, frozen, canRetry, canExtend, composing, finished bool
+	draft                                                    []byte
+	inputParser                                              watchInputParser
+	driveDone                                                chan error
+	driveErr                                                 error
+}
+
+func (m *watchModel) startDrive(fn func() error) {
+	done := make(chan error, 1)
+	m.driveDone = done
+	go func() { done <- fn() }()
+}
+func (m *watchModel) handleInput(b byte) (bool, error) {
+	if m.composing {
+		// The guidance box takes raw bytes so p, q and r are ordinary text.
+		switch b {
+		case 3: // Ctrl-C
+			return true, context.Canceled
+		case 0x1b:
+			m.composing, m.draft = false, nil
+		case '\r', '\n':
+			text := strings.TrimSpace(string(m.draft))
+			m.composing, m.draft = false, nil
+			if text == "" || !m.paused || !m.canRetry || m.retry == nil {
+				return false, nil
+			}
+			if err := m.app.sdlcSetOperatorGuidance(m.root, text); err != nil {
+				m.driveErr = err
+				return false, nil
+			}
+			m.paused = false
+			m.startDrive(func() error { return m.retry("auto") })
+		case 0x7f, 0x08:
+			if len(m.draft) > 0 {
+				_, size := utf8.DecodeLastRune(m.draft)
+				m.draft = m.draft[:len(m.draft)-size]
+			}
+		case 0x15: // Ctrl-U
+			m.draft = m.draft[:0]
+		default:
+			if (b >= 0x20 || b == '\t') && len(m.draft) < worker.MaxPlanFeedbackInlineBytes {
+				if b == '\t' {
+					b = ' '
+				}
+				m.draft = append(m.draft, b)
+			}
+		}
+		m.last = ""
+		return false, nil
+	}
+	event, complete := m.inputParser.feed(b)
+	if !complete {
+		return false, nil
+	}
+	key := event.key
+	if key == 3 { // Ctrl-C is a byte while the terminal is in raw mode.
+		if m.drive == nil || m.driveDone == nil {
+			return true, nil
+		}
+		return true, context.Canceled
+	}
+	if (key == 'e' || key == 'E') && m.canExtend && m.driveDone == nil {
+		_, _ = fmt.Fprint(m.app.Stdout, "\x1b[H\x1b[J")
+		accepted, err := m.app.askBudgetExtension(m.ctx, m.root)
+		m.last = ""
+		if err != nil {
+			m.driveErr = err
+			return false, nil
+		}
+		if accepted {
+			m.paused = false
+			m.canExtend = false
+			m.startDrive(func() error { return m.retry("auto") })
+		}
+		return false, nil
+	}
+	if strategy := watchRetryStrategy(key); strategy != "" && m.paused && m.canRetry && m.retry != nil {
+		m.paused = false
+		m.startDrive(func() error { return m.retry(strategy) })
+		return false, nil
+	}
+	if (key == 'g' || key == 'G') && m.paused && m.canRetry && m.retry != nil {
+		m.composing, m.draft = true, nil
+		m.frozen = false
+		m.last = ""
+		return false, nil
+	}
+	switch key {
+	case 'p', 'P':
+		m.frozen = !m.frozen
+		m.last = ""
+	case 'q', 'Q':
+		if m.drive == nil {
+			return true, nil
+		}
+		if m.paused {
+			return true, m.driveErr
+		}
+	case 'n', 'N':
+		m.logScroll = 0
+		m.detailScroll = 0
+		if m.selected < 0 {
+			m.selected = 0
+		} else {
+			m.selected++
+		}
+	case '?', 'h', 'H':
+		m.help = !m.help
+	case 'd', 'D':
+		m.details = !m.details
+	case 'l', 'L':
+		m.showLogs = !m.showLogs
+	case 'a', 'A':
+		m.allActivity = !m.allActivity
+		m.logScroll = 0
+		m.detailScroll = 0
+	case watchKeyHistoryOlder, watchKeyHistoryNewer, watchKeyHistoryPageOlder, watchKeyHistoryPageNewer, 'j', 'J', 'k', 'K':
+		m.logScroll, m.detailScroll = watchScrollOffsets(key, m.logScroll, m.detailScroll)
+	case 't', 'T':
+		m.toolView = !m.toolView
+		m.detailScroll = 0
+	}
+	return false, nil
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/catalog"
-	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
 
@@ -112,131 +111,6 @@ func (a *App) loadCatalog() (*catalog.Catalog, error) {
 		}
 	}
 	return c, nil
-}
-
-func (a *App) sdlcAgentsCmd() *cobra.Command {
-	capabilities := a.sdlcAgentsCapabilitiesCmd()
-	list := &cobra.Command{
-		Use:   "agents",
-		Short: "show the agents Jevkit can assign work to",
-		Long: `This is your team list. Only enabled agents in your personal roster can
-receive SDLC work. Running this command creates three editable, inactive
-examples if your roster does not exist.
-
-Use "sdlc agents discover" to look at possible agents. Looking does not add
-them to your team. Use "sdlc agents add" to add one, or edit your roster.
-Several agents can share a role; Jev chooses among them using each rubric.
-Use "sdlc agents c" or "sdlc agents caps" for tool configuration examples.`,
-		Example: "  jevkit sdlc agents",
-		Args:    cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			if err := a.ensureSDLCRoster(); err != nil {
-				return app.Failf("%v", err)
-			}
-			roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
-			if err != nil {
-				return app.Failf("%v", err)
-			}
-			a.Heading("SDLC AGENTS")
-			a.Outf("  Roster: %s\n", sdlcFileURL(a.sdlcRosterPath()))
-			a.Outf("  Only enabled agents in this roster can receive SDLC work.\n")
-			a.Outf("\n")
-			a.Heading("DEFAULT CLI RUN (lean policy)")
-			a.Outf("  Needs 1 planner, 1 implementer, and 1 assessor.\n")
-			a.Outf("  Multiple agents can share a role; Jev chooses among them by rubric.\n")
-			a.Outf("  One agent can also fill several roles.\n")
-			reachable := a.cliReach().Runtimes
-			runtimes := make([]string, 0, len(reachable))
-			for runtime := range reachable {
-				runtimes = append(runtimes, runtime)
-			}
-			sort.Strings(runtimes)
-			if len(runtimes) == 0 {
-				a.Outf("  CLI apps on PATH: none; install codex, claude, cursor-agent, or opencode first.\n")
-			} else {
-				a.Outf("  CLI apps on PATH: %s\n", strings.Join(runtimes, ", "))
-			}
-			if len(roster.Agents) == 0 {
-				a.Outf("\n")
-				a.Heading("YOUR AGENTS")
-				a.Outf("  none\n\n")
-				a.Heading("ADD AN AGENT")
-				exampleRuntime := "codex"
-				if len(runtimes) > 0 && !slices.Contains(runtimes, "codex") {
-					exampleRuntime = runtimes[0]
-				}
-				a.Outf("  jevkit sdlc agents add %s --model MODEL --rubric \"API endpoint changes\" --role all --role-rubric planner=\"Plan endpoint contracts\" --role-rubric assessor=\"Review API behavior\"\n", exampleRuntime)
-				a.Outf("  Or name one: jevkit sdlc agents add security-reviewer --runtime codex --model MODEL --rubric \"Audit auth and secrets\" --role security --read-only\n")
-				a.Outf("  MODEL is a model supported by that CLI. Add writes to this roster file.\n")
-				a.Outf("  To see possible agents first: jevkit sdlc agents discover\n")
-				a.Outf("  Verify setup: jevkit sdlc doctor --policy lean\n")
-				return nil
-			}
-			a.Outf("\n")
-			a.Heading("YOUR AGENTS")
-			needsSetup := false
-			rows := make([][]string, 0, len(roster.Agents))
-			for _, ag := range roster.Agents {
-				binding := ag.Via
-				switch ag.Via {
-				case "runtime":
-					binding = ag.Runtime + " / " + ag.Model
-					if ag.RuntimeAgent != "" {
-						binding += " / " + ag.RuntimeAgent
-					}
-				case "native":
-					binding += " / " + ag.Subagent
-				}
-				status := "configured"
-				if ag.Disabled {
-					status = "inactive template"
-					needsSetup = true
-				} else if !ag.Ready() {
-					status = "needs model"
-					needsSetup = true
-				}
-				if status == "configured" {
-					status = a.Styled(a.Stdout, app.ANSIGreen, status)
-				} else {
-					status = a.Styled(a.Stdout, app.ANSIYellow, status)
-				}
-				rows = append(rows, []string{ag.ID, strings.Join(ag.Roles, ", "), binding, status})
-			}
-			a.Table([]string{"AGENT", "ROLES", "BINDING", "STATUS"}, rows)
-			a.Outf("\n")
-			a.Heading("WHEN TO CHOOSE")
-			for _, ag := range roster.Agents {
-				a.Outf("  %-20s %s\n", ag.ID, firstLine(ag.Rubric))
-				if ag.RuntimeArgs != "" {
-					a.Outf("    Runtime args: %q\n", ag.RuntimeArgs)
-				}
-				if ag.RuntimeAgent != "" || ag.Via == enrollment.Native {
-					a.Outf("    Tools: native runtime configuration\n")
-				} else if ag.Tools != nil {
-					if ag.Tools.Auto {
-						a.Outf("    Tools: auto (runtime configuration)\n")
-					}
-					for _, field := range []struct {
-						name  string
-						value *bool
-					}{{"shell", ag.Tools.Shell}, {"web", ag.Tools.Web}, {"delegate", ag.Tools.Delegate}} {
-						if field.value != nil {
-							a.Outf("    Tools: %s=%t\n", field.name, *field.value)
-						}
-					}
-				}
-			}
-			if needsSetup {
-				a.Outf("\n")
-				a.Heading("EDIT THE ROSTER")
-				a.Outf("  Set a supported model for each CLI, then disabled: false for each agent to use.\n")
-			}
-			a.Outf("\nCheck eligibility: jevkit sdlc doctor --policy lean\n")
-			return nil
-		},
-	}
-	list.AddCommand(a.sdlcAgentsAddCmd(), a.sdlcAgentsDiscoverCmd(), a.sdlcAgentsEnrollCmd(), capabilities)
-	return list
 }
 
 func (a *App) sdlcListCmd() *cobra.Command {

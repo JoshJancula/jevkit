@@ -78,7 +78,7 @@ func TestTTYWrappedCodeDiffAndControlStripping(t *testing.T) {
 	}
 }
 
-func TestWatchDetailRowsHighlightDiffAndSource(t *testing.T) {
+func TestWatchDetailRowsHighlightDiff(t *testing.T) {
 	diff := []string{"diff --git a/main.go b/main.go", "--- a/main.go", "+++ b/main.go", "@@ -1,3 +1,3 @@", " package main", `-func old() string { return "x" }`, `+func main() { fmt.Println("hi") } // greet`}
 	rows := watchDetailRows("Files changed", diff, 60, true)
 	if len(rows) != len(diff) {
@@ -94,18 +94,18 @@ func TestWatchDetailRowsHighlightDiffAndSource(t *testing.T) {
 		}
 	}
 	add := rows[6].plain
-	for _, code := range []string{hlAddBg, hlAddSign + "+", hlKeyword + "func", hlString + `"hi"`, hlComment + "// greet", hlFunc + "Println"} {
+	for _, code := range []string{hlAddBg, hlAddSign + "+"} {
 		if !strings.Contains(add, code) {
 			t.Fatalf("added row missing %q: %q", code, add)
 		}
 	}
-	if !strings.Contains(rows[5].plain, hlDelBg) || !strings.Contains(rows[5].plain, hlKeyword+"return") {
+	if !strings.Contains(rows[5].plain, hlDelBg) {
 		t.Fatalf("removed row: %q", rows[5].plain)
 	}
 
-	grep := watchDetailRows("Tool result · rg -n usagef cmd", []string{"cmd/jevkit/usage.go:29:\t\treturn usagef(\"bad\")"}, 80, true)
-	if !strings.Contains(grep[0].plain, hlPath+"cmd/jevkit/usage.go") || !strings.Contains(grep[0].plain, hlLineNo+"29") || !strings.Contains(grep[0].plain, hlKeyword+"return") {
-		t.Fatalf("grep row: %q", grep[0].plain)
+	source := "func main() { return }"
+	if got := watchDetailRows("main.go", []string{source}, 80, true); got[0].plain != ttyPrestyled+source {
+		t.Fatalf("source changed: %+v", got)
 	}
 	if plain := watchDetailRows("Files changed", diff, 60, false); strings.Contains(plain[6].plain, "\x1b") || plain[6].plain != diff[6] {
 		t.Fatalf("color disabled row styled: %q", plain[6].plain)
@@ -113,12 +113,12 @@ func TestWatchDetailRowsHighlightDiffAndSource(t *testing.T) {
 }
 
 func TestTTYFitKeepsStylesZeroWidth(t *testing.T) {
-	s := hlKeyword + "func" + hlFgReset + " main() {}" + app.ANSIReset
+	s := app.ANSICyan + "func" + app.ANSIReset + " main() {}" + app.ANSIReset
 	if got := ttyFit(s, 20); got != s {
 		t.Fatalf("fitting styled text changed it: %q", got)
 	}
 	got := ttyFit(s, 6)
-	if app.TextWidth(got) != 6 || !strings.HasSuffix(got, "…"+app.ANSIReset) || !strings.HasPrefix(got, hlKeyword+"func") {
+	if app.TextWidth(got) != 6 || !strings.HasSuffix(got, "…"+app.ANSIReset) || !strings.HasPrefix(got, app.ANSICyan+"func") {
 		t.Fatalf("clipped styled text: %q", got)
 	}
 }
