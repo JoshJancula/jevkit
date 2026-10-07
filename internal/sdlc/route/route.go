@@ -15,15 +15,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 )
-
-// Asker is the slice of the jev client route needs.
-type Asker interface {
-	Ask(ctx context.Context, req jev.Request) (*jev.Response, error)
-}
 
 // Config wires a Router. Everything except Now is required.
 type Config struct {
@@ -31,7 +28,7 @@ type Config struct {
 	// Getenv controls JEVKIT_SHADOW, exactly as internal/mcp uses it.
 	Decider *registry.Decider
 	// Client asks Jev.
-	Client Asker
+	Client jev.Asker
 	// Redact scrubs state and call-time rubrics before transport; an error
 	// rejects the call rather than sending unredacted text.
 	Redact func(string) (string, []redact.Hit, error)
@@ -85,6 +82,7 @@ type Result struct {
 // the call was malformed (an unknown question set, criteria supplied where
 // none was needed or omitted where it was, or state that failed redaction).
 func (r *Router) Decide(ctx context.Context, setID, state string, criteria map[string]string) (Result, error) {
+	ctx = audit.Track(ctx)
 	set, ok := r.cfg.Decider.Registry.Set(setID)
 	if !ok {
 		return Result{}, fmt.Errorf("route: unknown question set %q", setID)
@@ -96,20 +94,22 @@ func (r *Router) Decide(ctx context.Context, setID, state string, criteria map[s
 
 	redactedCriteria := make(map[string]string, len(criteria))
 	for id, rubric := range criteria {
-		clean, _, err := r.cfg.Redact(rubric)
+		clean, hits, err := r.cfg.Redact(rubric)
 		if err != nil {
 			return Result{}, fmt.Errorf("route: rubric %q rejected before transport: %w", id, err)
 		}
+		audit.Note(ctx, rubric, clean, hits)
 		redactedCriteria[id] = clean
 	}
 	questions, err := buildQuestions(set, redactedCriteria)
 	if err != nil {
 		return Result{}, err
 	}
-	redacted, _, err := r.cfg.Redact(state)
+	redacted, hits, err := r.cfg.Redact(state)
 	if err != nil {
 		return Result{}, fmt.Errorf("route: state rejected before transport (redaction or size): %w", err)
 	}
+	audit.Note(ctx, state, redacted, hits)
 
 	resp, err := r.cfg.Client.Ask(ctx, jev.Request{QuestionSetID: setID, State: redacted, Questions: questions})
 	if err != nil || resp == nil || len(resp.Answers) == 0 {

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -17,7 +19,7 @@ import (
 var budgetLines = [6]int{8, 20, 48, 140, 400, 0}
 var budgetBytes = [6]int{512, 1536, 4096, 12288, 40960, 0}
 
-func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOptions, base Result) (JevResult, Result) {
+func compactV2(ctx context.Context, command, stdout, stderr string, exit int, asker jev.Asker, opts JevOptions, base Result) (JevResult, Result) {
 	original := joinStreams(stdout, stderr)
 	if opts.Policy != nil {
 		if rule := opts.Policy.Match(command, original); rule != nil {
@@ -30,18 +32,26 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 		}
 		return JevResult{Body: joinStreams(base.Stdout, base.Stderr), Err: err}, base
 	}
-	r, err := redact.New(redact.Options{})
-	if err != nil {
-		return fallback(err)
+	if pattern, ok := opts.NeverSend.Match(command); ok {
+		return fallback(fmt.Errorf("not sent: command matches never_send pattern %q", pattern))
+	}
+	r := opts.Redactor
+	if r == nil {
+		var err error
+		if r, err = redact.New(redact.Options{}); err != nil {
+			return fallback(err)
+		}
 	}
 	redacted, err := r.Apply(original)
 	if err != nil {
 		return fallback(err)
 	}
+	audit.Note(ctx, original, redacted.Text, redacted.Hits)
 	redactedCommand, err := r.Apply(command)
 	if err != nil {
 		return fallback(err)
 	}
+	audit.Note(ctx, command, redactedCommand.Text, redactedCommand.Hits)
 	lines := splitLines(redacted.Text)
 	if len(lines) == 0 {
 		return fallback(fmt.Errorf("empty output"))
@@ -60,7 +70,7 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 	}
 	markers, firstMarker, middleMarkers := markerStats(lines)
 	state := triageState(redactedCommand.Text, exit, opts, lines, markers, firstMarker, middleMarkers)
-	resp, err := asker.Ask(context.Background(), jev.Request{QuestionSetID: set.ID, State: state, Questions: questions})
+	resp, err := asker.Ask(ctx, jev.Request{QuestionSetID: set.ID, State: state, Questions: questions})
 	if err != nil {
 		return fallback(fmt.Errorf("triage unavailable: %w", err))
 	}
@@ -140,7 +150,7 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 			selectTail(lines, selected, retainedTail)
 		}
 	case "scattered":
-		selected, salientDecision, err = selectSalient(asker, reg, redactedCommand.Text, exit, lines, firstMarker, budgetLines[level], set.Policy, opts)
+		selected, salientDecision, err = selectSalient(ctx, asker, reg, redactedCommand.Text, exit, lines, firstMarker, budgetLines[level], set.Policy, opts)
 		if err != nil {
 			if salientDecision != nil {
 				fallbackBody := joinStreams(base.Stdout, base.Stderr)
@@ -292,7 +302,7 @@ func renderV2(lines []string, selected map[int]bool, locus, outcome, kind string
 	return text, true
 }
 
-func selectSalient(asker Asker, reg *registry.Registry, command string, exit int, lines []string, firstMarker, maxSelected int, policy registry.Policy, opts JevOptions) (map[int]bool, *registry.Decision, error) {
+func selectSalient(ctx context.Context, asker jev.Asker, reg *registry.Registry, command string, exit int, lines []string, firstMarker, maxSelected int, policy registry.Policy, opts JevOptions) (map[int]bool, *registry.Decision, error) {
 	set, ok := reg.Set("compaction.salient-lines.v2")
 	if !ok {
 		return nil, nil, fmt.Errorf("salient registry missing")
@@ -317,7 +327,7 @@ func selectSalient(asker Asker, reg *registry.Registry, command string, exit int
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := asker.Ask(context.Background(), jev.Request{QuestionSetID: set.ID, State: strings.Join(state, "\n"), Questions: questions})
+	resp, err := asker.Ask(ctx, jev.Request{QuestionSetID: set.ID, State: strings.Join(state, "\n"), Questions: questions})
 	if err != nil {
 		return nil, nil, fmt.Errorf("salient selection unavailable: %w", err)
 	}

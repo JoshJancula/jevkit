@@ -29,7 +29,7 @@ func TestAutomaticBuiltInChildRefreshesParentDiff(t *testing.T) {
 	stageTestRoster(t, a)
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	choices := &delegateChoices{}
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return choices }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return choices }
 	a.SdlcExecutor = &fakeSDLCExecutor{replies: []worker.Reply{{Outcome: "planned", Content: "Plan"}, {Outcome: "changed", Content: "diff --git a/a b/a\n+new\n"}, {Outcome: "approved"}, {Outcome: "approved"}}}
 	code, out, errs := run(a, "", "sdlc", "run", "feature", "--task", "fix behavior", "--delegate-builtins=true", "--auto")
 	if code != app.ExitOK {

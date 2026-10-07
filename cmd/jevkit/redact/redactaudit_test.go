@@ -176,3 +176,49 @@ func TestAuditReviewFilesUsePrivatePermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestPurgeDeletesAuditAndReviewRecords(t *testing.T) {
+	a := newApp(t)
+	a.Now = func() time.Time { return t0 }
+	seedAudit(t, a)
+	rv := &audit.Review{Path: a.ReviewPath(), Enabled: true, TTL: 30 * 24 * time.Hour, Now: a.Now}
+	for _, e := range []audit.Entry{{Time: t0.Add(-48 * time.Hour), Payload: "old"}, {Time: t0.Add(-time.Hour), Payload: "new"}} {
+		if err := rv.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Without a terminal or --yes, nothing is deleted.
+	if code, _, _ := run(a, "", "redact", "purge"); code != app.ExitUsage {
+		t.Fatalf("non-interactive purge without --yes: code=%d", code)
+	}
+	if code, _, _ := run(a, "", "redact", "purge", "--audit", "--review", "--yes"); code != app.ExitUsage {
+		t.Fatalf("--audit with --review: code=%d", code)
+	}
+
+	code, out, _ := run(a, "", "redact", "purge", "--audit", "--before", "24h", "--yes")
+	if code != 0 || !strings.Contains(out, "deleted 1 audit record") {
+		t.Fatalf("audit --before: code=%d %q", code, out)
+	}
+	if recs, _, _ := audit.Read(a.AuditPath(), time.Time{}); len(recs) != 2 {
+		t.Fatalf("kept %d audit records, want 2", len(recs))
+	}
+	if got, _ := rv.Last(0); len(got) != 2 {
+		t.Fatalf("--audit touched the review store: %+v", got)
+	}
+
+	a.Confirm = func(string) (bool, error) { return false, nil }
+	if _, out, _ = run(a, "", "redact", "purge"); !strings.Contains(out, "nothing deleted") {
+		t.Fatalf("declined purge: %q", out)
+	}
+	a.Confirm = func(string) (bool, error) { return true, nil }
+	code, out, _ = run(a, "", "redact", "purge")
+	if code != 0 || !strings.Contains(out, "deleted 2 audit record") || !strings.Contains(out, "deleted 2 stored payload") {
+		t.Fatalf("full purge: code=%d %q", code, out)
+	}
+	for _, p := range []string{a.AuditPath(), a.ReviewPath()} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s survived a full purge: %v", p, err)
+		}
+	}
+}

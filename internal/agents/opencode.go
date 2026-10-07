@@ -6,6 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
+	"github.com/JoshJancula/jevkit/internal/jev"
+
 	"github.com/JoshJancula/jevkit/internal/compact"
 )
 
@@ -30,12 +35,16 @@ var opencodeEmptyPassthrough = []byte(`{}`)
 // .opencode/plugins/ that shells out to `jevkit hook opencode ...`. The Go
 // handlers below are what that plugin invokes.
 type OpenCode struct {
+	// Redactor and NeverSend apply the user's redaction config to
+	// compaction requests; nil uses the built-in rules.
+	Redactor  *redact.Redactor
+	NeverSend *redactconfig.NeverSend
 	// Binary is the jevkit executable name/path used in rewrites and the
 	// staged plugin default. Empty means "jevkit".
 	Binary         string
 	Getenv         func(string) string
 	ThresholdBytes int
-	Asker          compact.Asker
+	Asker          jev.Asker
 	StateDir       string
 	Policy         *compact.Policy
 }
@@ -84,7 +93,7 @@ func (o *OpenCode) HandlePostTool(ctx context.Context, req Request) (Response, e
 	if payload.Output.Status == "error" {
 		exit, authoritative = 1, true
 	}
-	_, result := compact.JevCompact(payload.Input.Args.Command, payload.Output.Output, "", exit, o.Asker, compact.JevOptions{Enabled: true, Shadow: o.shadow(), ThresholdBytes: o.ThresholdBytes, StateDir: o.StateDir, RawPointer: pointer, AuthoritativeExit: authoritative, Policy: o.Policy, Runtime: OpenCodeName})
+	_, result := compact.JevCompact(ctx, payload.Input.Args.Command, payload.Output.Output, "", exit, o.Asker, compact.JevOptions{Enabled: true, Shadow: o.shadow(), ThresholdBytes: o.ThresholdBytes, StateDir: o.StateDir, RawPointer: pointer, AuthoritativeExit: authoritative, Policy: o.Policy, Runtime: OpenCodeName, Redactor: o.Redactor, NeverSend: o.NeverSend})
 	if !result.Compacted || result.Stdout == "" || o.shadow() {
 		return pass, nil
 	}

@@ -60,7 +60,7 @@ stages:
 
 func TestCustomWorkflowChoiceRunsBuiltInBugfix(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	stageTestRoster(t, a)
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"route": jev.ChoiceAnswer{Choice: "fix", Confidence: .98}}}

@@ -3,7 +3,6 @@ package config
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/redact"
 
 	"github.com/JoshJancula/jevkit/internal/globmatch"
 	"github.com/JoshJancula/jevkit/internal/jev"
@@ -30,9 +31,9 @@ type Config struct {
 	Yolo       bool
 	Injection  Injection
 	Tests      []Test
-	Asker      interface {
-		Ask(context.Context, jev.Request) (*jev.Response, error)
-	}
+	Asker      jev.Asker
+	// Redactor scrubs text before Jev scoring; nil uses the built-in rules.
+	Redactor *redact.Redactor
 }
 
 type Injection struct {

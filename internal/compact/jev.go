@@ -6,13 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 )
-
-// Asker is the slice of the Jev client the compactor uses.
-type Asker interface {
-	Ask(ctx context.Context, req jev.Request) (*jev.Response, error)
-}
 
 // JevOptions controls optional model-assisted compaction. The zero value is
 // safe: compaction is disabled by default.
@@ -24,8 +22,13 @@ type JevOptions struct {
 	StateDir           string
 	AuthoritativeExit  bool
 	// RawPointer must contain the complete, byte-identical original output.
-	RawPointer   string
-	Runtime      string
+	RawPointer string
+	Runtime    string
+	// Redactor scrubs output before it reaches Jev; nil uses the built-in
+	// rules. Callers pass the user's redaction config here.
+	Redactor *redact.Redactor
+	// NeverSend keeps output of matching commands away from Jev entirely.
+	NeverSend    *redactconfig.NeverSend
 	PolicyRuleID string
 	Policy       *Policy
 }
@@ -59,7 +62,7 @@ type JevResult struct {
 // guards. The model tier runs only with a verified, retrievable raw original;
 // an unavailable model falls back to the deterministic result. Shadow mode
 // always returns the original bytes.
-func JevCompact(command, stdout, stderr string, exitStatus int, asker Asker, opts JevOptions) (JevResult, Result) {
+func JevCompact(ctx context.Context, command, stdout, stderr string, exitStatus int, asker jev.Asker, opts JevOptions) (JevResult, Result) {
 	original := joinStreams(stdout, stderr)
 	passthrough := func(err error, family string) (JevResult, Result) {
 		return JevResult{Body: original, Err: err}, unchanged(stdout, stderr, exitStatus, family)
@@ -90,5 +93,5 @@ func JevCompact(command, stdout, stderr string, exitStatus int, asker Asker, opt
 		}
 		return JevResult{Body: joinStreams(base.Stdout, base.Stderr)}, base
 	}
-	return compactV2(command, stdout, stderr, exitStatus, asker, opts, base)
+	return compactV2(ctx, command, stdout, stderr, exitStatus, asker, opts, base)
 }

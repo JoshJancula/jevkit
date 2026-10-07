@@ -54,7 +54,7 @@ type App struct {
 	// Keyring is the OS keychain backend; nil means the real one.
 	Keyring keystore.Keyring
 	// NewJev builds the client `key test` uses; nil builds the real one.
-	NewJev func(cfg jev.Config, key func() (string, error)) Asker
+	NewJev func(cfg jev.Config, key func() (string, error)) jev.Asker
 	// Breaker is the persisted circuit breaker; nil uses StateDir.
 	Breaker *breaker.Breaker
 	// Dial probes endpoint reachability for doctor; nil skips the probe.

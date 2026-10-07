@@ -6,6 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
+	"github.com/JoshJancula/jevkit/internal/jev"
+
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
@@ -45,6 +50,10 @@ var (
 // is NOT agent-visible (telemetry only). Native Read/Grep/Glob and MCP:*
 // results may be replaced via updated_tool_output / updated_mcp_tool_output.
 type Cursor struct {
+	// Redactor and NeverSend apply the user's redaction config to
+	// compaction requests; nil uses the built-in rules.
+	Redactor  *redact.Redactor
+	NeverSend *redactconfig.NeverSend
 	// Binary is the jevkit executable name/path used in rewrites and install
 	// commands. Empty means "jevkit".
 	Binary string
@@ -55,7 +64,7 @@ type Cursor struct {
 	// ThresholdBytes overrides the compact threshold; zero uses the default.
 	ThresholdBytes int
 	// Asker is the optional jev ranked-line tier; nil is deterministic-only.
-	Asker compact.Asker
+	Asker jev.Asker
 	// StateDir is forwarded to compact shadow logging.
 	StateDir        string
 	Policy          *compact.Policy
@@ -183,7 +192,7 @@ func (c *Cursor) HandlePostTool(ctx context.Context, req Request) (Response, err
 
 	switch {
 	case isCursorMCPTool(tool):
-		return c.compactMCPResult(passthrough, payload)
+		return c.compactMCPResult(ctx, passthrough, payload)
 	default:
 		return passthrough, nil
 	}
@@ -193,12 +202,12 @@ func (c *Cursor) HandleStop(ctx context.Context, req Request) (Response, error) 
 	return Response{Body: c.Passthrough(EventStop)}, nil
 }
 
-func (c *Cursor) compactMCPResult(passthrough Response, payload cursorPostPayload) (Response, error) {
+func (c *Cursor) compactMCPResult(ctx context.Context, passthrough Response, payload cursorPostPayload) (Response, error) {
 	text, output, ok := extractCursorToolOutput(payload.ToolOutput)
 	if !ok {
 		return passthrough, nil
 	}
-	compacted, ok := c.compactText(payload.ToolName, text)
+	compacted, ok := c.compactText(ctx, payload.ToolName, text)
 	if !ok {
 		return passthrough, nil
 	}
@@ -213,7 +222,7 @@ func (c *Cursor) compactMCPResult(passthrough Response, payload cursorPostPayloa
 	return Response{Body: body}, nil
 }
 
-func (c *Cursor) compactText(toolName, text string) (string, bool) {
+func (c *Cursor) compactText(ctx context.Context, toolName, text string) (string, bool) {
 	pointer, err := storeRawResult(c.StateDir, CursorName, text)
 	if err != nil {
 		return "", false
@@ -226,8 +235,10 @@ func (c *Cursor) compactText(toolName, text string) (string, bool) {
 		RawPointer:     pointer,
 		Runtime:        CursorName,
 		Policy:         c.Policy,
+		Redactor:       c.Redactor,
+		NeverSend:      c.NeverSend,
 	}
-	_, result := compact.JevCompact(toolName, text, "", 0, c.Asker, opts)
+	_, result := compact.JevCompact(ctx, toolName, text, "", 0, c.Asker, opts)
 	if !result.Compacted || c.shadow() {
 		return "", false
 	}

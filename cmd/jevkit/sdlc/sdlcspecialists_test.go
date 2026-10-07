@@ -20,7 +20,7 @@ func TestSpecialistAdviceIsRequiredBeforeImplementation(t *testing.T) {
 	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.SdlcReach = func() enrollment.Reach {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}, "cursor": {Write: true}, "opencode": {Write: true}}}
 	}
@@ -62,7 +62,7 @@ func TestAdvisorySpecialistFallsBackToCoreRole(t *testing.T) {
 	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.SdlcReach = func() enrollment.Reach {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}}}
 	}
@@ -84,7 +84,7 @@ func TestAdvisorySkipsAbsentSpecialistWithoutAskingJev(t *testing.T) {
 	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	st, err := adaptive.New("feature", "lean", 1, 1, 3)
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestBuiltInPausesPendingDecisionAndResumeSkipsCompletedPlan(t *testing.T) {
 		t.Fatalf("pending decision: %+v requests=%d", stored.Adaptive, len(fake.requests))
 	}
 	fj := &testkit.FakeJev{Resp: &jev.Response{Answers: map[string]jev.Answer{"need": jev.ChoiceAnswer{Choice: "skip", Confidence: 0.99}}}}
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	code, out, errs := run(a, "", "sdlc", "resume", id)
 	if code != app.ExitOK {
@@ -174,7 +174,7 @@ func TestMissingNeededExpertStaysPendingUntilEnrolled(t *testing.T) {
 	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: required\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.SdlcReach = func() enrollment.Reach {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}}}
 	}
@@ -205,7 +205,7 @@ func TestPendingSpecialistDecisionRetriesWithoutRepeatingWorker(t *testing.T) {
 	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.SdlcReach = func() enrollment.Reach {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}}}
 	}

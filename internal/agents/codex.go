@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/jev"
+
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
@@ -57,7 +59,7 @@ type Codex struct {
 	ThresholdBytes int
 	// Asker is the optional Jev ranked-line tier. A nil or unavailable client
 	// fails open and preserves Codex's original tool result.
-	Asker           compact.Asker
+	Asker           jev.Asker
 	StateDir        string
 	Policy          *compact.Policy
 	Security        *config.Config

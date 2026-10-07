@@ -20,7 +20,6 @@ import (
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/keystore"
 	"github.com/JoshJancula/jevkit/internal/redact"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
@@ -53,25 +52,11 @@ func (a *App) sdlcRouter() (*route.Router, error) {
 	if br == nil {
 		br = breaker.New(a.StateHome())
 	}
-	var client route.Asker
 	keyFn := func() (string, error) { k, _, err := store.Resolve(context.Background()); return k, err }
-	if a.NewJev != nil {
-		client = a.RecordJev(a.NewJev(cfg, keyFn), cfg)
-	} else {
-		c := jev.New(cfg, keyFn)
-		c.Breaker = br
-		client = a.RecordJev(c, cfg)
-	}
-	client = app.UsageOrigin(client, "sdlc", "")
+	client := app.UsageOrigin(a.GuardedJevClient(cfg, keyFn, br), "sdlc", "")
 	loadRedactor := func() (*redact.Redactor, error) {
-		rc, err := config.Load(a.LoadOptions())
-		if err != nil {
-			return nil, err
-		}
-		if k, err := keyFn(); err == nil {
-			rc.Options.Key = k
-		}
-		return rc.Redactor()
+		_, r, err := a.Redaction(keyFn)
+		return r, err
 	}
 	return route.New(route.Config{
 		Decider: &registry.Decider{Registry: reg, StateDir: a.StateHome(), Getenv: a.Getenv},

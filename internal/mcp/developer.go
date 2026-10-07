@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/JoshJancula/jevkit/internal/jev"
@@ -141,6 +143,7 @@ func decodeDeveloperState(raw json.RawMessage) (map[string]json.RawMessage, erro
 }
 
 func (s *Server) handleDeveloperAssess(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	ctx = audit.Track(ctx)
 	const tool = "jev_developer_assess"
 	args, err := decodeArgs(req.Params.Arguments)
 	if err != nil {
@@ -178,11 +181,12 @@ func (s *Server) handleDeveloperAssess(ctx context.Context, req *sdk.CallToolReq
 		return unavailable(reason), nil
 	}
 
-	redactedState, _, err := s.cfg.RedactJSON(args["state"])
+	redactedState, hits, err := s.cfg.RedactJSON(args["state"])
 	if err != nil {
 		s.logf("tool=%s rejected=redaction", tool)
 		return nil, invalid(msgStateRejected)
 	}
+	audit.Note(ctx, string(args["state"]), string(redactedState), hits)
 
 	questions, err := buildQuestions(set, nil)
 	if err != nil {

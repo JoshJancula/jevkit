@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
 
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
@@ -33,22 +36,25 @@ func ReadInputSource(a *App, path string) (string, error) {
 	return string(data), nil
 }
 
-// redactText redacts a State or Instructions value: literal JSON text (the
+// RedactText redacts a State or Instructions value: literal JSON text (the
 // same shapes wireText treats as literal) is redacted recursively while
 // preserving its JSON shape; anything else is redacted as a plain string,
-// matching how the value will actually reach the wire.
-func RedactText(r *redact.Redactor, s string) (string, error) {
+// matching how the value will actually reach the wire. The redaction is
+// noted on ctx for the audit log.
+func RedactText(ctx context.Context, r *redact.Redactor, s string) (string, error) {
 	if jev.IsLiteralJSON(s) {
-		out, err := RedactRawJSON(r, json.RawMessage(strings.TrimSpace(s)))
+		out, hits, err := r.ApplyJSON([]byte(strings.TrimSpace(s)))
 		if err != nil {
 			return "", err
 		}
+		audit.Note(ctx, s, string(out), hits)
 		return string(out), nil
 	}
 	res, err := r.Apply(s)
 	if err != nil {
 		return "", err
 	}
+	audit.Note(ctx, s, res.Text, res.Hits)
 	return res.Text, nil
 }
 

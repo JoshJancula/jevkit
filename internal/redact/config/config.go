@@ -78,7 +78,7 @@ type fileSpec struct {
 	Mode        string      `json:"mode"`
 	Tests       []TestCase  `json:"tests"`
 	Review      *bool       `json:"review"`
-	Confirm     *bool       `json:"confirm"`
+	Confirm     *bool       `json:"confirm"` // accepted for older files; ignored
 	ReviewMax   int         `json:"review_max"`
 	ReviewTTL   string      `json:"review_ttl"`
 }
@@ -393,8 +393,6 @@ type Config struct {
 	// ReviewMax and ReviewTTL bound the review store.
 	ReviewMax int
 	ReviewTTL time.Duration
-	// Confirm asks for an interactive yes before an interactive send.
-	Confirm bool
 }
 
 // Review store defaults and limits.
@@ -526,9 +524,6 @@ func Load(o LoadOptions) (*Config, error) {
 		if s.Review != nil {
 			cfg.Review = *s.Review
 		}
-		if s.Confirm != nil {
-			cfg.Confirm = *s.Confirm
-		}
 		if s.ReviewMax > 0 {
 			cfg.ReviewMax = s.ReviewMax
 		}
@@ -554,12 +549,9 @@ func Load(o LoadOptions) (*Config, error) {
 	if cfg.ReviewTTL == 0 {
 		cfg.ReviewTTL = DefaultReviewTTL
 	}
-	// The environment overrides the file for both switches.
+	// The environment overrides the file.
 	if v, ok := envBool(o.Environ, "JEVKIT_REDACT_REVIEW"); ok {
 		cfg.Review = v
-	}
-	if v, ok := envBool(o.Environ, "JEVKIT_REDACT_CONFIRM"); ok {
-		cfg.Confirm = v
 	}
 	if strictFile != "" {
 		cfg.Options.Strict = true

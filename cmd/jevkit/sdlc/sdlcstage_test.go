@@ -27,7 +27,7 @@ agents:
 
 func TestCustomStageWorkflowAsksAndDrivesEnrolledWorkers(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	stageTestRoster(t, a)
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"route": jev.ChoiceAnswer{Choice: "ready", Confidence: .98}}}
@@ -105,7 +105,7 @@ func TestCustomStageWorkflowNeedsEnrollmentBeforeRun(t *testing.T) {
 
 func TestCustomStageWorkflowLowConfidenceUsesFallback(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	stageTestRoster(t, a)
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"route": jev.ChoiceAnswer{Choice: "ready", Confidence: .2}}}
@@ -133,7 +133,7 @@ func TestCustomStageWorkflowLowConfidenceUsesFallback(t *testing.T) {
 
 func TestCustomStageQuestionRedactsTaskBeforeJev(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	stageTestRoster(t, a)
 	testkit.WriteFile(t, filepath.Join(a.ConfigDir, "redact.yaml"), "version: 1\nrules:\n  - id: fake-secret\n    pattern: 'sk-[A-Za-z0-9]+'\n    replacement: '[REDACTED]'\n")
@@ -166,7 +166,7 @@ func TestCustomStageQuestionRedactsTaskBeforeJev(t *testing.T) {
 
 func TestCustomStageAssessmentUsesQuorumDecision(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	fakeSDLCReach(a)
 	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1

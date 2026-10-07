@@ -16,17 +16,12 @@ import (
 	"github.com/JoshJancula/jevkit/internal/registry"
 )
 
-// Asker is the slice of the jev client the server uses.
-type Asker interface {
-	Ask(ctx context.Context, req jev.Request) (*jev.Response, error)
-}
-
 // Config wires a Server. Everything except Log and Version is required.
 type Config struct {
 	// Decider supplies the registry and applies its thresholds.
 	Decider *registry.Decider
 	// Client asks Jev. It resolves the API key itself.
-	Client Asker
+	Client jev.Asker
 	// Redact scrubs plain state/instructions text before it is sent; an
 	// error rejects the call. It reports which rules fired (never the
 	// matched text) so callers can record redaction counts.

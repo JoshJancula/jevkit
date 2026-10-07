@@ -7,11 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/breaker"
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/keystore"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
@@ -85,25 +87,20 @@ func (a *App) askStageQuestion(ctx context.Context, run ledger.Run, stage spec.S
 		return "fallback", "no Jev key"
 	}
 	keyFn := func() (string, error) { key, _, err := keys.Resolve(ctx); return key, err }
-	rc, err := config.Load(a.LoadOptions())
+	_, redactor, err := a.Redaction(keyFn)
 	if err != nil {
 		return "fallback", "redaction unavailable"
 	}
-	if key, err := keyFn(); err == nil {
-		rc.Options.Key = key
-	}
-	redactor, err := rc.Redactor()
-	if err != nil {
-		return "fallback", "redaction unavailable"
-	}
-	redact := func(value string) (string, error) { return app.RedactText(redactor, value) }
+	ctx = audit.Track(ctx)
+	redact := func(value string) (string, error) { return app.RedactText(ctx, redactor, value) }
 	state := "Task: " + run.Task + "\nCurrent stage: " + stage.ID
 	for _, name := range []string{"plan.md", "patch.diff"} {
 		if data, err := store.ReadArtifact(name); err == nil {
-			if len(data) > 4000 {
-				data = data[:4000]
+			clean, err := redact(string(data))
+			if err != nil {
+				return "fallback", "redaction unavailable"
 			}
-			state += "\n" + name + ":\n" + string(data)
+			state += "\n" + name + ":\n" + textutil.Truncate(clean, 4000)
 		}
 	}
 	state, err = redact(state)

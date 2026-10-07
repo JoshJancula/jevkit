@@ -34,7 +34,7 @@ func TestSyntheticCorpusEvaluatesLiveDecisionPathOffline(t *testing.T) {
 	m := EvaluateCorpus(cases, func(c CorpusCase) string {
 		original := c.Original()
 		a := &decidingAsker{}
-		jr, _ := JevCompact(c.Command, original, "", c.Exit, a, JevOptions{
+		jr, _ := JevCompact(t.Context(), c.Command, original, "", c.Exit, a, JevOptions{
 			Enabled: true, RawPointer: rawFixture(t, original), AuthoritativeExit: true,
 		})
 		modelCalls += len(a.requests)

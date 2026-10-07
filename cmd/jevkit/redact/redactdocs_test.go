@@ -68,7 +68,7 @@ func TestRedactionDocYAMLValid(t *testing.T) {
 }
 
 // TestRedactionDocSubcommandsExist checks every `jevkit redact <sub>` the doc
-// mentions is dispatched, and that the four tuning commands are documented.
+// mentions exists, and that the tuning commands are documented.
 func TestRedactionDocSubcommandsExist(t *testing.T) {
 	data, err := os.ReadFile(redactionDoc)
 	if err != nil {
@@ -78,19 +78,15 @@ func TestRedactionDocSubcommandsExist(t *testing.T) {
 	for _, m := range regexp.MustCompile("jevkit redact ([a-z]+)").FindAllStringSubmatch(string(data), -1) {
 		subs[m[1]] = true
 	}
-	for _, want := range []string{"test", "check", "audit", "last", "init", "list", "explain", "add"} {
+	for _, want := range []string{"test", "check", "audit", "last", "purge", "init", "list", "explain", "add"} {
 		if !subs[want] {
 			t.Errorf("doc never mentions `jevkit redact %s`", want)
 		}
 	}
+	cmd := newApp(t).redactCmd()
 	for sub := range subs {
-		a := newApp(t)
-		_, stdout, stderr := run(a, "", "redact", sub, "-h")
-		if strings.Contains(stdout+stderr, "unknown subcommand") {
+		if c, _, err := cmd.Find([]string{sub}); err != nil || c == cmd {
 			t.Errorf("doc mentions `jevkit redact %s`, which does not exist", sub)
-		}
-		if !strings.Contains(RedactUsage, "\n  "+sub+" ") {
-			t.Errorf("`jevkit redact %s` is missing from the usage text", sub)
 		}
 	}
 }

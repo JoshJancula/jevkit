@@ -135,8 +135,8 @@ type FakeJev struct {
 	Req   jev.Request
 }
 
-func (f *FakeJev) factory(t *testing.T) func(jev.Config, func() (string, error)) app.Asker {
-	return func(_ jev.Config, key func() (string, error)) app.Asker {
+func (f *FakeJev) factory(t *testing.T) func(jev.Config, func() (string, error)) jev.Asker {
+	return func(_ jev.Config, key func() (string, error)) jev.Asker {
 		k, err := key()
 		if err != nil {
 			t.Fatalf("key func: %v", err)
