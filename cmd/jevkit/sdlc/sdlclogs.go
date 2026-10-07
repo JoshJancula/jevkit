@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 	"github.com/spf13/cobra"
@@ -169,11 +168,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 	}
 	var redactor func(string) (string, error)
 	if !f.raw {
-		cfg, err := config.Load(a.LoadOptions())
-		if err != nil {
-			return app.Failf("load redaction: %v", err)
-		}
-		r, err := cfg.Redactor()
+		_, r, err := a.Redaction(nil)
 		if err != nil {
 			return app.Failf("load redaction: %v", err)
 		}
@@ -239,30 +234,20 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 			if f.stream == "decisions" {
 				continue
 			}
-			entries, err := os.ReadDir(filepath.Join(a.SDLCRunsDir(), run.RunID, "logs"))
+			base := filepath.Join(a.SDLCRunsDir(), run.RunID, "logs")
+			metas, err := worker.ListLogMetas(base)
 			if os.IsNotExist(err) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			for _, entry := range entries {
-				if !strings.HasSuffix(entry.Name(), ".json") {
-					continue
-				}
-				var meta worker.LogMeta
-				base := filepath.Join(a.SDLCRunsDir(), run.RunID, "logs")
-				data, err := os.ReadFile(filepath.Join(base, entry.Name()))
-				if err != nil || json.Unmarshal(data, &meta) != nil {
-					continue
-				}
-				if !app.RunIDPattern.MatchString(meta.Invocation) {
-					continue
-				}
+			for _, meta := range metas {
 				if f.agent != "" && f.agent != meta.Agent || f.runtime != "" && f.runtime != meta.Runtime || f.invocation != "" && f.invocation != meta.Invocation {
 					continue
 				}
-				linesPath := filepath.Join(base, meta.Invocation+".lines.jsonl")
+				paths := worker.LogPaths(base, meta.Invocation)
+				linesPath := paths.Lines
 				if rawLines, err := os.ReadFile(linesPath); f.stream == "" && err == nil && len(rawLines) > 0 {
 					if lineSeen[linesPath] == 0 {
 						if _, err := os.Stat(linesPath + ".truncated"); err == nil {

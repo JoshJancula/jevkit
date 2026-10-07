@@ -1,7 +1,6 @@
 package sdlc
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -133,23 +132,12 @@ func sdlcArtifactNames(runDir string) []string {
 // worker.MaxLogTail). It reports availability and truncation, not content.
 func sdlcInvocationLogs(runDir string) []sdlcInvocationLogInfo {
 	base := filepath.Join(runDir, "logs")
-	entries, err := os.ReadDir(base)
+	metas, err := worker.ListLogMetas(base)
 	if err != nil {
 		return nil
 	}
 	var out []sdlcInvocationLogInfo
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(base, e.Name()))
-		if err != nil {
-			continue
-		}
-		var meta worker.LogMeta
-		if json.Unmarshal(data, &meta) != nil || !app.RunIDPattern.MatchString(meta.Invocation) {
-			continue
-		}
+	for _, meta := range metas {
 		info := sdlcInvocationLogInfo{Invocation: meta.Invocation, Agent: meta.Agent, Runtime: meta.Runtime}
 		if _, err := os.Stat(filepath.Join(base, meta.Invocation+sdlcPrunedSuffix)); err == nil {
 			info.Pruned = true

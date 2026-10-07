@@ -13,7 +13,6 @@ import (
 	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"golang.org/x/term"
@@ -163,11 +162,7 @@ func (a *App) sdlcShowPlan(rootID string) error {
 	if err := store.WriteRun(run); err != nil {
 		return err
 	}
-	cfg, err := config.Load(a.LoadOptions())
-	if err != nil {
-		return err
-	}
-	redactor, err := cfg.Redactor()
+	_, redactor, err := a.Redaction(nil)
 	if err != nil {
 		return err
 	}

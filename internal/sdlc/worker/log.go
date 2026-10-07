@@ -80,10 +80,14 @@ func newInvocationLog(req Request, stream string) (*invocationLog, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(req.LogDir, id+".json"), info, 0o600); err != nil {
+	if err := os.WriteFile(LogPaths(req.LogDir, id).Meta, info, 0o600); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(req.LogDir, id+"."+stream)
+	paths := LogPaths(req.LogDir, id)
+	path := paths.Stdout
+	if stream == "stderr" {
+		path = paths.Stderr
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -92,7 +96,7 @@ func newInvocationLog(req Request, stream string) (*invocationLog, error) {
 	if maxTail <= 0 {
 		maxTail = MaxLogTail
 	}
-	lines, err := openLinesSink(filepath.Join(req.LogDir, id+".lines.jsonl"), maxTail)
+	lines, err := openLinesSink(paths.Lines, maxTail)
 	if err != nil {
 		_ = file.Close()
 		return nil, err
@@ -127,21 +131,7 @@ type Activity struct {
 }
 
 func parseActivity(runtime, line string) *Activity {
-	var event struct {
-		Type     string                     `json:"type"`
-		Subtype  string                     `json:"subtype"`
-		Event    string                     `json:"event"`
-		ToolCall map[string]json.RawMessage `json:"tool_call"`
-		Item     struct {
-			Type    string `json:"type"`
-			Name    string `json:"name"`
-			Command string `json:"command"`
-		} `json:"item"`
-		Part struct {
-			Type string `json:"type"`
-			Tool string `json:"tool"`
-		} `json:"part"`
-	}
+	var event StreamEvent
 	if json.Unmarshal([]byte(line), &event) != nil {
 		return nil
 	}

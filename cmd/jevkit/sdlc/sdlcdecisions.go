@@ -3,7 +3,6 @@ package sdlc
 import (
 	"time"
 
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
@@ -14,11 +13,7 @@ func (a *App) recordDecision(store *ledger.Store, d ledger.Decision) error {
 	}
 	// Redact before persistence, including offered rubrics. A redactor failure
 	// must stop the decision write rather than save unredacted display text.
-	cfg, err := config.Load(a.LoadOptions())
-	if err != nil {
-		return err
-	}
-	r, err := cfg.Redactor()
+	_, r, err := a.Redaction(nil)
 	if err != nil {
 		return err
 	}

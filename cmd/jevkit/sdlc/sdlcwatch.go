@@ -13,7 +13,6 @@ import (
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	usagecmd "github.com/JoshJancula/jevkit/cmd/jevkit/usage"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
@@ -547,11 +546,7 @@ func (a *App) sdlcPauseCause(root string, driveErr error) string {
 }
 
 func (a *App) sdlcRedactedDisplay(value string) string {
-	cfg, err := config.Load(a.LoadOptions())
-	if err != nil {
-		return "saved error unavailable; inspect the run logs"
-	}
-	redactor, err := cfg.Redactor()
+	_, redactor, err := a.Redaction(nil)
 	if err != nil {
 		return "saved error unavailable; inspect the run logs"
 	}
@@ -570,28 +565,15 @@ func sdlcStreamSummary(stream, raw string) string {
 	if stream == "stderr" {
 		return raw
 	}
-	var event struct {
-		Type   string `json:"type"`
-		Result string `json:"result"`
-		Part   struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"part"`
-		Message struct {
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"message"`
-	}
+	var event worker.StreamEvent
 	if json.Unmarshal([]byte(raw), &event) != nil {
 		return raw
 	}
-	if event.Result != "" {
-		if reply, err := worker.ParseReply([]byte(event.Result)); err == nil {
+	if event.ResultText() != "" {
+		if reply, err := worker.ParseReply([]byte(event.ResultText())); err == nil {
 			return "result " + reply.Outcome + ": " + reply.Content
 		}
-		return "result: " + event.Result
+		return "result: " + event.ResultText()
 	}
 	if event.Type == "assistant" {
 		for _, part := range event.Message.Content {

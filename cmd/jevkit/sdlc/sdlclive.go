@@ -5,17 +5,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/JoshJancula/jevkit/internal/redact/config"
+	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
 // sdlcLiveOutput presents bounded runtime activity while the saved log keeps
 // the complete stream. Redaction happens before a byte reaches the terminal.
 func (a *App) sdlcLiveOutput(agent string) (func(string, string), error) {
-	cfg, err := config.Load(a.LoadOptions())
-	if err != nil {
-		return nil, err
-	}
-	r, err := cfg.Redactor()
+	_, r, err := a.Redaction(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -39,21 +35,7 @@ func liveActivity(stream, line string) string {
 	if stream == "stderr" {
 		return "stderr: " + strings.TrimSpace(line)
 	}
-	var event struct {
-		Type  string `json:"type"`
-		Event string `json:"event"`
-		Item  struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		} `json:"item"`
-		Message struct {
-			Content []struct {
-				Type string `json:"type"`
-				Name string `json:"name"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"message"`
-	}
+	var event worker.StreamEvent
 	if json.Unmarshal([]byte(line), &event) != nil {
 		return strings.TrimSpace(line)
 	}

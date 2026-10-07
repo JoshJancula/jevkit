@@ -706,15 +706,8 @@ func (a *App) discoverWatchAgents(runs []ledger.Run) []watchAgent {
 	var agents []watchAgent
 	for _, run := range runs {
 		dir := filepath.Join(a.SDLCRunsDir(), run.RunID, "logs")
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			if !strings.HasSuffix(entry.Name(), ".json") {
-				continue
-			}
-			var meta worker.LogMeta
-			if raw, err := os.ReadFile(filepath.Join(dir, entry.Name())); err != nil || json.Unmarshal(raw, &meta) != nil || !app.RunIDPattern.MatchString(meta.Invocation) {
-				continue
-			}
+		metas, _ := worker.ListLogMetas(dir)
+		for _, meta := range metas {
 			workDir := run.WorkDir
 			if workDir == "" {
 				workDir = a.WorkDir
@@ -790,24 +783,28 @@ func (a *App) loadWatchAgent(agent watchAgent) watchAgent {
 		if json.Unmarshal([]byte(line), &saved) != nil {
 			continue
 		}
-		previewTitle, previewDetail := watchToolPreview(saved.Text)
+		var decoded *worker.StreamEvent
+		if event, err := worker.DecodeStreamEvent([]byte(saved.Text)); err == nil {
+			decoded = &event
+		}
+		previewTitle, previewDetail := watchToolPreview(saved.Text, decoded)
 		if len(previewDetail) == 0 {
-			previewTitle, previewDetail = watchCodexToolPreview(saved.Text)
+			previewTitle, previewDetail = watchCodexToolPreview(saved.Text, decoded)
 		}
 		if len(previewDetail) == 0 {
-			previewTitle, previewDetail = watchClaudeToolResult(saved.Text)
+			previewTitle, previewDetail = watchClaudeToolResult(saved.Text, decoded)
 		}
 		if len(previewDetail) == 0 {
-			previewTitle, previewDetail = watchEditPreview(saved.Text, agent.workDir)
+			previewTitle, previewDetail = watchEditPreview(saved.Text, agent.workDir, decoded)
 		}
-		fileLabel, fileTitle, fileDetail := watchFileChanges(saved.Text, agent.workDir)
+		fileLabel, fileTitle, fileDetail := watchFileChanges(saved.Text, agent.workDir, decoded)
 		if fileLabel != "" {
 			previewTitle, previewDetail = fileTitle, fileDetail
 		}
 		if len(previewDetail) > 0 {
 			toolTitle, toolDetail = previewTitle, previewDetail
 		}
-		activity, key, started, completed := watchActivity(saved)
+		activity, key, started, completed := watchActivity(saved, decoded)
 		if fileLabel != "" {
 			activity = fileLabel
 		}
@@ -912,43 +909,12 @@ func (a *App) loadWatchAgent(agent watchAgent) watchAgent {
 	return agent
 }
 
-func watchActivity(saved worker.LogLine) (label, key string, started, completed bool) {
+func watchActivity(saved worker.LogLine, decoded ...*worker.StreamEvent) (label, key string, started, completed bool) {
 	if saved.Stream == "stderr" {
 		return "stderr: " + shortProgressText(saved.Text, 120), "", false, false
 	}
-	var event struct {
-		Type     string                     `json:"type"`
-		Subtype  string                     `json:"subtype"`
-		Event    string                     `json:"event"`
-		CallID   string                     `json:"call_id"`
-		ToolCall map[string]json.RawMessage `json:"tool_call"`
-		Message  struct {
-			Content []struct {
-				Type      string          `json:"type"`
-				Text      string          `json:"text"`
-				Name      string          `json:"name"`
-				ID        string          `json:"id"`
-				ToolUseID string          `json:"tool_use_id"`
-				Input     json.RawMessage `json:"input"`
-			} `json:"content"`
-		} `json:"message"`
-		Item struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Name    string `json:"name"`
-			Command string `json:"command"`
-			Text    string `json:"text"`
-		} `json:"item"`
-		Part struct {
-			Type  string `json:"type"`
-			Text  string `json:"text"`
-			Tool  string `json:"tool"`
-			State struct {
-				Input watchEditInput `json:"input"`
-			} `json:"state"`
-		} `json:"part"`
-	}
-	if json.Unmarshal([]byte(saved.Text), &event) != nil {
+	event, valid := decodedWatchEvent(saved.Text, decoded)
+	if !valid {
 		return shortProgressText(saved.Text, 120), "", false, false
 	}
 	if event.Type == "" {
@@ -1029,7 +995,9 @@ func watchActivity(saved worker.LogLine) (label, key string, started, completed 
 	case "tool_use":
 		if event.Part.Tool != "" {
 			label = "Using " + event.Part.Tool
-			if path := cmp.Or(event.Part.State.Input.FilePath2, event.Part.State.Input.FilePath); path != "" {
+			var input watchEditInput
+			_ = json.Unmarshal(event.Part.State.Input, &input)
+			if path := cmp.Or(input.FilePath2, input.FilePath); path != "" {
 				label += " " + filepath.Base(path)
 			}
 			return label, "", false, false
@@ -1045,19 +1013,9 @@ func watchActivity(saved worker.LogLine) (label, key string, started, completed 
 	return "", "", false, false
 }
 
-func watchCodexToolPreview(raw string) (string, []string) {
-	var event struct {
-		Type string `json:"type"`
-		Item struct {
-			Type             string `json:"type"`
-			Command          string `json:"command"`
-			Text             string `json:"text"`
-			AggregatedOutput string `json:"aggregated_output"`
-			Output           string `json:"output"`
-			ExitCode         *int   `json:"exit_code"`
-		} `json:"item"`
-	}
-	if json.Unmarshal([]byte(raw), &event) != nil || event.Type != "item.completed" {
+func watchCodexToolPreview(raw string, decoded ...*worker.StreamEvent) (string, []string) {
+	event, valid := decodedWatchEvent(raw, decoded)
+	if !valid || event.Type != "item.completed" {
 		return "", nil
 	}
 	if event.Item.Type == "agent_message" && event.Item.Text != "" {
@@ -1083,19 +1041,9 @@ func watchCodexToolPreview(raw string) (string, []string) {
 	return title, formatWatchExcerpt(content, 80)
 }
 
-func watchFileChanges(raw, workDir string) (label, title string, detail []string) {
-	var event struct {
-		Type string `json:"type"`
-		Item struct {
-			Type    string `json:"type"`
-			Status  string `json:"status"`
-			Changes []struct {
-				Path string `json:"path"`
-				Kind string `json:"kind"`
-			} `json:"changes"`
-		} `json:"item"`
-	}
-	if json.Unmarshal([]byte(raw), &event) != nil || event.Item.Type != "file_change" || len(event.Item.Changes) == 0 {
+func watchFileChanges(raw, workDir string, decoded ...*worker.StreamEvent) (label, title string, detail []string) {
+	event, valid := decodedWatchEvent(raw, decoded)
+	if !valid || event.Item.Type != "file_change" || len(event.Item.Changes) == 0 {
 		return "", "", nil
 	}
 	if event.Type != "item.started" && event.Type != "item.completed" {
@@ -1165,24 +1113,9 @@ type watchEditInput struct {
 }
 
 // watchEditPreview turns an Edit/Write/MultiEdit tool call into diff rows.
-func watchEditPreview(raw, workDir string) (string, []string) {
-	var event struct {
-		Type    string `json:"type"`
-		Message struct {
-			Content []struct {
-				Type  string          `json:"type"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
-			} `json:"content"`
-		} `json:"message"`
-		Part struct {
-			Tool  string `json:"tool"`
-			State struct {
-				Input json.RawMessage `json:"input"`
-			} `json:"state"`
-		} `json:"part"`
-	}
-	if json.Unmarshal([]byte(raw), &event) != nil {
+func watchEditPreview(raw, workDir string, decoded ...*worker.StreamEvent) (string, []string) {
+	event, valid := decodedWatchEvent(raw, decoded)
+	if !valid {
 		return "", nil
 	}
 	var name string
@@ -1270,24 +1203,12 @@ func watchTool(calls map[string]json.RawMessage) (name, target string) {
 	return "Using tool", ""
 }
 
-func watchFinalPreview(raw string) (string, []string) {
-	var event struct {
-		Type   string `json:"type"`
-		Result string `json:"result"`
-		Part   struct {
-			Text string `json:"text"`
-		} `json:"part"`
-		Message struct {
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"message"`
-	}
-	if json.Unmarshal([]byte(raw), &event) != nil {
+func watchFinalPreview(raw string, decoded ...*worker.StreamEvent) (string, []string) {
+	event, valid := decodedWatchEvent(raw, decoded)
+	if !valid {
 		return "", nil
 	}
-	text := event.Result
+	text := event.ResultText()
 	if text == "" && event.Type == "assistant" {
 		for _, part := range event.Message.Content {
 			if part.Type == "text" {
@@ -1310,13 +1231,9 @@ func watchFinalPreview(raw string) (string, []string) {
 	return "", nil
 }
 
-func watchToolPreview(raw string) (string, []string) {
-	var event struct {
-		Type     string                     `json:"type"`
-		Subtype  string                     `json:"subtype"`
-		ToolCall map[string]json.RawMessage `json:"tool_call"`
-	}
-	if json.Unmarshal([]byte(raw), &event) != nil || event.Type != "tool_call" || event.Subtype != "completed" {
+func watchToolPreview(raw string, decoded ...*worker.StreamEvent) (string, []string) {
+	event, valid := decodedWatchEvent(raw, decoded)
+	if !valid || event.Type != "tool_call" || event.Subtype != "completed" {
 		return "", nil
 	}
 	name, target := watchTool(event.ToolCall)
@@ -1402,18 +1319,9 @@ func watchToolPreview(raw string) (string, []string) {
 	return title, matches
 }
 
-func watchClaudeToolResult(raw string) (string, []string) {
-	var event struct {
-		Type    string `json:"type"`
-		Message struct {
-			Content []struct {
-				Type    string          `json:"type"`
-				Content json.RawMessage `json:"content"`
-				IsError bool            `json:"is_error"`
-			} `json:"content"`
-		} `json:"message"`
-	}
-	if json.Unmarshal([]byte(raw), &event) != nil || event.Type != "user" {
+func watchClaudeToolResult(raw string, decoded ...*worker.StreamEvent) (string, []string) {
+	event, valid := decodedWatchEvent(raw, decoded)
+	if !valid || event.Type != "user" {
 		return "", nil
 	}
 	for _, block := range event.Message.Content {
@@ -1479,4 +1387,15 @@ func watchDraftTail(draft string, width int) string {
 		return draft
 	}
 	return "…" + string(runes[len(runes)-width+1:])
+}
+
+func decodedWatchEvent(raw string, decoded []*worker.StreamEvent) (worker.StreamEvent, bool) {
+	if len(decoded) > 0 {
+		if decoded[0] == nil {
+			return worker.StreamEvent{}, false
+		}
+		return *decoded[0], true
+	}
+	event, err := worker.DecodeStreamEvent([]byte(raw))
+	return event, err == nil
 }

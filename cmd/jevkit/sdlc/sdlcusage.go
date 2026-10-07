@@ -2,7 +2,6 @@ package sdlc
 
 import (
 	"fmt"
-	"os"
 	"sort"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -21,18 +20,12 @@ func (a *App) sdlcUsageCmd() *cobra.Command {
 				return err
 			}
 		} else {
-			entries, err := os.ReadDir(a.SDLCRunsDir())
+			saved, err := a.LoadRuns()
 			if err != nil {
 				return err
 			}
-			for _, e := range entries {
-				if !e.IsDir() || !app.RunIDPattern.MatchString(e.Name()) {
-					continue
-				}
-				r, err := a.RunStore(e.Name()).ReadRun()
-				if err == nil {
-					runs = append(runs, r)
-				}
+			for _, run := range saved {
+				runs = append(runs, run)
 			}
 			sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt < runs[j].CreatedAt })
 		}

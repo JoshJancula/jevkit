@@ -9,7 +9,6 @@ import (
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	usagecmd "github.com/JoshJancula/jevkit/cmd/jevkit/usage"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/usage"
@@ -193,11 +192,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 		if truncated {
 			data = data[:displayLimit]
 		}
-		cfg, err := config.Load(a.LoadOptions())
-		if err != nil {
-			break
-		}
-		redactor, err := cfg.Redactor()
+		_, redactor, err := a.Redaction(nil)
 		if err != nil {
 			break
 		}
