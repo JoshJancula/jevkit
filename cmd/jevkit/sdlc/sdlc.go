@@ -387,7 +387,7 @@ Choose a new name; create does not overwrite a built-in task kind.`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := args[0]
-			if !regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(name) {
+			if !workflowNamePattern.MatchString(name) {
 				return app.Usagef("workflow name must use lowercase letters, digits and hyphens, starting with a letter")
 			}
 			if !isProjectWorkflowFile(name + ".yaml") {
@@ -540,3 +540,6 @@ answer route, SDLC work role, and child workflow.`,
 	}
 	return c
 }
+
+// workflowNamePattern is the shape of a custom workflow name.
+var workflowNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)

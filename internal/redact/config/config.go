@@ -281,10 +281,6 @@ var globNameRe = regexp.MustCompile(`^[A-Za-z0-9_*?]+$`)
 
 // validate performs the checks the schema cannot express.
 func validate(file string, s *fileSpec) error {
-	classes := map[string]redact.Class{}
-	for _, r := range redact.Rules() {
-		classes[r.ID] = r.Class
-	}
 	seen := map[string]bool{}
 	for i, r := range s.Rules {
 		key := fmt.Sprintf("rules[%d]", i)
@@ -292,7 +288,7 @@ func validate(file string, s *fileSpec) error {
 			return fail(file, key+".id", "duplicate rule id %q", r.ID)
 		}
 		seen[r.ID] = true
-		if _, builtin := classes[r.ID]; builtin {
+		if _, builtin := redact.ClassOf(r.ID); builtin {
 			return fail(file, key+".id", "rule id %q collides with a built-in rule", r.ID)
 		}
 		if err := redact.ValidateCustomRule(redact.CustomRule{ID: r.ID, Pattern: r.Pattern, Flags: r.Flags, Replacement: r.Replacement}); err != nil {
@@ -315,7 +311,7 @@ func validate(file string, s *fileSpec) error {
 	}
 	for i, id := range s.Disable {
 		key := fmt.Sprintf("disable[%d]", i)
-		switch c, ok := classes[id]; {
+		switch c, ok := redact.ClassOf(id); {
 		case !ok:
 			return fail(file, key, "unknown rule %q", id)
 		case c == redact.Hard:
@@ -325,7 +321,7 @@ func validate(file string, s *fileSpec) error {
 	for i, a := range s.Allowlist {
 		key := fmt.Sprintf("allowlist[%d]", i)
 		if a.Rule != "" {
-			switch c, ok := classes[a.Rule]; {
+			switch c, ok := redact.ClassOf(a.Rule); {
 			case !ok:
 				return fail(file, key+".rule", "unknown rule %q", a.Rule)
 			case c == redact.Hard:

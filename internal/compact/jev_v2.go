@@ -388,6 +388,10 @@ func candidateIndices(lines []string, cap int) []int {
 	if cap <= 0 {
 		cap = 1
 	}
+	classes := make([]*patternClass, len(lines))
+	for i, line := range lines {
+		classes[i] = classOf(line)
+	}
 	chosen := make(map[int]bool)
 	shapes := make(map[string]bool)
 	for i, line := range lines {
@@ -398,11 +402,9 @@ func candidateIndices(lines []string, cap int) []int {
 		if !shapes[shape] {
 			shapes[shape], chosen[i] = true, true
 		}
-		if cls := classOf(line); cls != nil {
-			if i == 0 || classOf(lines[i-1]) == nil || classOf(lines[i-1]).id != cls.id {
-				chosen[i] = true
-			}
-			if i == len(lines)-1 || classOf(lines[i+1]) == nil || classOf(lines[i+1]).id != cls.id {
+		// Keep the first and last line of each run of one class.
+		if cls := classes[i]; cls != nil {
+			if i == 0 || classes[i-1] != cls || i == len(lines)-1 || classes[i+1] != cls {
 				chosen[i] = true
 			}
 		}

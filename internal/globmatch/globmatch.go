@@ -32,11 +32,14 @@ func Compile(glob string) (*regexp.Regexp, error) {
 	return regexp.Compile(b.String())
 }
 
+// shellSeparators splits a command line into its shell segments.
+var shellSeparators = regexp.MustCompile(`[;&|\n]+`)
+
 // Segments returns the full subject and each shell segment. The caller may
 // match either form, preserving the existing never_send behavior.
 func Segments(subject string) []string {
 	out := []string{strings.TrimSpace(subject)}
-	for _, seg := range regexp.MustCompile(`[;&|\n]+`).Split(subject, -1) {
+	for _, seg := range shellSeparators.Split(subject, -1) {
 		if seg = strings.TrimSpace(seg); seg != "" {
 			out = append(out, seg)
 		}

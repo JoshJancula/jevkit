@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/JoshJancula/jevkit/internal/jev"
 )
@@ -144,12 +146,8 @@ type Redactor struct {
 // New builds a Redactor. It fails if Options tries to disable or allowlist a
 // HARD rule, or names an unknown rule.
 func New(opts Options) (*Redactor, error) {
-	classes := map[string]Class{}
-	for _, r := range Rules() {
-		classes[r.ID] = r.Class
-	}
 	check := func(id string, allow bool) error {
-		c, ok := classes[id]
+		c, ok := ClassOf(id)
 		switch {
 		case !ok:
 			return fmt.Errorf("redact: unknown rule %q", id)
@@ -314,13 +312,29 @@ func secretPieces(in []string) []string {
 }
 
 // Rules lists the built-in rule ids and classes, in application order.
-func Rules() []Rule {
+func Rules() []Rule { return slices.Clone(builtinRuleList()) }
+
+// ClassOf returns the class of a built-in rule.
+func ClassOf(id string) (Class, bool) {
+	c, ok := builtinClasses()[id]
+	return c, ok
+}
+
+var builtinRuleList = sync.OnceValue(func() []Rule {
 	out := []Rule{{RuleKnownSecret, Hard}, {RulePrivateKey, Hard}}
-	for _, r := range builtinRules(nil, "/h", nil, tuning{})[1:] {
+	for _, r := range builtinRules(nil, "/h", nil, tuning{minLen: DefaultMinTokenLen})[1:] {
 		out = append(out, Rule{r.id, r.class})
 	}
 	return out
-}
+})
+
+var builtinClasses = sync.OnceValue(func() map[string]Class {
+	m := map[string]Class{}
+	for _, r := range builtinRuleList() {
+		m[r.ID] = r.Class
+	}
+	return m
+})
 
 func reject(err error) error {
 	return &jev.Error{Code: jev.CodeRejected, Reason: "redaction failed", Err: err}
