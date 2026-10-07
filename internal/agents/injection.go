@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -67,9 +68,7 @@ func scanToolOutput(ctx context.Context, cfg *config.Config, decider *registry.D
 }
 func stopBody(id string, extra map[string]any) []byte {
 	v := map[string]any{"continue": false, "stopReason": reviewNotice(id)}
-	for k, x := range extra {
-		v[k] = x
-	}
+	maps.Copy(v, extra)
 	b, _ := json.Marshal(v)
 	return b
 }

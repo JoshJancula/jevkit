@@ -321,7 +321,7 @@ func TestTTYViewStylesAfterFitting(t *testing.T) {
 	if !strings.Contains(view, app.ANSIYellow+"paused · planner-failed"+app.ANSIReset) || !strings.Contains(view, app.ANSIYellow+"PAUSED  "+app.ANSIReset) {
 		t.Fatalf("status colors missing: %q", view)
 	}
-	for _, line := range strings.Split(view, "\r\n") {
+	for line := range strings.SplitSeq(view, "\r\n") {
 		if app.TextWidth(line) > 60 {
 			t.Fatalf("styled line overflows terminal: %q", line)
 		}
@@ -415,7 +415,7 @@ func TestTTYViewStartsAtLatestResultAndScrollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	var content []string
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		content = append(content, fmt.Sprintf("step %02d", i))
 	}
 	reply, _ := json.Marshal(map[string]string{"outcome": "planned", "content": strings.Join(content, "\n")})

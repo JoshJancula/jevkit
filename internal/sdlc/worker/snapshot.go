@@ -240,13 +240,7 @@ type boundedOutput struct {
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
 	n := len(p)
-	take := b.max - len(b.data)
-	if take < 0 {
-		take = 0
-	}
-	if take > n {
-		take = n
-	}
+	take := min(max(b.max-len(b.data), 0), n)
 	b.data = append(b.data, p[:take]...)
 	if take < n {
 		b.truncated = true

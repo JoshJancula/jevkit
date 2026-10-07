@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,13 +35,7 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 		return v
 	}
 	if len(cfg.Injection.Tools) > 0 {
-		found := false
-		for _, t := range cfg.Injection.Tools {
-			if t == req.Tool {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(cfg.Injection.Tools, req.Tool)
 		if !found {
 			return v
 		}

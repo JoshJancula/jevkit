@@ -148,8 +148,7 @@ func RunArgv(ctx context.Context, req ArgvRequest) (ArgvResult, error) {
 		return result, fmt.Errorf("security: command timed out after %s", timeout)
 	}
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			result.ExitCode = exitErr.ExitCode()
 			return result, nil
 		}

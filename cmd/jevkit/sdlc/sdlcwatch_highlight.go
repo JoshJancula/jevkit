@@ -49,7 +49,7 @@ type hlLang struct {
 
 func words(s string) map[string]bool {
 	m := map[string]bool{}
-	for _, w := range strings.Fields(s) {
+	for w := range strings.FieldsSeq(s) {
 		m[w] = true
 	}
 	return m
@@ -386,8 +386,8 @@ func styleWatchRow(rows []watchRow, i, width int) string {
 	line := row.plain
 	continuation := i > 0 && rows[i-1].kind == row.kind && row.kind != rowText && !hlStartsRow(row)
 	bar := ""
-	if strings.HasPrefix(line, "┃ ") {
-		bar, line = hlDim+"┃"+hlUndim+" ", strings.TrimPrefix(line, "┃ ")
+	if after, ok := strings.CutPrefix(line, "┃ "); ok {
+		bar, line = hlDim+"┃"+hlUndim+" ", after
 	}
 	pad := func(s string) string {
 		return s + strings.Repeat(" ", max(0, width-app.TextWidth(bar+s)))

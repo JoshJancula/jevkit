@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -149,10 +150,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 		sort.SliceStable(events, func(i, j int) bool { return events[i].At < events[j].At })
 		if len(events) > 0 {
 			fmt.Fprintln(&b, "Recent events:")
-			start := len(events) - 3
-			if start < 0 {
-				start = 0
-			}
+			start := max(len(events)-3, 0)
 			for _, e := range events[start:] {
 				fmt.Fprintf(&b, "  %s %s %s", e.At, e.RunID, e.Stage)
 				if e.Agent != "" {
@@ -520,8 +518,8 @@ func (a *App) sdlcPauseCause(root string, driveErr error) string {
 	}
 	if decisions, err := ledger.Open(a.SDLCRunsDir(), root).ReadDecisions(); err == nil {
 		latestPause := -1
-		for i := len(decisions) - 1; i >= 0; i-- {
-			if decisions[i].Kind == "stage-transition" && decisions[i].Choice == "paused" {
+		for i, decision := range slices.Backward(decisions) {
+			if decision.Kind == "stage-transition" && decision.Choice == "paused" {
 				latestPause = i
 				break
 			}

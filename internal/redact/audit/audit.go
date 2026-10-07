@@ -72,8 +72,8 @@ type Summary struct {
 	Sends        int            `json:"sends"`
 	BytesBefore  int            `json:"bytes_before"`
 	BytesAfter   int            `json:"bytes_after"`
-	First        time.Time      `json:"first,omitempty"`
-	Last         time.Time      `json:"last,omitempty"`
+	First        time.Time      `json:"first"`
+	Last         time.Time      `json:"last"`
 	Agents       map[string]int `json:"agents"`
 	QuestionSets map[string]int `json:"question_sets"`
 	Hits         map[string]int `json:"hits"`

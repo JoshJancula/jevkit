@@ -33,7 +33,7 @@ func startReviewRun(t *testing.T, a *App, executor *fakeSDLCExecutor) string {
 	}
 	id := strings.Fields(out)[1]
 	// plan → implement → verify, leaving the run in assessing for the reviewer.
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		stored, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 		if err != nil {
 			t.Fatal(err)

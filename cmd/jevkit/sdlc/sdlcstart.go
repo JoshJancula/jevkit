@@ -563,8 +563,8 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 		}
 		data, err := os.ReadFile(f.Path)
 		if err != nil {
-			if strings.HasPrefix(f.Path, filepath.Base(a.WorkDir)+string(filepath.Separator)) {
-				local := strings.TrimPrefix(f.Path, filepath.Base(a.WorkDir)+string(filepath.Separator))
+			if after, ok := strings.CutPrefix(f.Path, filepath.Base(a.WorkDir)+string(filepath.Separator)); ok {
+				local := after
 				if _, localErr := os.Stat(local); localErr == nil {
 					return app.Failf("seed %s: %v; from %s use --file %s", f.Path, err, a.WorkDir, local)
 				}

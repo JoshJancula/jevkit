@@ -50,14 +50,14 @@ func TestSourceFamilySynthetic(t *testing.T) {
 				"--- a/src/a.py",
 				"+++ b/src/a.py",
 			}
-			for i := 0; i < 40; i++ {
+			for i := range 40 {
 				lines = append(lines, "+line "+strconv.Itoa(i))
 			}
 			return strings.Join(lines, "\n")
 		}},
 		{"git_log", "git log", FamilyGitLog, func() string {
 			var b strings.Builder
-			for i := 0; i < 30; i++ {
+			for i := range 30 {
 				b.WriteString("commit ")
 				b.WriteString(strings.Repeat("0", 39))
 				b.WriteString(strconv.Itoa(i))
@@ -69,7 +69,7 @@ func TestSourceFamilySynthetic(t *testing.T) {
 		}},
 		{"rg", "rg proxy .", FamilyGrep, func() string {
 			var lines []string
-			for i := 0; i < 40; i++ {
+			for i := range 40 {
 				lines = append(lines, "./src/file"+strconv.Itoa(i)+".py:10:proxy match "+strconv.Itoa(i))
 			}
 			return strings.Join(lines, "\n")

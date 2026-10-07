@@ -2,6 +2,7 @@ package compact
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -75,12 +76,7 @@ func (b *Body) Verify(orig []string) bool {
 }
 
 func validLocus(value string) bool {
-	for _, label := range locusOrder {
-		if value == label {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(locusOrder, value)
 }
 
 func (b *Body) String() string {

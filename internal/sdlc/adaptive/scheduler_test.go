@@ -130,7 +130,7 @@ func TestConcurrentReserveUnderMutex(t *testing.T) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	wins := 0
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()

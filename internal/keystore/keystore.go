@@ -343,8 +343,7 @@ func (s *Store) runCommand(ctx context.Context, command string) (string, error) 
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("keystore: credential command timed out after %s", s.timeout())
 		}
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("keystore: credential command exited with status %d", ee.ExitCode())
 		}
 		return "", errors.New("keystore: credential command failed to run")
@@ -366,7 +365,7 @@ func parseEnvFile(path string) (string, bool) {
 		return "", false
 	}
 	found := map[string]string{}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

@@ -230,14 +230,14 @@ func changedPathsFromReport(content string) []string {
 		seen[p] = true
 		paths = append(paths, p)
 	}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "- ") && strings.Contains(line, `"`) {
 			// - modified "path" (before ..., after ...)
-			if i := strings.Index(line, `"`); i >= 0 {
-				rest := line[i+1:]
-				if j := strings.Index(rest, `"`); j >= 0 {
-					add(rest[:j])
+			if _, after, ok := strings.Cut(line, `"`); ok {
+				rest := after
+				if before, _, ok := strings.Cut(rest, `"`); ok {
+					add(before)
 				}
 			}
 			continue
@@ -298,7 +298,7 @@ func listWorktreeChanges(ctx context.Context, workspace, baseRev string) ([]stri
 		return nil, err
 	}
 	var paths []string
-	for _, p := range strings.Split(strings.Trim(string(out), "\x00"), "\x00") {
+	for p := range strings.SplitSeq(strings.Trim(string(out), "\x00"), "\x00") {
 		if p != "" {
 			paths = append(paths, p)
 		}

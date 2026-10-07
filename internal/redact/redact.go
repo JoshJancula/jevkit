@@ -301,7 +301,7 @@ func secretPieces(in []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, s := range in {
-		for _, p := range strings.Split(s, "\n") {
+		for p := range strings.SplitSeq(s, "\n") {
 			p = strings.TrimSpace(p)
 			if p != "" && !seen[p] {
 				seen[p] = true

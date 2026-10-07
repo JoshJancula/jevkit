@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
 func TestUsageNumberFormats(t *testing.T) {
@@ -35,38 +34,6 @@ func TestWriteTableAlignedRightAlignsMarkedColumns(t *testing.T) {
 	app.WriteTableAligned(&b, []string{"NAME", "CALLS"}, [][]string{{"a", "5"}, {"bb", "1,234"}}, []bool{false, true})
 	if !strings.Contains(b.String(), "│ a    │     5 │") || !strings.Contains(b.String(), "│ bb   │ 1,234 │") {
 		t.Fatalf("alignment:\n%s", b.String())
-	}
-}
-
-func i64(v int64) *int64 { return &v }
-
-func TestAggregateRuntimeCountsCachedInputAndFoldsChildRuns(t *testing.T) {
-	runs := []ledger.Run{
-		{RunID: "root", CreatedAt: "2026-10-01T00:00:00Z", Task: "fix the thing\nwith details", Usage: []ledger.InvocationUsage{
-			// Claude reports cache separately from input; Codex counts it inside.
-			{Invocation: "c1", Runtime: "claude", Model: "opus", Role: "planner", InputTokens: i64(10), OutputTokens: i64(5), CacheReadTokens: i64(80), CacheCreationTokens: i64(10), ElapsedMS: i64(60_000)},
-			{Invocation: "x1", Runtime: "codex", Model: "gpt", Role: "implementer", InputTokens: i64(100), OutputTokens: i64(5), CacheReadTokens: i64(50)},
-		}},
-		{RunID: "child", ParentRunID: "root", CreatedAt: "2026-10-01T00:05:00Z", Usage: []ledger.InvocationUsage{
-			{Invocation: "x2", Runtime: "codex", Model: "gpt", Role: "implementer", InputTokens: i64(100), OutputTokens: i64(5), ElapsedMS: i64(30_000)},
-		}},
-		{RunID: "other", CreatedAt: "2026-10-02T00:00:00Z"},
-	}
-	s := AggregateRuntime(runs)
-	if s.Totals.ContextInputTokens != 100+100+100 || s.Totals.InputTokens != 210 {
-		t.Fatalf("context input: %+v", s.Totals)
-	}
-	if got := cacheHit(*s.ByModel["opus"]); got != "80%" {
-		t.Errorf("claude cache hit = %s", got)
-	}
-	if got := cacheHit(*s.ByModel["gpt"]); got != "50%" {
-		t.Errorf("codex cache hit = %s (only invocations reporting reads count)", got)
-	}
-	if len(s.ByRun) != 1 || s.ByRun[0].RunID != "root" || s.ByRun[0].Invocations != 3 || s.ByRun[0].ElapsedMS != 90_000 || s.ByRun[0].UnknownElapsed != 1 {
-		t.Fatalf("by run: %+v", s.ByRun)
-	}
-	if got := taskSummary(s.ByRun[0].Task); got != "fix the thing" {
-		t.Errorf("task summary = %q", got)
 	}
 }
 

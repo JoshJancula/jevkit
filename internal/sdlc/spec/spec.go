@@ -127,7 +127,7 @@ type Workflow struct {
 	Version     int     `yaml:"version" json:"version"`
 	Name        string  `yaml:"name" json:"name"`
 	Description string  `yaml:"description" json:"description"`
-	Budgets     Budgets `yaml:"budgets" json:"budgets,omitempty"`
+	Budgets     Budgets `yaml:"budgets" json:"budgets"`
 	Nodes       []Node  `yaml:"nodes" json:"nodes,omitempty"`
 	Entry       string  `yaml:"entry,omitempty" json:"entry,omitempty"`
 	MaxSteps    int     `yaml:"maxSteps,omitempty" json:"maxSteps,omitempty"`

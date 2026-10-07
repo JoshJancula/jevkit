@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -235,10 +236,8 @@ func optionsArg(args map[string]json.RawMessage, setID string) ([]string, error)
 	if err := json.Unmarshal(args["options"], &opts); err != nil || len(opts) == 0 || len(opts) > jev.MaxChoiceOptions {
 		return nil, bad()
 	}
-	for _, o := range opts {
-		if o == "" {
-			return nil, bad()
-		}
+	if slices.Contains(opts, "") {
+		return nil, bad()
 	}
 	return opts, nil
 }
@@ -292,8 +291,7 @@ func (s *Server) ask(ctx context.Context, tool string, req jev.Request, label st
 		}
 		return resp, nil, nil
 	}
-	var je *jev.Error
-	if errors.As(err, &je) {
+	if je, ok := errors.AsType[*jev.Error](err); ok {
 		switch {
 		case je.Code == jev.CodeDeclined:
 			s.logf("tool=%s available=false reason=%s", tool, je.Reason)

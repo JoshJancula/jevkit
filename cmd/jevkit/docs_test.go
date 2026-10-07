@@ -78,7 +78,7 @@ func TestUserDocsCodeFenceCommandsExist(t *testing.T) {
 			if f.info != "" && !isShellFence(f.info) {
 				continue
 			}
-			for _, line := range strings.Split(f.body, "\n") {
+			for line := range strings.SplitSeq(f.body, "\n") {
 				line = stripFenceComment(line)
 				m := jevkitLineRE.FindStringSubmatch(line)
 				if m == nil {
@@ -161,7 +161,7 @@ func tokenizeCLI(rest string) []string {
 		}
 	}
 	var out []string
-	for _, f := range strings.Fields(rest) {
+	for f := range strings.FieldsSeq(rest) {
 		if strings.HasPrefix(f, "-") {
 			// Stop before flags: remaining tokens are flag args, not subcommands.
 			break

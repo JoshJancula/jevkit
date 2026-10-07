@@ -3,6 +3,7 @@ package sdlc
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -178,8 +179,8 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 // terminal-control filtering used for other agent text.
 func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 	const displayLimit = 64 << 10
-	for i := len(actions) - 1; i >= 0; i-- {
-		d := actions[i]
+	for _, d := range slices.Backward(actions) {
+
 		if d.Kind != "invocation-outcome" || d.Choice != "answer" || d.Invocation == "" {
 			continue
 		}
@@ -205,7 +206,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 			break
 		}
 		_, _ = fmt.Fprintln(out, "\n  Answer:")
-		for _, line := range strings.Split(strings.TrimRight(clean.Text, "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimRight(clean.Text, "\n"), "\n") {
 			_, _ = fmt.Fprintf(out, "    %s\n", ttySafeLine(line))
 		}
 		if truncated {

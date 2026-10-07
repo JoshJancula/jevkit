@@ -99,9 +99,9 @@ func TestSdlcAgentsEmpty(t *testing.T) {
 		}
 	}
 	var rosterURL string
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "  Roster: ") {
-			rosterURL = strings.TrimPrefix(line, "  Roster: ")
+	for line := range strings.SplitSeq(out, "\n") {
+		if after, ok := strings.CutPrefix(line, "  Roster: "); ok {
+			rosterURL = after
 		}
 	}
 	parsed, err := url.Parse(rosterURL)

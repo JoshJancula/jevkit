@@ -18,13 +18,11 @@ func TestAppendReadRoundTripSkipsBadLines(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for i := range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := Append(path, rec{N: i}); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)

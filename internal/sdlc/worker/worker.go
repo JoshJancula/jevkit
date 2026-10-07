@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -288,7 +289,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 	var compactSessionID string
 	var compactInput, compactOutput *int64
 	if req.Agent.Runtime == "claude" && (req.Compact || req.LogDir != "" || req.LiveOutput != nil) {
-		for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
+		for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
 			var event struct {
 				Type      string `json:"type"`
 				Subtype   string `json:"subtype"`
@@ -319,7 +320,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 	}
 	if req.Agent.Runtime == "opencode" && req.CaptureSession {
 		var content strings.Builder
-		for _, line := range bytes.Split(raw, []byte{'\n'}) {
+		for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
 			var event struct {
 				Type      string `json:"type"`
 				SessionID string `json:"sessionID"`
@@ -344,7 +345,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 	var sessionID string
 	var inputTokens, outputTokens *int64
 	if req.Agent.Runtime == "antigravity" {
-		for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
+		for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
 			var event struct {
 				Event          string `json:"event"`
 				ConversationID string `json:"conversation_id"`
@@ -398,7 +399,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 			}
 		}
 		if req.Agent.Runtime == "codex" {
-			for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
+			for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
 				var event struct {
 					Type     string `json:"type"`
 					ThreadID string `json:"thread_id"`
@@ -419,7 +420,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 			}
 		}
 		if req.Agent.Runtime == "opencode" {
-			for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
+			for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
 				var event struct {
 					SessionID string `json:"sessionID"`
 					Part      struct {
@@ -521,7 +522,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 // field would reject the whole line and drop usage/cost for those runtimes.
 func failedUsage(runtime string, raw []byte) Reply {
 	var reply Reply
-	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
 		var event struct {
 			Type         string          `json:"type"`
 			TotalCostUSD *float64        `json:"total_cost_usd"`
@@ -689,7 +690,7 @@ func cursorResult(raw []byte) ([]byte, string, *int64, *int64, bool) {
 	var content []byte
 	var sessionID string
 	var inputTokens, outputTokens *int64
-	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
 		var event struct {
 			Result    string           `json:"result"`
 			SessionID string           `json:"session_id"`
@@ -881,12 +882,7 @@ func allowedOutcomes(role string) []string {
 }
 
 func allowedOutcome(role, outcome string) bool {
-	for _, allowed := range allowedOutcomes(role) {
-		if outcome == allowed {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowedOutcomes(role), outcome)
 }
 
 func ParseReply(raw []byte) (Reply, error) {

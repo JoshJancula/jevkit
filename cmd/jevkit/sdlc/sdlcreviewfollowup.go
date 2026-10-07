@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -37,8 +38,8 @@ func (a *App) sdlcReviewFollowup(ctx context.Context, reviewID string) error {
 		}
 	}
 	var answer, source string
-	for i := len(decisions) - 1; i >= 0; i-- {
-		d := decisions[i]
+	for _, d := range slices.Backward(decisions) {
+
 		if d.Kind != "invocation-outcome" || d.Choice != "answer" || !app.RunIDPattern.MatchString(d.Invocation) {
 			continue
 		}

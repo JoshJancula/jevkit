@@ -2,6 +2,7 @@ package compact
 
 import (
 	"math"
+	"slices"
 
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -44,8 +45,8 @@ func cumulativeOrderedChoice(a jev.ChoiceAnswer, order []string, threshold float
 			return "", 0, false
 		}
 	}
-	for i := len(order) - 1; i >= 0; i-- {
-		label := order[i]
+	for i, label := range slices.Backward(order) {
+
 		mass := 0.0
 		for _, candidate := range order[i:] {
 			p := a.Probabilities[candidate]

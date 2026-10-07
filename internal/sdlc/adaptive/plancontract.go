@@ -179,10 +179,7 @@ func BoundGraphConcurrency(g SubtaskGraph, maxConcurrent, remainingAssignments i
 		g.Parallelize = false
 		return g
 	}
-	eff := ready
-	if limit < eff {
-		eff = limit
-	}
+	eff := min(limit, ready)
 	g.EffectiveConcurrency = eff
 	return g
 }

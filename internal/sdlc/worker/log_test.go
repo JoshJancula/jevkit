@@ -59,7 +59,7 @@ func TestInvocationLogAccumulatesOmittedByteCountAcrossMultipleRollovers(t *test
 	// Three writes of 60 bytes each against a 100-byte tail: the first stays
 	// under bound, the second and third each roll the tail over once more,
 	// so the omitted count must keep growing rather than reset per write.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if _, err := log.Write([]byte(strings.Repeat("b", 60))); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ func TestInvocationLogLinesJSONLTruncationRecordsOmittedBytes(t *testing.T) {
 	dir := t.TempDir()
 	req := Request{Agent: enrollment.Agent{ID: "agent", Runtime: "codex"}, Assignment: adaptive.Assignment{InvocationID: "inv-4"}, LogDir: dir, LogTailBytes: 200}
 	out := newTestInvocationLog(t, req, "stdout")
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		if _, err := out.Write([]byte("a line of moderate length here\n")); err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +134,7 @@ func TestInvocationLogPreservesInterleavedCompleteLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []LogLine
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 		var item LogLine
 		if err := json.Unmarshal([]byte(line), &item); err != nil {
 			t.Fatal(err)

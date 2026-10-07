@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -290,13 +291,7 @@ func (a *App) compactStatsCmd() *cobra.Command {
 			if !d.Shadow && d.BytesBefore > d.BytesAfter {
 				saved += d.BytesBefore - d.BytesAfter
 			}
-			bucket := int(d.Confidence * 5)
-			if bucket < 0 {
-				bucket = 0
-			}
-			if bucket > 4 {
-				bucket = 4
-			}
+			bucket := min(max(int(d.Confidence*5), 0), 4)
 			histogram[bucket]++
 		}
 		if err := scanner.Err(); err != nil {
@@ -372,8 +367,7 @@ func (a *App) compactEvalCmd() *cobra.Command {
 					if firstModelError == "" {
 						firstModelError = jr.Err.Error()
 					}
-					var je *jev.Error
-					if errors.As(jr.Err, &je) {
+					if je, ok := errors.AsType[*jev.Error](jr.Err); ok {
 						modelErrors[fmt.Sprintf("%d:%s", je.Code, je.Reason)]++
 					} else {
 						modelErrors["local-decision"]++
@@ -448,13 +442,7 @@ func (a *App) compactCaptureCmd() *cobra.Command {
 				return app.Failf("redact gold: %v", err)
 			}
 			cleanGold[i] = redacted.Text
-			found := false
-			for _, originalLine := range strings.Split(clean.Text, "\n") {
-				if originalLine == cleanGold[i] {
-					found = true
-					break
-				}
-			}
+			found := slices.Contains(strings.Split(clean.Text, "\n"), cleanGold[i])
 			if !found {
 				return app.Failf("gold line %d is absent from the redacted original", i+1)
 			}

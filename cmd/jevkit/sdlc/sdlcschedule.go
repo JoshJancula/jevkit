@@ -365,12 +365,9 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(reserved))
 	for _, r := range reserved {
-		r := r
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errCh <- a.runFanoutSubtask(ctx, runID, store, r.id, r.assignment, r.agent, r.workspace)
-		}()
+		})
 	}
 	wg.Wait()
 	close(errCh)

@@ -271,7 +271,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 							combined = append(combined, displayedLogLine{0, run.RunID, meta, "[earlier output truncated]"})
 						}
 					}
-					for _, rawLine := range strings.Split(string(rawLines), "\n") {
+					for rawLine := range strings.SplitSeq(string(rawLines), "\n") {
 						if rawLine == "" {
 							continue
 						}
@@ -312,8 +312,8 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 							if nl := strings.IndexByte(current, '\n'); nl >= 0 {
 								marker := current[:nl+1]
 								tail := current[nl+1:]
-								if end := strings.IndexByte(tail, '\n'); end >= 0 {
-									current = marker + tail[end+1:]
+								if _, after, ok := strings.Cut(tail, "\n"); ok {
+									current = marker + after
 								} else {
 									current = marker
 								}
@@ -342,7 +342,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 						value = "[log tail rotated]\n" + value[len(value)-4096:]
 					}
 					seen[key] = current
-					for _, line := range strings.Split(strings.TrimSuffix(value, "\n"), "\n") {
+					for line := range strings.SplitSeq(strings.TrimSuffix(value, "\n"), "\n") {
 						a.Outf("[%s %s %s %s] %s\n", run.RunID, meta.Agent, meta.Runtime, meta.Invocation, line)
 					}
 				}
@@ -350,7 +350,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 		}
 		sort.SliceStable(combined, func(i, j int) bool { return combined[i].at < combined[j].at })
 		for _, line := range combined {
-			for _, textLine := range strings.Split(line.text, "\n") {
+			for textLine := range strings.SplitSeq(line.text, "\n") {
 				a.Outf("[%s %s %s %s] %s\n", line.runID, line.meta.Agent, line.meta.Runtime, line.meta.Invocation, textLine)
 			}
 		}

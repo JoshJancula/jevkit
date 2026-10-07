@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -89,7 +90,7 @@ func (a *App) sdlcReadKey(ctx context.Context) (int, error) {
 		a.sdlcHasPending = true
 		return sdlcKeyEscape, nil
 	}
-	for i := 0; i < 16; i++ {
+	for range 16 {
 		part, ok, err := read(80 * time.Millisecond)
 		if err != nil {
 			return 0, err
@@ -177,12 +178,12 @@ func (a *App) sdlcShowPlan(rootID string) error {
 	_, _ = fmt.Fprintf(a.Stdout, "\n%s\n", a.Styled(a.Stdout, app.ANSICyan, "PLAN FOR APPROVAL"))
 	_, _ = fmt.Fprintf(a.Stdout, "  Run:  %s\n  File: %s/artifacts/plan.md\n\n", ttyClean(targetID), store.Dir)
 	_, _ = fmt.Fprintln(a.Stdout, a.Styled(a.Stdout, app.ANSICyan, strings.Repeat("─", 72)))
-	for _, line := range strings.Split(clean.Text, "\n") {
+	for line := range strings.SplitSeq(clean.Text, "\n") {
 		_, _ = fmt.Fprintln(a.Stdout, ttySafeLine(line))
 	}
 	_, _ = fmt.Fprintln(a.Stdout, a.Styled(a.Stdout, app.ANSICyan, strings.Repeat("─", 72)))
 	extras := a.formatPlanApprovalExtras(b, st.MaxConcurrent)
-	for _, line := range strings.Split(strings.TrimRight(extras, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(extras, "\n"), "\n") {
 		_, _ = fmt.Fprintln(a.Stdout, ttySafeLine(line))
 	}
 	return nil
@@ -411,8 +412,8 @@ func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
 		}
 		if run.StageFlow != nil {
 			planner := ""
-			for i := len(run.StageFlow.Transitions) - 1; i >= 0; i-- {
-				stage, ok := run.StageFlow.Workflow.StageByID(run.StageFlow.Transitions[i].Stage)
+			for _, v := range slices.Backward(run.StageFlow.Transitions) {
+				stage, ok := run.StageFlow.Workflow.StageByID(v.Stage)
 				if ok && stage.Work != nil && stage.Work.Role == "planner" {
 					planner = stage.ID
 					break

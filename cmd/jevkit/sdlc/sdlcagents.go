@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -352,10 +353,8 @@ CLI; "sdlc doctor" checks whether it can actually run.`,
 			if len(roles) == 1 && roles[0] == "all" {
 				roles = []string{"planner", "implementer", "assessor"}
 			} else {
-				for _, role := range roles {
-					if role == "all" {
-						return app.Usagef("--role all must be used by itself")
-					}
+				if slices.Contains(roles, "all") {
+					return app.Usagef("--role all must be used by itself")
 				}
 			}
 			ag := enrollment.Agent{ID: id, Roles: roles, Rubric: rubric, Via: via, Subagent: subagent, Runtime: runtime, Model: model, RuntimeAgent: runtimeAgent, Binary: binary, RuntimeArgs: runtimeArgs}

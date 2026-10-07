@@ -387,8 +387,7 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 		if req.SessionID != "" {
 			return a.pauseSessionRecovery(runID, *assignment, execErr)
 		}
-		var invocationFailure *worker.InvocationFailure
-		if !errors.As(execErr, &invocationFailure) {
+		if _, ok := errors.AsType[*worker.InvocationFailure](execErr); !ok {
 			return a.sdlcFailAssignment(runID, *assignment, execErr)
 		}
 		a.Outf("  %s invocation failed: %v; checking other %s agents\n", agent.ID, execErr, assignment.Role)

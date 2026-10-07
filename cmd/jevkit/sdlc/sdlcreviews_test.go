@@ -162,7 +162,7 @@ func TestParallelAssessorsLaunchConcurrently(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.sdlcDrive(context.Background(), id) }()
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case <-gate:
 		case <-time.After(2 * time.Second):
@@ -406,7 +406,7 @@ agents:
 	a.SdlcExecutor = exec
 	done := make(chan error, 1)
 	go func() { done <- a.sdlcDrive(context.Background(), id) }()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case <-gate:
 		case err := <-done:

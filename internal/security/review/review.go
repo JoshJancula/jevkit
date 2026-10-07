@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -171,12 +172,7 @@ func Allowed(stateDir, hash string) bool {
 		return false
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir(stateDir), "injection-allowlist.jsonl"))
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line == hash {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Split(string(raw), "\n"), hash)
 }
 func Resolve(stateDir, id, action, note string) (Record, error) {
 	if action != "allow" && action != "deny" {

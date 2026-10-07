@@ -117,7 +117,7 @@ func TestV2NowhereRetainsSummaryOutsideTwoLineTail(t *testing.T) {
 
 func TestV2SalientRegistryFallbackUsesDeterministicResult(t *testing.T) {
 	var source strings.Builder
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		fmt.Fprintf(&source, "detail chunk %d lorem ipsum dolor sit amet abcdefghijklmnopqrstuvwxyz\n", i)
 	}
 	source.WriteString("ERROR: middle failure\n")
@@ -135,7 +135,7 @@ func TestV2SalientRegistryFallbackUsesDeterministicResult(t *testing.T) {
 func TestV2TailRedactsAndUsesOneCall(t *testing.T) {
 	secret := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 	var source strings.Builder
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		fmt.Fprintf(&source, "compiling unit %d with token=%s\n", i, secret)
 	}
 	source.WriteString("SUMMARY: build successful\n")
@@ -154,7 +154,7 @@ func TestV2TailRedactsAndUsesOneCall(t *testing.T) {
 
 func TestV2ScatteredUsesTwoCallsAndOriginalTags(t *testing.T) {
 	var source strings.Builder
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		fmt.Fprintf(&source, "detail chunk %d lorem ipsum dolor sit amet abcdefghijklmnopqrstuvwxyz\n", i)
 	}
 	source.WriteString("ERROR: middle failure\n")

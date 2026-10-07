@@ -20,8 +20,8 @@ func TestFailedUsageParsesPerRuntimeCacheFields(t *testing.T) {
 	}{
 		{
 			name: "claude result cache", runtime: "claude", fixture: "claude.result.jsonl",
-			input: 51, output: 20, cacheRead: int64Ptr(147615), cacheCreate: int64Ptr(12190),
-			provenance: ProvenanceClaudeResult, cost: float64Ptr(0.042),
+			input: 51, output: 20, cacheRead: new(int64(147615)), cacheCreate: new(int64(12190)),
+			provenance: ProvenanceClaudeResult, cost: new(0.042),
 		},
 		{
 			name: "claude without cache stays nil", runtime: "claude", fixture: "claude.no-cache.jsonl",
@@ -29,17 +29,17 @@ func TestFailedUsageParsesPerRuntimeCacheFields(t *testing.T) {
 		},
 		{
 			name: "codex cached_input_tokens is cache-read only", runtime: "codex", fixture: "codex.turn.completed.jsonl",
-			input: 1200, output: 40, cacheRead: int64Ptr(900), provenance: ProvenanceCodexTurnCompleted,
+			input: 1200, output: 40, cacheRead: new(int64(900)), provenance: ProvenanceCodexTurnCompleted,
 		},
 		{
 			name: "cursor camelCase cache read/write", runtime: "cursor", fixture: "cursor.result.jsonl",
-			input: 1227, output: 13, cacheRead: int64Ptr(10624), cacheCreate: int64Ptr(3136),
+			input: 1227, output: 13, cacheRead: new(int64(10624)), cacheCreate: new(int64(3136)),
 			provenance: ProvenanceCursorResult,
 		},
 		{
 			name: "opencode accumulates cache across step_finish", runtime: "opencode", fixture: "opencode.step_finish.jsonl",
-			input: 711, output: 10, cacheRead: int64Ptr(21415), cacheCreate: int64Ptr(100),
-			provenance: ProvenanceOpenCodeStepFinish, cost: float64Ptr(0.0015),
+			input: 711, output: 10, cacheRead: new(int64(21415)), cacheCreate: new(int64(100)),
+			provenance: ProvenanceOpenCodeStepFinish, cost: new(0.0015),
 		},
 		{
 			name: "antigravity omits cache when absent", runtime: "antigravity", fixture: "antigravity.result.jsonl",
@@ -85,6 +85,3 @@ func assertOptionalInt64(t *testing.T, label string, got, want *int64) {
 		t.Fatalf("%s: got %v want %d", label, got, *want)
 	}
 }
-
-func int64Ptr(v int64) *int64       { return &v }
-func float64Ptr(v float64) *float64 { return &v }

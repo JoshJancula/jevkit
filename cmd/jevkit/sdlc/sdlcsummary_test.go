@@ -126,7 +126,7 @@ func TestFinalSummaryUsesColorAndAlignedUsageTable(t *testing.T) {
 		t.Fatalf("styled summary: %q", got)
 	}
 	width := 0
-	for _, line := range strings.Split(got, "\n") {
+	for line := range strings.SplitSeq(got, "\n") {
 		if !strings.HasPrefix(line, "│") {
 			continue
 		}

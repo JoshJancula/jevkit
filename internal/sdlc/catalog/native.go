@@ -55,10 +55,10 @@ func DiscoverRuntimeAgents(runtime string, dirs ...string) []NativeAgent {
 						a.Name = entry.Name()
 					}
 				}
-			} else if strings.HasSuffix(entry.Name(), ".md") {
+			} else if before, ok := strings.CutSuffix(entry.Name(), ".md"); ok {
 				// OpenCode uses the file name as its agent name. Other runtimes
 				// commonly supply a name in frontmatter.
-				a = parseRuntimeAgentFile(path, strings.TrimSuffix(entry.Name(), ".md"))
+				a = parseRuntimeAgentFile(path, before)
 			}
 			if a.Name == "" || a.Description == "" || seen[a.Name] {
 				continue

@@ -118,7 +118,7 @@ func TestSdlcTreeWatcherReflectsLiveStageChangesForMembers(t *testing.T) {
 func TestSdlcTreeWatcherSkipsReadingUnrelatedRunsAfterFirstRefresh(t *testing.T) {
 	a := newApp(t)
 	seedRunWithStage(t, a, "root", "", adaptive.Implementing, time.Now())
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		seedRunWithStage(t, a, "unrelated-"+string(rune('a'+i)), "", adaptive.Implementing, time.Now())
 	}
 	tree := newSdlcTreeWatcher("root")
@@ -164,7 +164,7 @@ func seedRunsForBenchmark(b *testing.B, a *App, unrelated int) string {
 	b.Helper()
 	benchSeedRun(b, a, "root", "")
 	benchSeedRun(b, a, "child", "root")
-	for i := 0; i < unrelated; i++ {
+	for i := range unrelated {
 		benchSeedRun(b, a, "unrelated-"+strconv.Itoa(i), "")
 	}
 	return "root"

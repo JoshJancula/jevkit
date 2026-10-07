@@ -93,10 +93,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 	var firstErr error
 	var wg sync.WaitGroup
 	for _, assignment := range pending {
-		assignment := assignment
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			err := a.sdlcExecuteAssignment(reviewCtx, runID, assignment)
 			fresh, readErr := store.ReadRun()
 			siblingDecision := readErr == nil && fresh.Adaptive != nil && !fresh.Adaptive.ParallelReviews()
@@ -121,7 +118,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 			}
 			mu.Unlock()
 			cancel()
-		}()
+		})
 	}
 	wg.Wait()
 	a.progressFlush()

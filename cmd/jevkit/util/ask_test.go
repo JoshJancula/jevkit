@@ -349,7 +349,7 @@ func exampleCommands(t *testing.T, example string) [][]string {
 	t.Helper()
 	joined := strings.ReplaceAll(example, "\\\n", " ")
 	var cmds [][]string
-	for _, line := range strings.Split(joined, "\n") {
+	for line := range strings.SplitSeq(joined, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "jevkit ") {
 			continue

@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"strings"
 
@@ -137,9 +138,7 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 						if updated, e := marshalClaudeUpdatedOutput(reviewNotice(rec.ID), "", payload.ToolResponse); e == nil {
 							var fields map[string]any
 							_ = json.Unmarshal(updated, &fields)
-							for k, v := range fields {
-								extra[k] = v
-							}
+							maps.Copy(extra, fields)
 						}
 					}
 					if strings.HasPrefix(payload.ToolName, "mcp__") {

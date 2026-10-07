@@ -83,7 +83,7 @@ func TestAddPreservesCommentsAndValidates(t *testing.T) {
 	mustRun(t, a, "", 0, "redact", "add", "--pattern", `build-[0-9]{6}`, "--id", "custom.build")
 
 	after := testkit.ReadFile(t, a.UserPath())
-	for _, line := range strings.Split(before, "\n") {
+	for line := range strings.SplitSeq(before, "\n") {
 		if strings.HasPrefix(line, "#") && !strings.Contains(after, line) {
 			t.Errorf("comment lost: %q\n---\n%s", line, after)
 		}
@@ -260,7 +260,7 @@ func TestListShowsClassSourceAndState(t *testing.T) {
 	}
 	for id, cols := range want {
 		var got []string
-		for _, l := range strings.Split(out, "\n") {
+		for l := range strings.SplitSeq(out, "\n") {
 			if strings.Contains(l, "│ "+id+" ") {
 				cells := strings.Split(l, "│")
 				for _, cell := range cells[1 : len(cells)-1] {

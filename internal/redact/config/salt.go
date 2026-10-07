@@ -18,7 +18,7 @@ func LoadSalt(file string) ([]byte, error) {
 	if file == "" {
 		return nil, fail("(salt)", "placeholder", "stable placeholders need a salt file path")
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		data, missing, err := readRegular(file, true)
 		if err != nil {
 			return nil, err

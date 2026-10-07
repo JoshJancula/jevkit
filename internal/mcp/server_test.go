@@ -651,7 +651,7 @@ func TestKeyNeverOnStdoutOrLog(t *testing.T) {
 func TestStdoutIsProtocolOnlyAndLogsGoToLog(t *testing.T) {
 	h := start(t)
 	h.call("jev_classify_failure", map[string]any{"state": "boom"})
-	for _, line := range strings.Split(strings.TrimSpace(h.stdout.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(h.stdout.String()), "\n") {
 		var v map[string]any
 		if err := json.Unmarshal([]byte(line), &v); err != nil || v["jsonrpc"] != "2.0" {
 			t.Errorf("stdout line is not a JSON-RPC message: %q", line)

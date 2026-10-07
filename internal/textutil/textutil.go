@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -75,8 +76,8 @@ func Truthy(v string) bool {
 // LookupEnv returns the last KEY=value entry for key in environ, as the
 // process environment would resolve it.
 func LookupEnv(environ []string, key string) (string, bool) {
-	for i := len(environ) - 1; i >= 0; i-- {
-		if v, ok := strings.CutPrefix(environ[i], key+"="); ok {
+	for _, e := range slices.Backward(environ) {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
 			return v, true
 		}
 	}

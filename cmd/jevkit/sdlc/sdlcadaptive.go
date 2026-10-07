@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -34,9 +35,7 @@ func (a *App) adaptiveCandidates(st adaptive.State, reach enrollment.Reach) ([]e
 		return nil, fmt.Errorf("project policy now requires quorum %d; run was started with %d", q, st.Quorum)
 	}
 	excluded := map[string]bool{}
-	for id, b := range st.Excluded {
-		excluded[id] = b
-	}
+	maps.Copy(excluded, st.Excluded)
 	if st.Stage == adaptive.Assessing || st.Stage == adaptive.Specializing && st.Role() != "research" {
 		for _, v := range st.Assessments {
 			if v.Revision == st.DiffRevision {

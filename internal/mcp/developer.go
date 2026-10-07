@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/JoshJancula/jevkit/internal/redact/audit"
@@ -127,12 +128,7 @@ func decodeDeveloperState(raw json.RawMessage) (map[string]json.RawMessage, erro
 		return nil, invalid("state must be an object")
 	}
 	known := func(k string) bool {
-		for _, dk := range developerStateKeys {
-			if dk == k {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(developerStateKeys, k)
 	}
 	for k := range m {
 		if !known(k) {

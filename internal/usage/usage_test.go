@@ -20,7 +20,7 @@ const helperEnv = "USAGE_TEST_APPEND_HELPER"
 func TestMain(m *testing.M) {
 	if dir := os.Getenv(helperEnv); dir != "" {
 		id := os.Getenv("USAGE_TEST_ID")
-		for i := 0; i < 50; i++ {
+		for i := range 50 {
 			err := Append(dir, Record{Model: "jev-1.13.0", QuestionSetID: "child-" + id, InputTokens: i, UsageSource: SourceMeasured, Agent: strings.Repeat("x", 300)})
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -62,17 +62,15 @@ func TestConcurrentGoroutineAppends(t *testing.T) {
 	dir := t.TempDir()
 	const n, per = 32, 25
 	var wg sync.WaitGroup
-	for g := 0; g < n; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < per; i++ {
+	for g := range n {
+		wg.Go(func() {
+			for i := range per {
 				// Long agent string pushes lines past any atomic-write size.
 				if err := Append(dir, Record{Model: "m", QuestionSetID: fmt.Sprint("g", g), InputTokens: i, UsageSource: SourceMeasured, Agent: strings.Repeat("a", 5000)}); err != nil {
 					t.Error(err)
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	recs := assertAllValidJSON(t, Path(dir), n*per)
@@ -86,7 +84,7 @@ func TestConcurrentProcessAppends(t *testing.T) {
 	const procs = 6
 	var cmds []*exec.Cmd
 	var outs []*bytes.Buffer
-	for i := 0; i < procs; i++ {
+	for i := range procs {
 		c := exec.Command(os.Args[0])
 		c.Env = append(os.Environ(), helperEnv+"="+dir, fmt.Sprintf("USAGE_TEST_ID=%d", i))
 		b := &bytes.Buffer{}
@@ -106,7 +104,7 @@ func TestConcurrentProcessAppends(t *testing.T) {
 	for _, r := range recs {
 		per[r.QuestionSetID]++
 	}
-	for i := 0; i < procs; i++ {
+	for i := range procs {
 		if per[fmt.Sprint("child-", i)] != 50 {
 			t.Fatalf("child %d wrote %d records", i, per[fmt.Sprint("child-", i)])
 		}

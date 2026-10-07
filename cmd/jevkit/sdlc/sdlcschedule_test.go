@@ -293,16 +293,14 @@ agents:
 	}
 	var wg sync.WaitGroup
 	errsCh := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			errsCh <- store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 				return s.Reserve("api", adaptive.Assignment{
 					InvocationID: a.newRunID(now), AgentID: "impl-a", Binding: "runtime:cursor:a", Role: "implementer",
 				}, "/wt", adaptive.WorkspaceWorktree, "lease", now)
 			})
-		}()
+		})
 	}
 	wg.Wait()
 	close(errsCh)
@@ -715,7 +713,7 @@ func TestFanoutOneVsMultipleAgentsMeasurementReport(t *testing.T) {
 		seedApprovedFanout(t, a, id, parallelize)
 		started := time.Now()
 		var lastAPI, lastUI adaptive.SubtaskRecord
-		for drives = 0; drives < 8; drives++ {
+		for drives = range 8 {
 			_ = a.sdlcDrive(context.Background(), id)
 			stored, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 			if err != nil {

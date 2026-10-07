@@ -38,8 +38,7 @@ func (e *Error) Unwrap() error { return e.Err }
 
 // CodeOf returns the taxonomy code of err, or 0 if it is not an *Error.
 func CodeOf(err error) Code {
-	var je *Error
-	if errors.As(err, &je) {
+	if je, ok := errors.AsType[*Error](err); ok {
 		return je.Code
 	}
 	return 0

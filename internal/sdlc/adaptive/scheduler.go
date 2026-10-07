@@ -2,6 +2,7 @@ package adaptive
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -233,13 +234,7 @@ func (s *Schedule) Reserve(id string, assignment Assignment, workspace, mode, le
 	if st.Status != SubtaskPending {
 		return fmt.Errorf("adaptive: subtask %q is %s", id, st.Status)
 	}
-	ready := false
-	for _, rid := range s.ReadyIDs() {
-		if rid == id {
-			ready = true
-			break
-		}
-	}
+	ready := slices.Contains(s.ReadyIDs(), id)
 	if !ready {
 		return fmt.Errorf("adaptive: subtask %q is not ready", id)
 	}

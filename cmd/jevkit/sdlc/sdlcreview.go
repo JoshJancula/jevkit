@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -222,8 +223,8 @@ func (a *App) recoverLegacyReview(ctx context.Context, store *ledger.Store, run 
 		return err
 	}
 	var invocation, agentID, runtime string
-	for i := len(decisions) - 1; i >= 0; i-- {
-		d := decisions[i]
+	for _, d := range slices.Backward(decisions) {
+
 		if d.Kind == "invocation-outcome" && d.Stage == adaptive.Assessing && d.Choice == "failed" &&
 			strings.Contains(d.Detail, "non-implementer changed the workspace") {
 			invocation, agentID, runtime = d.Invocation, d.Trigger, d.Runtime

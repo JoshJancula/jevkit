@@ -242,7 +242,7 @@ func TestCustomWorkflowRequiresEverySpawnOutcome(t *testing.T) {
 func TestCustomWorkflowSpawnDepthIsBounded(t *testing.T) {
 	a := newApp(t)
 	stageTestRoster(t, a)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		name := fmt.Sprintf("flow-%d", i)
 		next := fmt.Sprintf("flow-%d", i+1)
 		if i == 4 {

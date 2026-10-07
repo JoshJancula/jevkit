@@ -4,6 +4,7 @@ package adaptive
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -293,25 +294,15 @@ func (s State) BudgetExhausted() bool {
 func (s *State) Apply(r Result) error {
 	c := *s
 	c.Assignments = make(map[string]Assignment, len(s.Assignments))
-	for k, v := range s.Assignments {
-		c.Assignments[k] = v
-	}
+	maps.Copy(c.Assignments, s.Assignments)
 	c.Excluded = make(map[string]bool, len(s.Excluded))
-	for k, v := range s.Excluded {
-		c.Excluded[k] = v
-	}
+	maps.Copy(c.Excluded, s.Excluded)
 	c.ExcludedBindings = make(map[string]bool, len(s.ExcludedBindings))
-	for k, v := range s.ExcludedBindings {
-		c.ExcludedBindings[k] = v
-	}
+	maps.Copy(c.ExcludedBindings, s.ExcludedBindings)
 	c.HandoffExcluded = make(map[string]bool, len(s.HandoffExcluded))
-	for k, v := range s.HandoffExcluded {
-		c.HandoffExcluded[k] = v
-	}
+	maps.Copy(c.HandoffExcluded, s.HandoffExcluded)
 	c.ExcludedRuntimes = make(map[string]bool, len(s.ExcludedRuntimes))
-	for k, v := range s.ExcludedRuntimes {
-		c.ExcludedRuntimes[k] = v
-	}
+	maps.Copy(c.ExcludedRuntimes, s.ExcludedRuntimes)
 	c.Assessments = append([]Assessment(nil), s.Assessments...)
 	c.CheckReceipts = append([]CheckReceipt(nil), s.CheckReceipts...)
 	c.SpecialistQueue = append([]SpecialistCheck(nil), s.SpecialistQueue...)

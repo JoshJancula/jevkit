@@ -51,8 +51,7 @@ func (a *App) RunContext(ctx context.Context, args []string, commands ...*cobra.
 	if err == nil {
 		return ExitOK
 	}
-	var ee *ExitError
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*ExitError](err); ok {
 		if ee.msg != "" {
 			a.Errf("jevkit: %s\n", ee.msg)
 		}

@@ -393,12 +393,10 @@ Choose a new name; create does not overwrite a built-in task kind.`,
 			if !isProjectWorkflowFile(name + ".yaml") {
 				return app.Usagef("%q is reserved for SDLC configuration; choose another workflow name", name)
 			}
-			for _, kind := range adaptive.TaskKinds {
-				if kind == name {
-					return app.Usagef("%q is a built-in task kind; use sdlc run %s directly, or choose a distinct custom workflow name", name, name)
-				}
+			if slices.Contains(adaptive.TaskKinds, name) {
+				return app.Usagef("%q is a built-in task kind; use sdlc run %s directly, or choose a distinct custom workflow name", name, name)
 			}
-			raw := []byte(fmt.Sprintf(`# Custom SDLC stages: Jev answers questions; enrolled agents do work.
+			raw := fmt.Appendf(nil, `# Custom SDLC stages: Jev answers questions; enrolled agents do work.
 # A choice may route to a spawn stage that runs another SDLC, such as bugfix.
 # See docs/SDLC.md#custom-workflows for an example.
 version: 1
@@ -438,7 +436,7 @@ stages:
     finish: paused
   - id: done
     finish: succeeded
-`, name))
+`, name)
 			path := filepath.Join(a.sdlcWorkflowDir(), name+".yaml")
 			if _, err := os.Stat(path); err == nil {
 				return app.Failf("%s already exists", path)

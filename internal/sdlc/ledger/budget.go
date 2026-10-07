@@ -44,7 +44,7 @@ type Reservation struct {
 	Revision  bool      `json:"revision,omitempty"`
 	Completed bool      `json:"completed,omitempty"`
 	CostUSD   float64   `json:"costUsd,omitempty"`
-	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type Activity struct {

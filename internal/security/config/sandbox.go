@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/JoshJancula/jevkit/internal/fsutil"
@@ -46,12 +47,7 @@ func (g Guard) Check(text string) (string, bool) {
 }
 
 func hasParentSegment(path string) bool {
-	for _, segment := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if segment == ".." {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }), "..")
 }
 
 func (g Guard) CheckPath(path string) (string, bool) {
@@ -129,7 +125,7 @@ func resolvePath(path string) (string, error) {
 	volume := filepath.VolumeName(absolute)
 	current := volume + string(filepath.Separator)
 	rest := strings.TrimPrefix(absolute, current)
-	for _, segment := range strings.Split(rest, string(filepath.Separator)) {
+	for segment := range strings.SplitSeq(rest, string(filepath.Separator)) {
 		switch segment {
 		case "", ".":
 			continue

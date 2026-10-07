@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -251,10 +252,8 @@ func (a *App) budgetGate(run *ledger.Run, p enrollment.Policy, kind string) erro
 func budgetBlockers(run ledger.Run, b ledger.Budget, kind string) []string {
 	blocked := b.Blockers(kind)
 	if kind == "step" && run.StageFlow != nil && run.StageFlow.Steps >= run.StageFlow.Workflow.MaxSteps+b.WorkflowSteps[run.RunID] {
-		for _, key := range blocked {
-			if key == "steps" {
-				return blocked
-			}
+		if slices.Contains(blocked, "steps") {
+			return blocked
 		}
 		blocked = append(blocked, "steps")
 	}

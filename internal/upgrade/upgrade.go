@@ -126,7 +126,7 @@ func (c Client) Download(r Release, dest string) error {
 		return err
 	}
 	want := ""
-	for _, line := range strings.Split(string(sums), "\n") {
+	for line := range strings.SplitSeq(string(sums), "\n") {
 		f := strings.Fields(line)
 		if len(f) >= 2 && strings.TrimPrefix(f[1], "*") == name {
 			want = f[0]

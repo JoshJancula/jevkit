@@ -232,7 +232,7 @@ func (c *clock) now() time.Time { return c.t }
 func TestReviewHonorsMaxTTLAndPerms(t *testing.T) {
 	c := &clock{time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}
 	rv := &audit.Review{Path: filepath.Join(t.TempDir(), "state", audit.ReviewFileName), Enabled: true, Max: 3, TTL: time.Hour, Now: c.now}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if err := rv.Add(audit.Entry{Agent: "a", QuestionSet: "q", Payload: "p" + string(rune('0'+i))}); err != nil {
 			t.Fatal(err)
 		}

@@ -11,6 +11,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -125,12 +126,7 @@ var (
 )
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 var (
@@ -259,8 +255,7 @@ func parse(file string, data []byte, trusted bool) (*fileSpec, error) {
 		return nil, fail(file, "", "%v", err)
 	}
 	if err := sch.Validate(inst); err != nil {
-		var ve *jsonschema.ValidationError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 			leaf := ve
 			for len(leaf.Causes) > 0 {
 				leaf = leaf.Causes[0]
@@ -302,8 +297,7 @@ func validate(file string, s *fileSpec) error {
 		}
 		if err := redact.ValidateCustomRule(redact.CustomRule{ID: r.ID, Pattern: r.Pattern, Flags: r.Flags, Replacement: r.Replacement}); err != nil {
 			field := "pattern"
-			var ce *redact.CustomRuleError
-			if errors.As(err, &ce) {
+			if ce, ok := errors.AsType[*redact.CustomRuleError](err); ok {
 				field, err = ce.Field, errors.New(ce.Msg)
 			}
 			return fail(file, key+"."+field, "%v", err)

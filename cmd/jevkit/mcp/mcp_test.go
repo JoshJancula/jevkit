@@ -69,7 +69,7 @@ const mcpSession = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 func replies(t *testing.T, out string) map[int]map[string]any {
 	t.Helper()
 	got := map[int]map[string]any{}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(line), &m); err != nil {
 			t.Fatalf("stdout is not JSON-RPC: %q", line)

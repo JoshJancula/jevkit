@@ -269,10 +269,7 @@ func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID strin
 	if len(pf.Missing) > 0 {
 		return fmt.Errorf("child workflow cannot start under policy %s: %s", parent.Adaptive.Profile, strings.Join(pf.Missing, "; "))
 	}
-	quorum := pf.Quorum
-	if parent.Adaptive.Quorum > quorum {
-		quorum = parent.Adaptive.Quorum
-	}
+	quorum := max(parent.Adaptive.Quorum, pf.Quorum)
 	if enrollment.DistinctBindings(pf.Roles["assessor"]) < quorum {
 		return fmt.Errorf("child workflow needs %d independent eligible assessors", quorum)
 	}
@@ -280,10 +277,7 @@ func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID strin
 	if err != nil {
 		return err
 	}
-	concurrent := policy.MaxConcurrent
-	if parent.Adaptive.MaxConcurrent < concurrent {
-		concurrent = parent.Adaptive.MaxConcurrent
-	}
+	concurrent := min(parent.Adaptive.MaxConcurrent, policy.MaxConcurrent)
 	st, err := adaptive.New(target.Name, parent.Adaptive.Profile, quorum, concurrent, max(1, parent.Adaptive.MaxRevisions))
 	if err != nil {
 		return err

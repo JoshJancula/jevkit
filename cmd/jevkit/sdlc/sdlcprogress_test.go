@@ -38,7 +38,7 @@ func TestProgressRendererKeepsRoutingReadable(t *testing.T) {
 	if strings.Contains(got, "run progress:") || !strings.Contains(got, "route: ") || !strings.Contains(got, "…") {
 		t.Fatalf("unreadable progress: %q", got)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(got), "\n") {
 		if len([]rune(line)) > 120 {
 			t.Fatalf("progress line exceeds 120 columns: %q", line)
 		}

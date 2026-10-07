@@ -40,7 +40,7 @@ func TestConcurrentCreate(t *testing.T) {
 	const count = 20
 	var wg sync.WaitGroup
 	wg.Add(count)
-	for i := 0; i < count; i++ {
+	for range count {
 		go func() {
 			defer wg.Done()
 			if _, err := Create(state, Record{SessionKey: "same"}); err != nil {
@@ -56,7 +56,7 @@ func TestConcurrentCreate(t *testing.T) {
 	if len(all) != count {
 		t.Fatalf("got %d reviews", len(all))
 	}
-	for i := 0; i < count; i++ {
+	for i := range count {
 		pending, ok := Pending(state, "same")
 		if !ok {
 			t.Fatalf("latch cleared with %d reviews remaining", count-i)

@@ -59,13 +59,11 @@ func TestConcurrentWriteRunNeverTearsTheFile(t *testing.T) {
 	const n = 50
 	var wg sync.WaitGroup
 	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := store.WriteRun(Run{RunID: "run-1", Workflow: "wf", UpdatedAt: time.Now().Add(time.Duration(i)).Format(time.RFC3339Nano)}); err != nil {
 				t.Errorf("WriteRun: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	r, err := store.ReadRun()

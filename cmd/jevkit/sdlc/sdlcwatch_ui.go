@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -207,7 +208,7 @@ func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state 
 		}
 		if state.all {
 			indices = indices[:0]
-			for i := len(agents) - 1; i >= 0; i-- {
+			for i := range slices.Backward(agents) {
 				indices = append(indices, i)
 			}
 		}
@@ -271,8 +272,8 @@ func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state 
 					end := min(len(wrapped), start+rows)
 					body = append(body, fmt.Sprintf("%s  %d-%d/%d · j/J older / k/K newer", detailTitle, start+1, end, len(wrapped)))
 					for _, row := range wrapped[start:end] {
-						if strings.HasPrefix(row.plain, ttyPrestyled) {
-							body = append(body, ttyPrestyled+"  "+strings.TrimPrefix(row.plain, ttyPrestyled))
+						if after, ok := strings.CutPrefix(row.plain, ttyPrestyled); ok {
+							body = append(body, ttyPrestyled+"  "+after)
 						} else {
 							body = append(body, "  "+row.plain)
 						}
@@ -306,7 +307,7 @@ func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state 
 	frame := ttyFrame(lines, width, height)
 	if a.ColorEnabled(a.Stdout) {
 		var styled []string
-		for _, line := range strings.Split(frame, "\r\n") {
+		for line := range strings.SplitSeq(frame, "\r\n") {
 			styled = append(styled, ttyStyleLine(line))
 		}
 		frame = strings.Join(styled, "\r\n")
@@ -492,19 +493,19 @@ func ttyWrapLabel(label, value string, width, maxLines int) []string {
 func ttyStyleLine(line string) string {
 	style := func(code, s string) string { return code + s + app.ANSIReset }
 	if strings.HasPrefix(line, "SDLC  ") {
-		if at := strings.Index(line, "  ·  "); at >= 0 {
-			status := line[at+len("  ·  "):]
+		if before, after, ok := strings.Cut(line, "  ·  "); ok {
+			status := after
 			code := app.ANSICyan
 			if strings.Contains(status, "paused") || strings.Contains(status, "failed") {
 				code = app.ANSIYellow
 			} else if strings.Contains(status, "done") {
 				code = app.ANSIGreen
 			}
-			return style(app.ANSIBold, line[:at]) + "  ·  " + style(code, status)
+			return style(app.ANSIBold, before) + "  ·  " + style(code, status)
 		}
 	}
-	if strings.HasPrefix(line, "┌─ ") {
-		content := strings.TrimPrefix(line, "┌─ ")
+	if after, ok := strings.CutPrefix(line, "┌─ "); ok {
+		content := after
 		at := strings.Index(content, " · ")
 		if at < 0 {
 			at = strings.Index(content, "─")
@@ -521,8 +522,8 @@ func ttyStyleLine(line string) string {
 	if strings.HasPrefix(line, "└") {
 		return style("\x1b[2m", line)
 	}
-	if strings.HasPrefix(line, "│ ") {
-		content := strings.TrimPrefix(line, "│ ")
+	if after, ok := strings.CutPrefix(line, "│ "); ok {
+		content := after
 		right := ""
 		if strings.HasSuffix(content, " │") {
 			content = content[:len(content)-len(" │")]
@@ -753,7 +754,7 @@ func (a *App) sdlcWatchAgents(runs []ledger.Run) []watchAgent {
 		var toolDetail []string
 		activeTools := map[string]string{}
 		var activeOrder []string
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			var saved worker.LogLine
 			if json.Unmarshal([]byte(line), &saved) != nil {
 				continue
@@ -817,8 +818,8 @@ func (a *App) sdlcWatchAgents(runs []ledger.Run) []watchAgent {
 		}
 		agent.recent = recent
 		agent.history = history
-		for j := len(activeOrder) - 1; j >= 0; j-- {
-			if current, ok := activeTools[activeOrder[j]]; ok {
+		for _, a := range slices.Backward(activeOrder) {
+			if current, ok := activeTools[a]; ok {
 				agent.current = current
 				break
 			}
@@ -832,7 +833,7 @@ func (a *App) sdlcWatchAgents(runs []ledger.Run) []watchAgent {
 		var finalTitle string
 		var finalDetail []string
 		for _, stream := range []string{"stdout", "stderr"} {
-			for _, line := range strings.Split(string(watchTail(filepath.Join(agent.dir, agent.meta.Invocation+"."+stream), 64<<10)), "\n") {
+			for line := range strings.SplitSeq(string(watchTail(filepath.Join(agent.dir, agent.meta.Invocation+"."+stream), 64<<10)), "\n") {
 				if summary := sdlcStreamSummary(stream, line); summary != "" {
 					agent.output = append(agent.output, redact(stream+": "+summary))
 				}
@@ -847,16 +848,16 @@ func (a *App) sdlcWatchAgents(runs []ledger.Run) []watchAgent {
 			agent.output = agent.output[len(agent.output)-2:]
 		}
 		if !agent.active {
-			for j := len(agent.output) - 1; j >= 0; j-- {
-				if strings.HasPrefix(agent.output[j], "stdout: result ") {
-					outcome := strings.TrimPrefix(agent.output[j], "stdout: result ")
-					if end := strings.IndexByte(outcome, ':'); end >= 0 {
-						agent.current = "Invocation finished: " + outcome[:end]
+			for _, v := range slices.Backward(agent.output) {
+				if after, ok := strings.CutPrefix(v, "stdout: result "); ok {
+					outcome := after
+					if before, _, ok := strings.Cut(outcome, ":"); ok {
+						agent.current = "Invocation finished: " + before
 					}
 					break
 				}
-				if strings.HasPrefix(agent.output[j], "stdout: reported ") {
-					agent.current = "Invocation finished: " + strings.TrimPrefix(agent.output[j], "stdout: reported ")
+				if after, ok := strings.CutPrefix(v, "stdout: reported "); ok {
+					agent.current = "Invocation finished: " + after
 					break
 				}
 			}
@@ -1417,7 +1418,7 @@ func formatWatchExcerpt(content string, maxLines int) []string {
 	}
 	var lines []string
 	inCode := false
-	for _, raw := range strings.Split(content, "\n") {
+	for raw := range strings.SplitSeq(content, "\n") {
 		line := strings.TrimRight(raw, "\r\t ")
 		if strings.TrimSpace(line) == "" && !inCode {
 			continue

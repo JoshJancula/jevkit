@@ -81,7 +81,7 @@ func (a Agent) HasRuntimePermissionArgs(args []string) bool {
 func hasArgumentFlag(args []string, flags string) bool {
 	for _, arg := range args {
 		flag, _, _ := strings.Cut(arg, "=")
-		for _, candidate := range strings.Fields(flags) {
+		for candidate := range strings.FieldsSeq(flags) {
 			if flag == candidate || len(candidate) == 2 && strings.HasPrefix(flag, candidate) && !strings.HasPrefix(flag, "--") {
 				return true
 			}
