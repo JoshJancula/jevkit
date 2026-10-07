@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/JoshJancula/jevkit/internal/fsutil"
-
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -53,15 +51,32 @@ func (a *App) securityEditCmd(verb string) *cobra.Command {
 			} else if err != nil {
 				return app.Failf("%v", err)
 			}
-			var doc map[string]any
+			var doc yaml.Node
 			if err := yaml.Unmarshal(raw, &doc); err != nil {
 				return app.Failf("%v", err)
 			}
-			entries, _ := doc["killswitch"].([]any)
-			next := make([]any, 0, len(entries)+1)
+			if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+				return app.Failf("security policy must be a YAML mapping")
+			}
+			root := doc.Content[0]
+			var seq *yaml.Node
+			for i := 0; i+1 < len(root.Content); i += 2 {
+				if root.Content[i].Value == "killswitch" {
+					seq = root.Content[i+1]
+					break
+				}
+			}
+			if seq == nil {
+				seq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+				root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "killswitch"}, seq)
+			}
+			if seq.Kind != yaml.SequenceNode {
+				return app.Failf("killswitch must be a list")
+			}
 			found := false
-			for _, entry := range entries {
-				if entry == pattern {
+			var next []*yaml.Node
+			for _, entry := range seq.Content {
+				if entry.Kind == yaml.ScalarNode && entry.Value == pattern {
 					found = true
 					if verb == "remove" {
 						continue
@@ -69,21 +84,20 @@ func (a *App) securityEditCmd(verb string) *cobra.Command {
 				}
 				next = append(next, entry)
 			}
-			if verb == "add" && !found {
-				next = append(next, pattern)
-			}
 			if verb == "remove" && !found {
 				return app.Failf("killswitch pattern %q not found", pattern)
 			}
-			doc["killswitch"] = next
-			body, err := yaml.Marshal(doc)
+			if verb == "add" && !found {
+				next = append(next, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: pattern})
+			}
+			seq.Content = next
+			body, err := yaml.Marshal(&doc)
 			if err != nil {
 				return err
 			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return err
-			}
-			if err := fsutil.WriteFile(path, body, 0o600); err != nil {
+			if err := app.ValidateAndCommit(path, body, 0o600, func(tmp string) error {
+				return securityconfig.ValidateFile(tmp, project)
+			}); err != nil {
 				return err
 			}
 			a.Outf("%s %q in %s\n", verb, pattern, path)

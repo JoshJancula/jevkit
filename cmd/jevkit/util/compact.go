@@ -154,18 +154,10 @@ func savePolicy(path string, p *compact.Policy, project bool) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	return app.ValidateAndCommit(path, b, 0o600, func(tmp string) error {
+		_, err := compact.LoadPolicy(tmp, project)
 		return err
-	}
-	tmp := path + ".candidate"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp) }()
-	if _, err := compact.LoadPolicy(tmp, project); err != nil {
-		return err
-	}
-	return fsutil.WriteFile(path, b, 0o600)
+	})
 }
 
 func (a *App) compactValidateCmd() *cobra.Command {

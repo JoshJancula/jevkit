@@ -6,12 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-
-	"github.com/JoshJancula/jevkit/internal/fsutil"
 
 	"gopkg.in/yaml.v3"
 
@@ -123,26 +120,20 @@ func (a *App) redactAdd(fs *pflag.FlagSet, pos []string) int {
 	if fi, err := os.Stat(path); err == nil && project {
 		perm = fi.Mode().Perm()
 	}
-	tmp, err := fsutil.Stage(path, updated, perm)
-	if err != nil {
-		a.Errf("jevkit redact add: %v\n", err)
+	if err := app.ValidateAndCommit(path, updated, perm, func(tmp string) error {
+		opts := a.LoadOptions()
+		if project {
+			opts.ProjectPath = tmp
+		} else {
+			opts.UserPath = tmp
+		}
+		_, err := config.Load(opts)
+		return app.UnwrapReason(err)
+	}); err != nil {
+		a.Errf("jevkit redact add: rejected, %s left unchanged: %s\n", path, err)
 		return app.ExitFail
 	}
-	opts := a.LoadOptions()
-	if project {
-		opts.ProjectPath = tmp
-	} else {
-		opts.UserPath = tmp
-	}
-	if _, err := config.Load(opts); err != nil {
-		_ = os.Remove(tmp)
-		a.Errf("jevkit redact add: rejected, %s left unchanged: %s\n", path, strings.ReplaceAll(app.UnwrapReason(err).Error(), tmp, path))
-		return app.ExitFail
-	}
-	if err := fsutil.Commit(tmp, path); err != nil {
-		a.Errf("jevkit redact add: %v\n", err)
-		return app.ExitFail
-	}
+
 	// Never echo a literal: it is the secret.
 	switch key {
 	case "literals":
@@ -224,24 +215,20 @@ func (a *App) redactRemove(fs *pflag.FlagSet, pos []string) int {
 	if fi, err := os.Stat(path); err == nil {
 		perm = fi.Mode().Perm()
 	}
-	tmp, err := fsutil.Stage(path, updated, perm)
-	if err != nil {
+	if err := app.ValidateAndCommit(path, updated, perm, func(tmp string) error {
+		opts := a.LoadOptions()
+		if project {
+			opts.ProjectPath = tmp
+		} else {
+			opts.UserPath = tmp
+		}
+		_, err := config.Load(opts)
+		return app.UnwrapReason(err)
+	}); err != nil {
+		a.Errf("jevkit redact remove: rejected: %s\n", err)
 		return app.ExitFail
 	}
-	opts := a.LoadOptions()
-	if project {
-		opts.ProjectPath = tmp
-	} else {
-		opts.UserPath = tmp
-	}
-	if _, err := config.Load(opts); err != nil {
-		_ = os.Remove(tmp)
-		a.Errf("jevkit redact remove: rejected: %s\n", strings.ReplaceAll(app.UnwrapReason(err).Error(), tmp, path))
-		return app.ExitFail
-	}
-	if err := fsutil.Commit(tmp, path); err != nil {
-		return app.ExitFail
-	}
+
 	if key == "literals" {
 		a.Outf("removed 1 literal from %s\n", path)
 	} else {

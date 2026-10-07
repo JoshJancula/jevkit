@@ -168,6 +168,12 @@ func LoadForHook(opts LoadOptions) (*Config, error) {
 	return fallback, err
 }
 
+// ValidateFile validates a candidate policy using the same rules as Load.
+func ValidateFile(path string, project bool) error {
+	_, err := readSpec(path, project)
+	return err
+}
+
 func readSpec(path string, project bool) (fileSpec, error) {
 	var spec fileSpec
 	raw, err := os.ReadFile(path)
