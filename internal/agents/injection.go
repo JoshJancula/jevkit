@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security"
@@ -53,21 +56,14 @@ func scanToolOutput(ctx context.Context, cfg *config.Config, decider *registry.D
 	if !v.Halt {
 		return review.Record{}, false
 	}
-	rec, err := review.Create(cfg.StateDir, review.Record{Runtime: runtime, SessionKey: key, Workspace: workspace, Tool: tool, ToolInput: short(input, 200), Score: v.Score, Confidence: v.Confidence, Reason: v.Reason, HeuristicHits: v.Hits, Excerpt: v.Excerpt, RawPointer: pointer, ContentSHA256: v.Hash, SDLCRunID: os.Getenv("JEVKIT_SDLC_RUN_ID")})
+	rec, err := review.Create(cfg.StateDir, review.Record{Runtime: runtime, SessionKey: key, Workspace: workspace, Tool: tool, ToolInput: textutil.Ellipsis(strings.TrimSpace(input), 200), Score: v.Score, Confidence: v.Confidence, Reason: v.Reason, HeuristicHits: v.Hits, Excerpt: v.Excerpt, RawPointer: pointer, ContentSHA256: v.Hash, SDLCRunID: os.Getenv("JEVKIT_SDLC_RUN_ID")})
 	if err != nil {
 		return review.Record{}, false
 	}
 	if decider != nil && decider.StateDir != "" {
-		_ = registry.AppendDecision(decider.StateDir, registry.Decision{Timestamp: rec.Created.Format("2006-01-02T15:04:05Z07:00"), Decision: "halt", QuestionSetID: security.InjectionQuestionSetID, Surface: "security", Runtime: runtime, Confidence: v.Confidence, Reason: v.Reason, ReviewID: rec.ID})
+		_ = registry.AppendDecision(decider.StateDir, registry.Decision{Timestamp: rec.Created.Format(time.RFC3339), Decision: "halt", QuestionSetID: security.InjectionQuestionSetID, Surface: "security", Runtime: runtime, Confidence: v.Confidence, Reason: v.Reason, ReviewID: rec.ID})
 	}
 	return rec, true
-}
-func short(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > n {
-		return s[:n] + "…"
-	}
-	return s
 }
 func stopBody(id string, extra map[string]any) []byte {
 	v := map[string]any{"continue": false, "stopReason": reviewNotice(id)}

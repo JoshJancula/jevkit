@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -96,13 +98,13 @@ func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adapt
 			needDescription = "The plan or diff needs " + role + " expertise."
 		}
 		criteria := map[string]string{"needed": needDescription, "skip": "This task does not need " + role + " expertise."}
-		state := fmt.Sprintf("Task summary: %s\nCurrent phase: %s\nPlan revision: %s\nDiff revision: %s\nDetermine whether %s expertise is required for this exact artifact.", route.Bound(run.Task, 3000), kind, st.PlanRevision, st.DiffRevision, role)
+		state := fmt.Sprintf("Task summary: %s\nCurrent phase: %s\nPlan revision: %s\nDiff revision: %s\nDetermine whether %s expertise is required for this exact artifact.", textutil.Bound(run.Task, 3000, ""), kind, st.PlanRevision, st.DiffRevision, role)
 		artifactName := "plan.md"
 		if kind == "diff" {
 			artifactName = "patch.diff"
 		}
 		if artifact, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadArtifact(artifactName); err == nil {
-			state += "\nArtifact excerpt:\n" + specialistExcerpt(string(artifact), 4000)
+			state += "\nArtifact excerpt:\n" + textutil.Bound(string(artifact), 4000, "")
 		}
 		needed := false
 		decisionFailure := ""
@@ -191,15 +193,6 @@ func recordSpecialistDecision(st *adaptive.State, decision adaptive.SpecialistDe
 		}
 	}
 	st.SpecialistDecisions = append(st.SpecialistDecisions, decision)
-}
-
-func specialistExcerpt(artifact string, limit int) string {
-	if len(artifact) <= limit {
-		return artifact
-	}
-	head := limit / 2
-	tail := limit - head
-	return artifact[:head] + "\n[... middle omitted ...]\n" + artifact[len(artifact)-tail:]
 }
 
 // A result is committed before a Jev decision. If the process exits during

@@ -2,13 +2,14 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/redact/config"
@@ -405,7 +406,7 @@ func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
 			return app.Usagef("run %s is not awaiting plan feedback", targetID)
 		}
 		plan, err := store.ReadArtifact("plan.md")
-		if err != nil || fmt.Sprintf("%x", sha256.Sum256(plan)) != run.Adaptive.PlanRevision {
+		if err != nil || textutil.SHA256Hex(plan) != run.Adaptive.PlanRevision {
 			return app.Failf("saved plan.md changed during review; start a new run")
 		}
 		if run.StageFlow != nil {

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 )
 
 // Backup sidecar next to the settings file. Holds the pre-install byte-exact
@@ -362,29 +364,12 @@ func readFileOptional(path string) ([]byte, error) {
 	return data, nil
 }
 
+// writeFileAtomic replaces a user config file, keeping its existing mode.
 func writeFileAtomic(path string, body []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".jevkit-claude-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	_ = tmp.Chmod(mode)
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return fsutil.WriteFile(path, body, fsutil.Perm(path, 0o644))
 }
 
 func marshalSettings(v any) ([]byte, error) {

@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/globmatch"
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"gopkg.in/yaml.v3"
@@ -365,22 +367,10 @@ func List(configDir string) ([]string, error) {
 }
 
 func envValue(environ []string, key string) string {
-	for i := len(environ) - 1; i >= 0; i-- {
-		item := environ[i]
-		if v, ok := strings.CutPrefix(item, key+"="); ok {
-			return v
-		}
-	}
-	return ""
+	v, _ := textutil.LookupEnv(environ, key)
+	return v
 }
 
 func envBool(environ []string, key string) (bool, bool) {
-	v := strings.ToLower(strings.TrimSpace(envValue(environ, key)))
-	switch v {
-	case "1", "true", "yes", "on":
-		return true, true
-	case "0", "false", "no", "off":
-		return false, true
-	}
-	return false, false
+	return textutil.ParseBool(envValue(environ, key))
 }

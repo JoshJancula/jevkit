@@ -30,6 +30,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/zalando/go-keyring"
 )
 
@@ -209,23 +211,7 @@ func (s *Store) writeSecure(path string, data []byte) error {
 	if err := os.MkdirAll(s.ConfigDir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.ConfigDir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) //nolint:errcheck // best effort; gone after rename
-	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		tmp.Close() //nolint:errcheck
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close() //nolint:errcheck
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return fsutil.WriteFile(path, data, 0o600)
 }
 
 func (s *Store) underWorkspace() bool {
@@ -238,8 +224,7 @@ func (s *Store) underWorkspace() bool {
 		return false
 	}
 	ws, cd = resolveExisting(ws), resolveExisting(cd)
-	rel, err := filepath.Rel(ws, cd)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return fsutil.Within(ws, cd)
 }
 
 // resolveExisting evaluates symlinks on the deepest existing ancestor of p, so

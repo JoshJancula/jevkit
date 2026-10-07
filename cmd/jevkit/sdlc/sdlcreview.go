@@ -3,13 +3,14 @@ package sdlc
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -185,7 +186,7 @@ func verifyReviewRecovery(store *ledger.Store, run ledger.Run, recovery *ledger.
 	if err != nil {
 		return fmt.Errorf("read patch.diff: %w", err)
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(patch)) != recovery.Revision || run.Adaptive.DiffRevision != recovery.Revision {
+	if textutil.SHA256Hex(patch) != recovery.Revision || run.Adaptive.DiffRevision != recovery.Revision {
 		return fmt.Errorf("patch.diff digest no longer matches the reviewer assignment")
 	}
 	if recovery.Invocation == "" || recovery.Agent == "" || recovery.Binding == "" ||

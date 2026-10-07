@@ -9,7 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/JoshJancula/jevkit/internal/filelock"
+	"github.com/JoshJancula/jevkit/internal/jsonl"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 )
 
@@ -216,27 +217,5 @@ func (d *Decider) log(dec Decision) {
 
 // AppendDecision writes dec as one line of <stateDir>/jevkit/decisions.jsonl.
 func AppendDecision(stateDir string, dec Decision) error {
-	line, err := json.Marshal(dec)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	path := DecisionsPath(stateDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	l, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer l.Release()
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return jsonl.Append(DecisionsPath(stateDir), dec)
 }

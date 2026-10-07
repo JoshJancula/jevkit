@@ -7,13 +7,16 @@
 package ledger
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/jsonl"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 
 	"github.com/JoshJancula/jevkit/internal/filelock"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -40,10 +43,12 @@ type Event struct {
 	ChildRunID       string `json:"childRunId,omitempty"`
 }
 
-// RunFileName and artifactsDir name the files within a run's directory.
+// These name the files within a run's directory.
 const (
-	RunFileName  = "run.json"
-	artifactsDir = "artifacts"
+	RunFileName   = "run.json"
+	artifactsDir  = "artifacts"
+	eventsFile    = "events.jsonl"
+	decisionsFile = "decisions.jsonl"
 )
 
 // RuntimeIntegration records which runtime integrations a run enabled.
@@ -342,52 +347,18 @@ func (s *Store) AppendEvent(e Event) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	path := filepath.Join(s.Dir, "events.jsonl")
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	lock, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	b, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	_, err = f.Write(b)
-	return err
+	return jsonl.Append(filepath.Join(s.Dir, eventsFile), e)
 }
 
 func (s *Store) ReadEvents() ([]Event, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(s.Dir, "events.jsonl")
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	var out []Event
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 4096), 1<<20)
-	for scan.Scan() {
-		var e Event
-		if json.Unmarshal(scan.Bytes(), &e) == nil {
-			out = append(out, e)
-		}
-	}
-	return out, scan.Err()
+	out, _, err := jsonl.Read[Event](filepath.Join(s.Dir, eventsFile))
+	return out, err
 }
 
 // ReadRun reads run.json.
@@ -441,35 +412,7 @@ func writeAtomicBytes(path string, data []byte) error {
 	}
 	defer l.Release()
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
+	return fsutil.WriteFile(path, data, 0o600)
 }
 
 // readJSON reads and decodes path under the same lock a writer uses.

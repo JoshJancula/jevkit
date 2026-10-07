@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -81,7 +83,7 @@ func (a *App) securityEditCmd(verb string) *cobra.Command {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return err
 			}
-			if err := app.WriteAtomic(path, body, 0o600); err != nil {
+			if err := fsutil.WriteFile(path, body, 0o600); err != nil {
 				return err
 			}
 			a.Outf("%s %q in %s\n", verb, pattern, path)

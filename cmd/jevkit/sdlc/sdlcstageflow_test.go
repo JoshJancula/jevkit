@@ -1,14 +1,14 @@
 package sdlc
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -242,7 +242,7 @@ func TestCustomWorkflowStaleAssessmentRejected(t *testing.T) {
 		t.Fatalf("planner: %v", err)
 	}
 	plan := []byte("Plan.")
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: planner.InvocationID, AgentID: planner.AgentID, Outcome: "planned", Revision: fmt.Sprintf("%x", sha256.Sum256(plan))}, "plan.md", plan); err != nil {
+	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: planner.InvocationID, AgentID: planner.AgentID, Outcome: "planned", Revision: textutil.SHA256Hex(plan)}, "plan.md", plan); err != nil {
 		t.Fatal(err)
 	}
 	implementer, err := a.sdlcAssignNext(t.Context(), id)
@@ -250,7 +250,7 @@ func TestCustomWorkflowStaleAssessmentRejected(t *testing.T) {
 		t.Fatalf("implementer: %v", err)
 	}
 	diff := []byte("diff --git a/a b/a\n+new\n")
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: implementer.InvocationID, AgentID: implementer.AgentID, Outcome: "changed", Revision: fmt.Sprintf("%x", sha256.Sum256(diff))}, "patch.diff", diff); err != nil {
+	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: implementer.InvocationID, AgentID: implementer.AgentID, Outcome: "changed", Revision: textutil.SHA256Hex(diff)}, "patch.diff", diff); err != nil {
 		t.Fatal(err)
 	}
 	// Drive verification without assigning an assessor yet.
@@ -281,7 +281,7 @@ func TestCustomWorkflowCrashRecoveryKeepsImplementStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := []byte("Plan.")
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: planner.InvocationID, AgentID: planner.AgentID, Outcome: "planned", Revision: fmt.Sprintf("%x", sha256.Sum256(plan))}, "plan.md", plan); err != nil {
+	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: planner.InvocationID, AgentID: planner.AgentID, Outcome: "planned", Revision: textutil.SHA256Hex(plan)}, "plan.md", plan); err != nil {
 		t.Fatal(err)
 	}
 	implementer, err := a.sdlcAssignNext(t.Context(), id)
@@ -289,7 +289,7 @@ func TestCustomWorkflowCrashRecoveryKeepsImplementStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	diff := []byte("diff --git a/a b/a\n+new\n")
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: implementer.InvocationID, AgentID: implementer.AgentID, Outcome: "changed", Revision: fmt.Sprintf("%x", sha256.Sum256(diff))}, "patch.diff", diff); err != nil {
+	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: implementer.InvocationID, AgentID: implementer.AgentID, Outcome: "changed", Revision: textutil.SHA256Hex(diff)}, "patch.diff", diff); err != nil {
 		t.Fatal(err)
 	}
 	store := ledger.Open(a.SDLCRunsDir(), id)

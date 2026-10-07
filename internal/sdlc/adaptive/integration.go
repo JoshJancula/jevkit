@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // Integration outcome statuses persisted on the supervisor-owned record.
@@ -348,7 +350,7 @@ func (r *IntegrationRecord) CommitApply(combinedPatch []byte, now time.Time) err
 	if r.Status == IntegrationStatusRepair {
 		return fmt.Errorf("adaptive: resolve repair before apply")
 	}
-	fp := DigestHex(combinedPatch)
+	fp := textutil.SHA256Hex(combinedPatch)
 	r.CandidateFingerprint = fp
 	r.Status = IntegrationStatusApplied
 	r.AppliedAt = now.UTC().Format(time.RFC3339)

@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -188,7 +190,7 @@ func CriteriaFromRubrics(rubrics map[string]string) map[string]string {
 		if id == "" || rubric == "" {
 			continue
 		}
-		out[id] = Bound(rubric, maxRubricBytes)
+		out[id] = textutil.Bound(rubric, maxRubricBytes, "")
 	}
 	return out
 }

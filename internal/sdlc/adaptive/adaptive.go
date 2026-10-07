@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 const (
@@ -535,7 +538,7 @@ func (s *State) apply(r Result) error {
 
 func (s *State) rememberRejection(a Assignment, r Result) {
 	s.RepairFeedback = &RepairFeedback{InvocationID: r.InvocationID, Revision: r.Revision,
-		Role: a.Role, Summary: BoundPendingDetail(r.Reason, 4096)}
+		Role: a.Role, Summary: textutil.Ellipsis(strings.TrimSpace(r.Reason), 4096)}
 	s.PendingReason = "address the decisive review findings for revision " + r.Revision
 }
 

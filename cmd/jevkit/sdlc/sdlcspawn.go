@@ -2,13 +2,14 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -309,7 +310,7 @@ func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID strin
 		if err != nil {
 			return err
 		}
-		child.GraphSHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+		child.GraphSHA256 = textutil.SHA256Hex(raw)
 	}
 	return store.WriteRun(child)
 }

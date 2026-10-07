@@ -282,10 +282,7 @@ func (a *App) sdlcRunsCmd() *cobra.Command {
 				rows := make([][]string, 0, len(ids))
 				for _, id := range ids {
 					info := infos[id]
-					task := summaryText(a, info.Run.Task)
-					if runes := []rune(task); len(runes) > 72 {
-						task = string(runes[:71]) + "…"
-					}
+					task := shortProgressText(summaryText(a, info.Run.Task), 72)
 					if task == "" {
 						task = "—"
 					}

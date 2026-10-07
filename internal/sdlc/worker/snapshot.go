@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // workspaceSnapshot keeps a private Git index and object store. It captures
@@ -66,7 +68,7 @@ func (s *workspaceSnapshot) output(ctx context.Context, args ...string) ([]byte,
 		if e, ok := err.(*exec.ExitError); ok {
 			detail = string(e.Stderr)
 		}
-		return nil, fmt.Errorf("worker: git %s: %w: %s", strings.Join(args, " "), err, truncate(detail, 300))
+		return nil, fmt.Errorf("worker: git %s: %w: %s", strings.Join(args, " "), err, textutil.Truncate(detail, 300))
 	}
 	return out, nil
 }
@@ -117,7 +119,7 @@ func (s *workspaceSnapshot) dropIgnoredFromIndex(ctx context.Context) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("worker: git update-index --force-remove: %w: %s", err, truncate(stderr.String(), 300))
+		return fmt.Errorf("worker: git update-index --force-remove: %w: %s", err, textutil.Truncate(stderr.String(), 300))
 	}
 	return nil
 }
@@ -175,7 +177,7 @@ func (s *workspaceSnapshot) report(ctx context.Context, before, after string) (s
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
-			return "", fmt.Errorf("worker: diff %q: %w: %s", path, err, truncate(stderr.String(), 300))
+			return "", fmt.Errorf("worker: diff %q: %w: %s", path, err, textutil.Truncate(stderr.String(), 300))
 		}
 		b.Write(patch.data)
 		if patch.truncated {

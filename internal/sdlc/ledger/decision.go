@@ -1,17 +1,13 @@
 package ledger
 
 import (
-	"bufio"
-	"encoding/json"
-	"errors"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/JoshJancula/jevkit/internal/filelock"
+	"github.com/JoshJancula/jevkit/internal/jsonl"
 )
 
 // Decision is recorded evidence about a routing or lifecycle choice. Detail is
@@ -78,48 +74,16 @@ func (s *Store) AppendDecision(d Decision) error {
 	for k, v := range d.Rubrics {
 		d.Rubrics[k] = boundDecision(v)
 	}
-	path := filepath.Join(s.Dir, "decisions.jsonl")
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	l, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer l.Release()
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	b, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(b, '\n'))
-	return err
+	return jsonl.Append(filepath.Join(s.Dir, decisionsFile), d)
 }
 
 func (s *Store) ReadDecisions() ([]Decision, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(filepath.Join(s.Dir, "decisions.jsonl"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	var out []Decision
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 4096), 1<<20)
-	for scan.Scan() {
-		var d Decision
-		if json.Unmarshal(scan.Bytes(), &d) == nil {
-			out = append(out, d)
-		}
-	}
-	return out, scan.Err()
+	out, _, err := jsonl.Read[Decision](filepath.Join(s.Dir, decisionsFile))
+	return out, err
 }

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/JoshJancula/jevkit/internal/filelock"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
+	"github.com/JoshJancula/jevkit/internal/filelock"
 )
 
 // MaxLogTail is the default number of bytes retained per invocation stream
@@ -162,9 +165,7 @@ func parseActivity(runtime, line string) *Activity {
 			label += " " + event.Subtype
 		}
 	}
-	if len(label) > 160 {
-		label = label[:160]
-	}
+	label = textutil.Truncate(label, 160)
 	return &Activity{Kind: runtime + "/" + event.Type, Label: strings.TrimSpace(label)}
 }
 

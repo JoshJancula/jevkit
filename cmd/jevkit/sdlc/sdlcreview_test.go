@@ -2,14 +2,14 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -140,7 +140,7 @@ func TestLegacyReviewStreamRecoversOnceWithVerifiedBinding(t *testing.T) {
 		t.Fatalf("recovery record: %+v", stored.ReviewRecovery)
 	}
 	patch, _ := store.ReadArtifact("patch.diff")
-	if got := stored.ReviewRecovery.Revision; got != fmt.Sprintf("%x", sha256.Sum256(patch)) {
+	if got := stored.ReviewRecovery.Revision; got != textutil.SHA256Hex(patch) {
 		t.Fatalf("digest %s", got)
 	}
 }

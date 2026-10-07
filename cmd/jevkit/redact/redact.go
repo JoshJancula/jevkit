@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/redact/config"
@@ -124,7 +126,7 @@ func (a *App) redactInit(args []string) int {
 		a.Errf("jevkit redact init: %v\n", err)
 		return app.ExitFail
 	}
-	if err := app.WriteAtomic(path, []byte(body), 0o600); err != nil {
+	if err := fsutil.WriteFile(path, []byte(body), 0o600); err != nil {
 		a.Errf("jevkit redact init: %v\n", err)
 		return app.ExitFail
 	}

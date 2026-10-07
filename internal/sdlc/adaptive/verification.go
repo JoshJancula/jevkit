@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // Artifact paths for supervisor-owned verification under the run.
@@ -132,7 +134,7 @@ func FormatReceiptsForAssessor(receipts []CheckReceipt, candidateFingerprint str
 		}
 		line := fmt.Sprintf("- %s: %s", r.CheckID, status)
 		if r.Detail != "" {
-			line += " (" + BoundPendingDetail(r.Detail, 120) + ")"
+			line += " (" + textutil.Ellipsis(strings.TrimSpace(r.Detail), 120) + ")"
 		}
 		if r.OutputPath != "" {
 			line += " log=" + r.OutputPath
@@ -142,15 +144,6 @@ func FormatReceiptsForAssessor(receipts []CheckReceipt, candidateFingerprint str
 	}
 	b.WriteString("These supervisor receipts are authoritative; do not treat a failed command as passed.")
 	return strings.TrimRight(b.String(), "\n")
-}
-
-// BoundPendingDetail truncates a detail string for prompt injection.
-func BoundPendingDetail(s string, max int) string {
-	s = strings.TrimSpace(s)
-	if max <= 0 || len(s) <= max {
-		return s
-	}
-	return s[:max] + "…"
 }
 
 // ApplyVerificationResult stores receipts on adaptive state during the verifying
@@ -223,8 +216,6 @@ func boundPending(summary, path string) string {
 	if summary == "" {
 		return "verification failed; inspect " + path
 	}
-	if len(summary) > 512 {
-		summary = summary[:512] + "…"
-	}
+	summary = textutil.Ellipsis(summary, 512)
 	return summary + " (full summary: " + path + ")"
 }

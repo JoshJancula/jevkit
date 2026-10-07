@@ -2,13 +2,14 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/spf13/cobra"
 
@@ -333,7 +334,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 				if err != nil {
 					return app.Failf("read patch.diff before reassessment: %v", err)
 				}
-				run.Adaptive.DiffRevision = fmt.Sprintf("%x", sha256.Sum256(patch))
+				run.Adaptive.DiffRevision = textutil.SHA256Hex(patch)
 				run.Adaptive.Assessments = nil
 			}
 			if run.ReviewRecovery != nil && (pauseOutcome == "review-workspace-drift" || pauseOutcome == "review-recovery-invalid") {

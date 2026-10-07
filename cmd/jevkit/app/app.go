@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -179,50 +178,4 @@ func ParseFlags(fs *flag.FlagSet, args []string) (pos []string, code int, done b
 		pos = append(pos, args[0])
 		args = args[1:]
 	}
-}
-
-// writeAtomic writes data to path through a same-directory temp file and a
-// rename, so a reader never sees a partial file.
-func WriteAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := Stage(path, data, perm)
-	if err != nil {
-		return err
-	}
-	return Commit(tmp, path)
-}
-
-// stage writes data to a fresh temp file beside path and returns its name.
-func Stage(path string, data []byte, perm os.FileMode) (string, error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".redact-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	name := f.Name()
-	fail := func(err error) (string, error) {
-		_ = f.Close()
-		_ = os.Remove(name)
-		return "", err
-	}
-	if _, err := f.Write(data); err != nil {
-		return fail(err)
-	}
-	if err := f.Chmod(perm); err != nil {
-		return fail(err)
-	}
-	if err := f.Sync(); err != nil {
-		return fail(err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(name)
-		return "", err
-	}
-	return name, nil
-}
-
-func Commit(tmp, path string) error {
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }

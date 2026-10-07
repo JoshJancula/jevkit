@@ -3,12 +3,13 @@ package sdlc
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/spf13/cobra"
 
@@ -298,14 +299,14 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 	if assignment.Role != "planner" {
 		plan, err := store.ReadArtifact("plan.md")
 		if assignment.Role == "implementer" && run.RequirePlanApproval {
-			if err != nil || !planApprovalComplete(run) || adaptive.DigestHex(plan) != run.ApprovedPlanRevision {
+			if err != nil || !planApprovalComplete(run) || textutil.SHA256Hex(plan) != run.ApprovedPlanRevision {
 				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
 			}
 			checks, cerr := store.ReadArtifact(adaptive.ArtifactChecks)
 			subtasks, serr := store.ReadArtifact(adaptive.ArtifactSubtasks)
 			if cerr != nil || serr != nil ||
-				adaptive.DigestHex(checks) != run.ApprovedChecksRevision ||
-				adaptive.DigestHex(subtasks) != run.ApprovedSubtasksRevision {
+				textutil.SHA256Hex(checks) != run.ApprovedChecksRevision ||
+				textutil.SHA256Hex(subtasks) != run.ApprovedSubtasksRevision {
 				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
 			}
 		}
@@ -313,7 +314,7 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 			checks, _ := store.ReadArtifact(adaptive.ArtifactChecks)
 			var parsed adaptive.ChecksFile
 			_ = json.Unmarshal(checks, &parsed)
-			if argvChecksNeedAuthorization(parsed.Checks, run.AuthorizedChecksRevision, adaptive.DigestHex(checks)) {
+			if argvChecksNeedAuthorization(parsed.Checks, run.AuthorizedChecksRevision, textutil.SHA256Hex(checks)) {
 				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("planner-proposed commands are not authorized for this run"))
 			}
 		}
@@ -438,7 +439,7 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 				}
 			}
 		}
-		result.Revision = fmt.Sprintf("%x", sha256.Sum256(artifact))
+		result.Revision = textutil.SHA256Hex(artifact)
 		if reply.Outcome == "planned" {
 			artifactName = adaptive.ArtifactPlan
 			planned, err := preparePlannedArtifacts(reply, run.Adaptive.MaxConcurrent, remainingAssignmentBudget(run))

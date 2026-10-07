@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/JoshJancula/jevkit/internal/globmatch"
 )
 
@@ -71,7 +73,7 @@ func (g Guard) CheckPath(path string) (string, bool) {
 	if err != nil {
 		return path, false
 	}
-	if within(workspace, absolute) {
+	if fsutil.Within(workspace, absolute) {
 		return "", true
 	}
 	for _, allowed := range g.AllowRead {
@@ -88,7 +90,7 @@ func (g Guard) CheckPath(path string) (string, bool) {
 			if err == nil && re.MatchString(absolute) {
 				return "", true
 			}
-		} else if allow, err := resolvePath(resolved); err == nil && within(allow, absolute) {
+		} else if allow, err := resolvePath(resolved); err == nil && fsutil.Within(allow, absolute) {
 			return "", true
 		}
 	}
@@ -101,15 +103,10 @@ func (g Guard) CheckWorkDir(dir string) (string, bool) {
 		return "workspace is unavailable", false
 	}
 	absolute, err := resolvePath(dir)
-	if err != nil || !within(workspace, absolute) {
+	if err != nil || !fsutil.Within(workspace, absolute) {
 		return fmt.Sprintf("working directory %q escapes workspace %q", dir, workspace), false
 	}
 	return "", true
-}
-
-func within(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func resolvePath(path string) (string, error) {

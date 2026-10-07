@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 )
 
 type Client struct {
@@ -189,23 +191,7 @@ func Replace(target, candidate string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(target)
-	tmp, err := os.CreateTemp(dir, ".jevkit-upgrade-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }()
-	if _, err = tmp.Write(data); err == nil {
-		err = tmp.Chmod(0o755)
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(name, target)
+	return fsutil.WriteFile(target, data, 0o755)
 }
 func Managed(path string) string {
 	p := strings.ToLower(path)

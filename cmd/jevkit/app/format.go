@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 )
@@ -52,14 +54,7 @@ func RedactText(r *redact.Redactor, s string) (string, error) {
 	return res.Text, nil
 }
 
-func Truthy(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
+func Truthy(value string) bool { return textutil.Truthy(value) }
 
 func OrUnknown(s string) string {
 	if s == "" {

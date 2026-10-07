@@ -3,10 +3,10 @@ package sdlc
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/cmd/jevkit/internal/testkit"
@@ -141,7 +141,7 @@ func TestSDLCHostAssignmentCannotBypassPlanApproval(t *testing.T) {
 		t.Fatalf("planner: %+v %v", planner, err)
 	}
 	plan := []byte("Fix the behavior.")
-	revision := fmt.Sprintf("%x", sha256.Sum256(plan))
+	revision := textutil.SHA256Hex(plan)
 	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: planner.InvocationID, AgentID: planner.AgentID, Outcome: "planned", Revision: revision}, "plan.md", plan); err != nil {
 		t.Fatal(err)
 	}

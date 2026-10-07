@@ -1,7 +1,6 @@
 package adaptive
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -186,11 +185,6 @@ func BoundGraphConcurrency(g SubtaskGraph, maxConcurrent, remainingAssignments i
 	}
 	g.EffectiveConcurrency = eff
 	return g
-}
-
-// DigestHex returns the lowercase hex SHA-256 of data.
-func DigestHex(data []byte) string {
-	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // HasArgvChecks reports whether any check would execute a command.

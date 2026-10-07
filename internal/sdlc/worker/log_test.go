@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
 )
@@ -43,7 +45,7 @@ func TestInvocationLogRetainsBoundedTailAndMarksTruncation(t *testing.T) {
 	}
 	wantMarker := "[earlier output truncated: 10 bytes omitted]\n"
 	if !strings.HasPrefix(string(got), wantMarker) || !strings.HasSuffix(string(got), "last line\n") || len(got) > MaxLogTail+len(wantMarker) {
-		t.Fatalf("invalid bounded tail: len=%d body=%q", len(got), truncate(string(got), 80))
+		t.Fatalf("invalid bounded tail: len=%d body=%q", len(got), textutil.Truncate(string(got), 80))
 	}
 	if info, err := os.Stat(filepath.Join(dir, "inv-1.stderr")); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("private log: %v %v", info, err)
@@ -68,7 +70,7 @@ func TestInvocationLogAccumulatesOmittedByteCountAcrossMultipleRollovers(t *test
 	}
 	wantMarker := "[earlier output truncated: 80 bytes omitted]\n"
 	if !strings.HasPrefix(string(got), wantMarker) {
-		t.Fatalf("expected cumulative omitted count in marker, got %q", truncate(string(got), 80))
+		t.Fatalf("expected cumulative omitted count in marker, got %q", textutil.Truncate(string(got), 80))
 	}
 	if got2, _ := os.ReadFile(filepath.Join(dir, "inv-2.stdout")); len(got2)-len(wantMarker) != 100 {
 		t.Fatalf("retained tail should stay at the configured bound: got %d bytes of body", len(got2)-len(wantMarker))
@@ -87,7 +89,7 @@ func TestInvocationLogRespectsConfigurableTailBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(string(got), "[earlier output truncated: 150 bytes omitted]\n") {
-		t.Fatalf("custom LogTailBytes was not honored: %q", truncate(string(got), 80))
+		t.Fatalf("custom LogTailBytes was not honored: %q", textutil.Truncate(string(got), 80))
 	}
 }
 

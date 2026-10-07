@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/cmd/jevkit/internal/testkit"
 	"github.com/JoshJancula/jevkit/internal/jev"
@@ -140,7 +142,7 @@ func TestResumeLegacySpecialistPauseWithAdvisoryPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.PlanRevision = adaptive.DigestHex([]byte("Existing plan"))
+	st.PlanRevision = textutil.SHA256Hex([]byte("Existing plan"))
 	st.PendingDecision = "plan"
 	st.PendingPhase = adaptive.Implementing
 	st.PendingFocus = "research"

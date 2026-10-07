@@ -3,7 +3,6 @@ package sdlc
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/spf13/cobra"
 
@@ -464,7 +465,7 @@ func (a *App) startStageFlow(wf availableWorkflow, task string, files []seed.Fil
 	now := a.Clock()
 	runID := a.newRunID(now)
 	ts := now.UTC().Format(time.RFC3339)
-	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, AllowRead: append([]string(nil), a.sdlcAllowRead...), Workflow: wf.Name, GraphSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), Task: task, CreatedAt: ts, UpdatedAt: ts, Adaptive: &st, StageFlow: &flow, TreeUsage: &ledger.TreeUsage{}, SessionStrategy: a.sdlcSessionChoice, RuntimeIntegration: a.sdlcRuntimeChoice, RequirePlanApproval: !a.sdlcAutoChoice}
+	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, AllowRead: append([]string(nil), a.sdlcAllowRead...), Workflow: wf.Name, GraphSHA256: textutil.SHA256Hex(raw), Task: task, CreatedAt: ts, UpdatedAt: ts, Adaptive: &st, StageFlow: &flow, TreeUsage: &ledger.TreeUsage{}, SessionStrategy: a.sdlcSessionChoice, RuntimeIntegration: a.sdlcRuntimeChoice, RequirePlanApproval: !a.sdlcAutoChoice}
 	snapshotBudget(&run, p)
 	run.DelegateBuiltins, err = a.sdlcDelegationAllowed(p)
 	if err != nil {
@@ -587,17 +588,17 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 		}
 		contents[artifact] = data
 		if artifact == "spec.md" || artifact == "plan.md" {
-			st.PlanRevision = fmt.Sprintf("%x", sha256.Sum256(data))
+			st.PlanRevision = textutil.SHA256Hex(data)
 			st.Stage = adaptive.Implementing
 		}
 		if artifact == adaptive.ArtifactChecks {
-			st.ChecksRevision = adaptive.DigestHex(data)
+			st.ChecksRevision = textutil.SHA256Hex(data)
 		}
 		if artifact == adaptive.ArtifactSubtasks {
-			st.SubtasksRevision = adaptive.DigestHex(data)
+			st.SubtasksRevision = textutil.SHA256Hex(data)
 		}
 		if artifact == "patch.diff" {
-			st.DiffRevision = fmt.Sprintf("%x", sha256.Sum256(data))
+			st.DiffRevision = textutil.SHA256Hex(data)
 			st.Stage = adaptive.Verifying
 		}
 	}
@@ -605,12 +606,12 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 		if _, ok := contents[adaptive.ArtifactChecks]; !ok {
 			raw := emptyChecksBytes()
 			contents[adaptive.ArtifactChecks] = raw
-			st.ChecksRevision = adaptive.DigestHex(raw)
+			st.ChecksRevision = textutil.SHA256Hex(raw)
 		}
 		if _, ok := contents[adaptive.ArtifactSubtasks]; !ok {
 			raw := emptySubtasksBytes()
 			contents[adaptive.ArtifactSubtasks] = raw
-			st.SubtasksRevision = adaptive.DigestHex(raw)
+			st.SubtasksRevision = textutil.SHA256Hex(raw)
 		}
 	}
 	now := a.Clock()

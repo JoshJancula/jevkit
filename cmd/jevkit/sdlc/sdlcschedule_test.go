@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/cmd/jevkit/internal/testkit"
 	usagecmd "github.com/JoshJancula/jevkit/cmd/jevkit/usage"
@@ -143,9 +145,9 @@ func seedApprovedFanout(t *testing.T, a *App, runID string, parallelize bool, ex
 	if err := store.WriteArtifact(adaptive.ArtifactChecks, checks); err != nil {
 		t.Fatal(err)
 	}
-	planDig := adaptive.DigestHex(plan)
-	checksDig := adaptive.DigestHex(checks)
-	subDig := adaptive.DigestHex(raw)
+	planDig := textutil.SHA256Hex(plan)
+	checksDig := textutil.SHA256Hex(checks)
+	subDig := textutil.SHA256Hex(raw)
 	st := *run.Adaptive
 	st.Stage = adaptive.Implementing
 	st.PlanRevision = planDig

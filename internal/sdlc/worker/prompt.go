@@ -1,10 +1,10 @@
 package worker
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // Prompt size budgets keep runtime prompts cache-friendly and bounded.
@@ -137,7 +137,7 @@ func plannerTaskContract(task string) string {
 
 func boundDiff(diff, diffPath string) string {
 	if len(diff) > MaxDiffInlineBytes {
-		diff = diff[:maxRuneBoundary(diff, MaxDiffInlineBytes)] + "\n[report excerpt ends here; inspect the saved artifact or workspace for the rest]"
+		diff = textutil.Truncate(diff, MaxDiffInlineBytes) + "\n[report excerpt ends here; inspect the saved artifact or workspace for the rest]"
 	}
 	if diffPath != "" {
 		diff = fmt.Sprintf("Saved full change artifact: %s\nInspect this file and the workspace as needed. The excerpt below is bounded so the runtime accepts the prompt.\n%s", diffPath, diff)
@@ -146,23 +146,10 @@ func boundDiff(diff, diffPath string) string {
 }
 
 // BoundText head/tail-excerpts text to at most maxBytes. maxBytes <= 0 means
-// unbounded. Exact retained source stays local; callers should point agents at
-// the on-disk artifact when content is truncated.
+// unbounded. Exact retained source stays local, and the marker tells agents
+// to read the on-disk artifact for the rest.
 func BoundText(text string, maxBytes int) string {
-	if maxBytes <= 0 || len(text) <= maxBytes {
-		return text
-	}
-	marker := fmt.Sprintf("\n...[%d bytes omitted; inspect the saved local artifact or logs for the rest]...\n", len(text)-maxBytes)
-	if len(marker) >= maxBytes {
-		return text[:maxRuneBoundary(text, maxBytes)]
-	}
-	remaining := maxBytes - len(marker)
-	headLen := maxRuneBoundary(text, remaining/2)
-	tailStart := minRuneBoundary(text, len(text)-(remaining-headLen))
-	if tailStart < headLen {
-		tailStart = headLen
-	}
-	return text[:headLen] + marker + text[tailStart:]
+	return textutil.Bound(text, maxBytes, "inspect the saved local artifact or logs for the rest")
 }
 
 // BoundVerificationSummary bounds assessment / verification text injected into
@@ -182,32 +169,5 @@ func stablePrefixFingerprint(stable string) string {
 	if stable == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(stable))
-	return fmt.Sprintf("%x", sum[:8])
-}
-
-func maxRuneBoundary(s string, n int) int {
-	if n <= 0 {
-		return 0
-	}
-	if n >= len(s) {
-		return len(s)
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return n
-}
-
-func minRuneBoundary(s string, n int) int {
-	if n <= 0 {
-		return 0
-	}
-	if n >= len(s) {
-		return len(s)
-	}
-	for n < len(s) && !utf8.RuneStart(s[n]) {
-		n++
-	}
-	return n
+	return textutil.SHA256Hex([]byte(stable))[:16]
 }

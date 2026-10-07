@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 )
 
 // DefaultServerName is the key under mcpServers that jevkit owns.
@@ -78,27 +80,10 @@ func WriteConfigFile(path, name, command string) (changed bool, err error) {
 	if err != nil || !changed {
 		return false, err
 	}
-	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".jevkit-mcp-*")
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }() // no-op after a successful rename
-	if _, err := tmp.Write(out); err != nil {
-		_ = tmp.Close()
-		return false, err
-	}
-	_ = tmp.Chmod(mode) // best effort: unsupported on some platforms
-	if err := tmp.Close(); err != nil {
-		return false, err
-	}
-	return true, os.Rename(tmp.Name(), path)
+	return true, fsutil.WriteFile(path, out, fsutil.Perm(path, 0o644))
 }
 
 func marshal(v any) ([]byte, error) {

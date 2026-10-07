@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"gopkg.in/yaml.v3"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -109,7 +111,7 @@ func (a *App) redactAdd(args []string) int {
 	if fi, err := os.Stat(path); err == nil && *project {
 		perm = fi.Mode().Perm()
 	}
-	tmp, err := app.Stage(path, updated, perm)
+	tmp, err := fsutil.Stage(path, updated, perm)
 	if err != nil {
 		a.Errf("jevkit redact add: %v\n", err)
 		return app.ExitFail
@@ -125,7 +127,7 @@ func (a *App) redactAdd(args []string) int {
 		a.Errf("jevkit redact add: rejected, %s left unchanged: %s\n", path, strings.ReplaceAll(app.UnwrapReason(err).Error(), tmp, path))
 		return app.ExitFail
 	}
-	if err := app.Commit(tmp, path); err != nil {
+	if err := fsutil.Commit(tmp, path); err != nil {
 		a.Errf("jevkit redact add: %v\n", err)
 		return app.ExitFail
 	}
@@ -203,7 +205,7 @@ func (a *App) redactRemove(args []string) int {
 	if fi, err := os.Stat(path); err == nil {
 		perm = fi.Mode().Perm()
 	}
-	tmp, err := app.Stage(path, updated, perm)
+	tmp, err := fsutil.Stage(path, updated, perm)
 	if err != nil {
 		return app.ExitFail
 	}
@@ -218,7 +220,7 @@ func (a *App) redactRemove(args []string) int {
 		a.Errf("jevkit redact remove: rejected: %s\n", strings.ReplaceAll(app.UnwrapReason(err).Error(), tmp, path))
 		return app.ExitFail
 	}
-	if err := app.Commit(tmp, path); err != nil {
+	if err := fsutil.Commit(tmp, path); err != nil {
 		return app.ExitFail
 	}
 	if key == "literals" {

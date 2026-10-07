@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
@@ -54,7 +56,7 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 	if err := json.Unmarshal(checksRaw, &file); err != nil {
 		return false, app.Failf("parse checks.json: %v", err)
 	}
-	checksDigest := adaptive.DigestHex(checksRaw)
+	checksDigest := textutil.SHA256Hex(checksRaw)
 	if !adaptive.HasArgvChecks(file.Checks) {
 		// Persist an empty/manual skip record once so assessors see explicit state.
 		if run.Verification != nil && run.Verification.Status == adaptive.VerificationStatusSkipped &&
@@ -174,7 +176,7 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 		st = *run.Adaptive
 	}
 	if st.Stage != adaptive.Assessing && st.Stage != adaptive.Done {
-		a.Outf("run %s: verification %s — %s\n", run.RunID, rec.Status, truncateForOut(rec.Summary, 200))
+		a.Outf("run %s: verification %s — %s\n", run.RunID, rec.Status, textutil.Ellipsis(strings.TrimSpace(rec.Summary), 200))
 		if rec.FailureSummaryPath != "" {
 			a.Outf("  failure summary: %s\n", filepath.Join(store.Dir, "artifacts", filepath.FromSlash(rec.FailureSummaryPath)))
 		}
@@ -188,14 +190,6 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 	}
 	a.Outf("run %s: verification passed for worktree %s\n", run.RunID, shortHex(rec.WorktreeIdentity))
 	return nil
-}
-
-func truncateForOut(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if n <= 0 || len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }
 
 func shortHex(s string) string {

@@ -2,11 +2,12 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/spf13/cobra"
 
@@ -460,7 +461,7 @@ workers' outcomes automatically.`,
 				if err != nil {
 					return app.Failf("read worker artifact: %v", err)
 				}
-				actual := fmt.Sprintf("%x", sha256.Sum256(artifact))
+				actual := textutil.SHA256Hex(artifact)
 				if revision != "" && revision != actual {
 					return app.Usagef("--revision does not match --file contents")
 				}
@@ -560,26 +561,26 @@ func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artif
 	}
 	if result.Outcome == "planned" {
 		if checks, ok := extras[adaptive.ArtifactChecks]; ok {
-			st.ChecksRevision = adaptive.DigestHex(checks)
+			st.ChecksRevision = textutil.SHA256Hex(checks)
 		} else if _, err := store.ReadArtifact(adaptive.ArtifactChecks); err != nil {
 			raw := emptyChecksBytes()
 			if err := store.WriteArtifact(adaptive.ArtifactChecks, raw); err != nil {
 				return app.Failf("store artifact %s: %v", adaptive.ArtifactChecks, err)
 			}
-			st.ChecksRevision = adaptive.DigestHex(raw)
+			st.ChecksRevision = textutil.SHA256Hex(raw)
 		} else if raw, err := store.ReadArtifact(adaptive.ArtifactChecks); err == nil {
-			st.ChecksRevision = adaptive.DigestHex(raw)
+			st.ChecksRevision = textutil.SHA256Hex(raw)
 		}
 		if subtasks, ok := extras[adaptive.ArtifactSubtasks]; ok {
-			st.SubtasksRevision = adaptive.DigestHex(subtasks)
+			st.SubtasksRevision = textutil.SHA256Hex(subtasks)
 		} else if _, err := store.ReadArtifact(adaptive.ArtifactSubtasks); err != nil {
 			raw := emptySubtasksBytes()
 			if err := store.WriteArtifact(adaptive.ArtifactSubtasks, raw); err != nil {
 				return app.Failf("store artifact %s: %v", adaptive.ArtifactSubtasks, err)
 			}
-			st.SubtasksRevision = adaptive.DigestHex(raw)
+			st.SubtasksRevision = textutil.SHA256Hex(raw)
 		} else if raw, err := store.ReadArtifact(adaptive.ArtifactSubtasks); err == nil {
-			st.SubtasksRevision = adaptive.DigestHex(raw)
+			st.SubtasksRevision = textutil.SHA256Hex(raw)
 		}
 		run.ApprovedPlanRevision = ""
 		run.ApprovedChecksRevision = ""

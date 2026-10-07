@@ -1,12 +1,11 @@
 package mcp
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/JoshJancula/jevkit/internal/filelock"
+	"github.com/JoshJancula/jevkit/internal/jsonl"
+
 	"github.com/JoshJancula/jevkit/internal/redact"
 )
 
@@ -44,31 +43,7 @@ func AppendAudit(stateDir string, e AuditEntry) error {
 	if e.Timestamp == "" {
 		e.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
-	line, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-
-	path := AuditPath(stateDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	l, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer l.Release()
-
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return jsonl.Append(AuditPath(stateDir), e)
 }
 
 // mergeHits tallies hits by rule id, dropping the count entirely when there

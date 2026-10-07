@@ -2,7 +2,6 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/cmd/jevkit/internal/testkit"
@@ -324,8 +325,8 @@ agents:
 	if len(f.requests) != 3 || f.requests[0].Agent.ID != "planner" || f.requests[1].Agent.ID != "implementer" || f.requests[2].Agent.ID != "assessor" {
 		t.Fatalf("requests: %+v", f.requests)
 	}
-	planRev := fmt.Sprintf("%x", sha256.Sum256([]byte("Plan the change.")))
-	diffRev := fmt.Sprintf("%x", sha256.Sum256([]byte("diff --git a/a b/a\n+new line\n")))
+	planRev := textutil.SHA256Hex([]byte("Plan the change."))
+	diffRev := textutil.SHA256Hex([]byte("diff --git a/a b/a\n+new line\n"))
 	if f.requests[1].Assignment.Revision != planRev || f.requests[1].Plan != "Plan the change." || f.requests[2].Assignment.Revision != diffRev || f.requests[2].Diff == "" {
 		t.Fatalf("revisions: plan=%+v assessment=%+v", f.requests[1], f.requests[2])
 	}

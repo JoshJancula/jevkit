@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -37,7 +39,7 @@ func (a *App) compactInitCmd() *cobra.Command {
 			return app.Failf("create policy directory: %v", err)
 		}
 		body := "# Declarative compaction policy. Hard source/binary protections always win.\nversion: 1\nrules: []\n"
-		if err := app.WriteAtomic(path, []byte(body), 0o600); err != nil {
+		if err := fsutil.WriteFile(path, []byte(body), 0o600); err != nil {
 			return app.Failf("write policy: %v", err)
 		}
 		a.Outf("created %s\n", path)
@@ -163,7 +165,7 @@ func savePolicy(path string, p *compact.Policy, project bool) error {
 	if _, err := compact.LoadPolicy(tmp, project); err != nil {
 		return err
 	}
-	return app.WriteAtomic(path, b, 0o600)
+	return fsutil.WriteFile(path, b, 0o600)
 }
 
 func (a *App) compactValidateCmd() *cobra.Command {

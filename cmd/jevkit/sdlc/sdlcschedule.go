@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
@@ -54,7 +56,7 @@ func (a *App) approvedFanoutGraph(run ledger.Run, store *ledger.Store) (adaptive
 		}
 		return adaptive.SubtaskGraph{}, "", false, err
 	}
-	digest := adaptive.DigestHex(raw)
+	digest := textutil.SHA256Hex(raw)
 	if run.RequirePlanApproval && run.ApprovedSubtasksRevision != digest {
 		return adaptive.SubtaskGraph{}, "", false, fmt.Errorf("subtasks.json digest no longer matches approval")
 	}

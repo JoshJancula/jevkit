@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -145,7 +147,7 @@ func (a *App) ensureSDLCRoster() error {
 	path := a.sdlcRosterPath()
 	if raw, err := os.ReadFile(path); err == nil {
 		if string(raw) == sdlcEmptyRoster || string(raw) == sdlcPreviousRosterStarter || string(raw) == sdlcThreeRoleRosterStarter {
-			if err := app.WriteAtomic(path, []byte(sdlcRosterStarter), 0o600); err != nil {
+			if err := fsutil.WriteFile(path, []byte(sdlcRosterStarter), 0o600); err != nil {
 				return fmt.Errorf("write roster starter: %w", err)
 			}
 		}
@@ -452,7 +454,7 @@ CLI; "sdlc doctor" checks whether it can actually run.`,
 			if err := os.MkdirAll(filepath.Dir(a.sdlcRosterPath()), 0o700); err != nil {
 				return app.Failf("%v", err)
 			}
-			if err := app.WriteAtomic(a.sdlcRosterPath(), data, 0o600); err != nil {
+			if err := fsutil.WriteFile(a.sdlcRosterPath(), data, 0o600); err != nil {
 				return app.Failf("%v", err)
 			}
 			a.Outf("added %s\nRoster: %s\nCheck eligibility: jevkit sdlc doctor --policy lean\n", id, sdlcFileURL(a.sdlcRosterPath()))

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/agents"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
@@ -266,7 +268,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 			partial.Outcome = "auth-failed"
 			return partial, nil
 		}
-		return partial, retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: %s exited: %w: %s", req.Agent.Runtime, err, truncate(msg, 500)))
+		return partial, retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: %s exited: %w: %s", req.Agent.Runtime, err, textutil.Truncate(msg, 500)))
 	}
 	raw := stdout.Bytes()
 	if resultPath != "" {
@@ -314,7 +316,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 			}
 		}
 		if req.Compact && !compactCompleted {
-			return partialUsage(), fmt.Errorf("worker: Claude /compact did not confirm completion: %s", truncate(stderr.String()+" "+stdout.String(), 500))
+			return partialUsage(), fmt.Errorf("worker: Claude /compact did not confirm completion: %s", textutil.Truncate(stderr.String()+" "+stdout.String(), 500))
 		}
 	}
 	if req.Agent.Runtime == "opencode" && req.CaptureSession {
@@ -338,7 +340,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 		if content.Len() > 0 {
 			raw = []byte(content.String())
 		} else {
-			return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: OpenCode returned no text reply; inspect saved stdout and stderr logs: %s", truncate(stderr.String(), 250)))
+			return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: OpenCode returned no text reply; inspect saved stdout and stderr logs: %s", textutil.Truncate(stderr.String(), 250)))
 		}
 	}
 	var sessionID string
@@ -976,11 +978,4 @@ func authError(s string) bool {
 		}
 	}
 	return false
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }

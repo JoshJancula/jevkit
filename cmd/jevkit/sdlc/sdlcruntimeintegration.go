@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
@@ -75,7 +77,7 @@ func (a *App) saveSDLCRuntimeIntegration(choice sdlcRuntimeIntegration) error {
 	if err != nil {
 		return err
 	}
-	return app.WriteAtomic(path, append(raw, '\n'), 0o600)
+	return fsutil.WriteFile(path, append(raw, '\n'), 0o600)
 }
 
 func (a *App) sdlcIntegrationsCmd() *cobra.Command {

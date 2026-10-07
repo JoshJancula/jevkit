@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -444,7 +446,7 @@ stages:
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return app.Failf("create workflow directory: %v", err)
 			}
-			if err := app.WriteAtomic(path, raw, 0o600); err != nil {
+			if err := fsutil.WriteFile(path, raw, 0o600); err != nil {
 				return app.Failf("write workflow: %v", err)
 			}
 			a.Outf("created stage workflow %s\nInspect: jevkit sdlc explain %s\nValidate: jevkit sdlc validate %s\nRun: jevkit sdlc run %s --task \"...\"\n", path, name, name, name)

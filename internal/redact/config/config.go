@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -601,18 +603,9 @@ func Load(o LoadOptions) (*Config, error) {
 // envBool reads a 1/true or 0/false switch from environ; ok is false when it
 // is unset or not a recognised value.
 func envBool(environ []string, name string) (v, ok bool) {
-	for i := len(environ) - 1; i >= 0; i-- {
-		k, val, found := strings.Cut(environ[i], "=")
-		if !found || k != name {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(val)) {
-		case "1", "true", "yes", "on":
-			return true, true
-		case "0", "false", "no", "off":
-			return false, true
-		}
+	val, found := textutil.LookupEnv(environ, name)
+	if !found {
 		return false, false
 	}
-	return false, false
+	return textutil.ParseBool(val)
 }

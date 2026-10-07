@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -59,14 +61,8 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 	if budget <= 0 {
 		budget = 16384
 	}
-	state := redacted.Text
-	if len(state) > budget {
-		state = state[:budget]
-	}
-	v.Excerpt = state
-	if len(v.Excerpt) > 500 {
-		v.Excerpt = v.Excerpt[:500]
-	}
+	state := textutil.Truncate(redacted.Text, budget)
+	v.Excerpt = textutil.Truncate(state, 500)
 	if strong && cfg.Injection.HeuristicHalt {
 		v.Halt = true
 		v.Reason = "strong prompt-injection marker"
