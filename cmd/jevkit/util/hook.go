@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -95,17 +97,27 @@ func (a *App) runtimeAgent(ctx context.Context, name string) (agents.Agent, stri
 	if securityCfg != nil && (securityCfg.JevScoring || securityCfg.Injection.Mode != "off") {
 		securityCfg.Asker = app.UsageOrigin(a.SecurityAsker(ctx), "hook", name)
 	}
+	rc, redactor, _ := a.Redaction(nil)
+	var neverSend *redactconfig.NeverSend
+	if rc != nil {
+		neverSend = rc.NeverSend
+	}
+	if securityCfg != nil {
+		securityCfg.Redactor = redactor
+	}
 	reg, _ := registry.Load()
 	decider := &registry.Decider{Registry: reg, StateDir: a.StateHome(), Getenv: a.Getenv}
 	switch typed := base.(type) {
 	case *agents.Claude:
 		clone := *typed
 		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.Redactor, clone.NeverSend = redactor, neverSend
 		clone.Security, clone.SecurityDecider = securityCfg, decider
 		return &clone, loadError
 	case *agents.Cursor:
 		clone := *typed
 		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.Redactor, clone.NeverSend = redactor, neverSend
 		clone.Security, clone.SecurityDecider = securityCfg, decider
 		return &clone, loadError
 	case *agents.Codex:
@@ -121,6 +133,7 @@ func (a *App) runtimeAgent(ctx context.Context, name string) (agents.Agent, stri
 	case *agents.OpenCode:
 		clone := *typed
 		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.Redactor, clone.NeverSend = redactor, neverSend
 		return &clone, loadError
 	default:
 		return base, loadError

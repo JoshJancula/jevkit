@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -53,7 +52,7 @@ type App struct {
 	// Keyring is the OS keychain backend; nil means the real one.
 	Keyring keystore.Keyring
 	// NewJev builds the client `key test` uses; nil builds the real one.
-	NewJev func(cfg jev.Config, key func() (string, error)) Asker
+	NewJev func(cfg jev.Config, key func() (string, error)) jev.Asker
 	// Breaker is the persisted circuit breaker; nil uses StateDir.
 	Breaker *breaker.Breaker
 	// Dial probes endpoint reachability for doctor; nil skips the probe.
@@ -152,30 +151,4 @@ func (a *App) Target(project bool) (string, error) {
 		return "", errors.New("no user config directory; set JEVKIT_CONFIG_DIR or use --project")
 	}
 	return a.UserPath(), nil
-}
-
-// newFlagSet makes a FlagSet that reports to stderr and never exits.
-func (a *App) NewFlagSet(name string) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
-	return fs
-}
-
-// parseFlags parses flags interleaved with positional arguments. done is true
-// when the caller should return code immediately (help or a flag error).
-func ParseFlags(fs *flag.FlagSet, args []string) (pos []string, code int, done bool) {
-	for {
-		if err := fs.Parse(args); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return nil, ExitOK, true
-			}
-			return nil, ExitUsage, true
-		}
-		args = fs.Args()
-		if len(args) == 0 {
-			return pos, ExitOK, false
-		}
-		pos = append(pos, args[0])
-		args = args[1:]
-	}
 }

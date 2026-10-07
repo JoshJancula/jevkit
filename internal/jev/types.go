@@ -2,6 +2,7 @@ package jev
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -206,6 +207,12 @@ func (q ScoreQuestion) MarshalJSON() ([]byte, error) {
 
 // Request is one SystemOne call. QuestionSetID is local routing metadata
 // (fixture lookup, decision records); it is never serialized onto the wire.
+// Asker sends one request to Jev. *Client implements it; wrappers add
+// redaction, auditing and usage recording around it.
+type Asker interface {
+	Ask(ctx context.Context, req Request) (*Response, error)
+}
+
 type Request struct {
 	QuestionSetID string `json:"-"`
 	// State is a plain string (the ergonomic default) or literal JSON text

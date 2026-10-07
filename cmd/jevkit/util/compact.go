@@ -19,7 +19,6 @@ import (
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/jev"
-	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"gopkg.in/yaml.v3"
 )
@@ -336,7 +335,7 @@ func (a *App) compactEvalCmd() *cobra.Command {
 		if len(cases) == 0 {
 			return app.Failf("corpus is empty: %s", corpusDir)
 		}
-		var asker compact.Asker
+		var asker jev.Asker
 		var policy *compact.Policy
 		var pointer string
 		if withJev {
@@ -430,7 +429,7 @@ func (a *App) compactCaptureCmd() *cobra.Command {
 		if err != nil {
 			return app.Failf("read original: %v", err)
 		}
-		r, err := redact.New(redact.Options{})
+		_, r, err := a.Redaction(nil)
 		if err != nil {
 			return app.Failf("redactor: %v", err)
 		}

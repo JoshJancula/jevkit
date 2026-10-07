@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/cmd/jevkit/internal/testkit"
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -20,7 +19,7 @@ func TestPromptCacheDecisionUsesJevAndDefaultsOff(t *testing.T) {
 	a := newApp(t)
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	fake := &testkit.FakeJev{Resp: &jev.Response{Answers: map[string]jev.Answer{"cache": jev.NoulAnswer{Noul: 0.96}}, UsageReported: true, Usage: jev.Usage{InputTokens: 9}}}
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fake }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fake }
 	id := "run-20260929T160856Z-cache123"
 	run := ledger.Run{RunID: id, Adaptive: &adaptive.State{Stage: adaptive.Implementing, MaxAssignments: 3}}
 	store := ledger.Open(a.SDLCRunsDir(), id)

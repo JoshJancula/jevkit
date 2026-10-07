@@ -7,6 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/redact/audit"
 )
@@ -31,22 +34,26 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 	if t, err := time.ParseInLocation("2006-01-02", s, now.Location()); err == nil {
 		return t, nil
 	}
-	return time.Time{}, fmt.Errorf("invalid --since %q: use a duration like 24h or 7d, a date like 2026-09-01, or an RFC 3339 time", s)
+	return time.Time{}, fmt.Errorf("invalid time %q: use a duration like 24h or 7d, a date like 2026-09-01, or an RFC 3339 time", s)
 }
 
-func (a *App) redactAudit(args []string) int {
-	fs := a.NewFlagSet("redact audit")
-	since := fs.String("since", "", "only sends since a duration (24h, 7d), date or RFC 3339 time")
-	format := fs.String("format", "text", "output format: text or json")
-	pos, code, done := app.ParseFlags(fs, args)
-	if done {
-		return code
-	}
-	if len(pos) > 0 || (*format != "text" && *format != "json") {
+func (a *App) redactAuditCmd() *cobra.Command {
+	c := &cobra.Command{Use: "audit", Short: "summarize sent-data counts (never content)"}
+	fs := c.Flags()
+	fs.String("since", "", "only sends since a duration (24h, 7d), date or RFC 3339 time")
+	fs.String("format", "text", "output format: text or json")
+	c.RunE = func(_ *cobra.Command, pos []string) error { return app.CodeErr(a.redactAudit(fs, pos)) }
+	return c
+}
+
+func (a *App) redactAudit(fs *pflag.FlagSet, pos []string) int {
+	since := flagString(fs, "since")
+	format := flagString(fs, "format")
+	if len(pos) > 0 || (format != "text" && format != "json") {
 		a.Errf("usage: jevkit redact audit [--since <when>] [--format text|json]\n")
 		return app.ExitUsage
 	}
-	from, err := parseSince(*since, a.Clock())
+	from, err := parseSince(since, a.Clock())
 	if err != nil {
 		a.Errf("jevkit redact audit: %v\n", err)
 		return app.ExitUsage
@@ -61,7 +68,7 @@ func (a *App) redactAudit(args []string) int {
 		return app.ExitFail
 	}
 	sum := audit.Summarize(recs)
-	if *format == "json" {
+	if format == "json" {
 		out := struct {
 			Path    string `json:"path"`
 			Skipped int    `json:"skipped_lines"`
@@ -103,12 +110,13 @@ func (a *App) redactAudit(args []string) int {
 	return app.ExitOK
 }
 
-func (a *App) redactLast(args []string) int {
-	fs := a.NewFlagSet("redact last")
-	pos, code, done := app.ParseFlags(fs, args)
-	if done {
-		return code
-	}
+func (a *App) redactLastCmd() *cobra.Command {
+	c := &cobra.Command{Use: "last [n]", Short: "show stored payloads (review mode only)"}
+	c.RunE = func(_ *cobra.Command, pos []string) error { return app.CodeErr(a.redactLast(pos)) }
+	return c
+}
+
+func (a *App) redactLast(pos []string) int {
 	n := 1
 	if len(pos) > 1 {
 		a.Errf("usage: jevkit redact last [n]\n")
@@ -151,4 +159,65 @@ func (a *App) redactLast(args []string) int {
 		a.Outf("=== %s %s/%s (%d bytes) ===\n%s\n", e.Time.Format(time.RFC3339), e.Agent, e.QuestionSet, len(e.Payload), e.Payload)
 	}
 	return app.ExitOK
+}
+
+func (a *App) redactPurgeCmd() *cobra.Command {
+	var auditOnly, reviewOnly, yes bool
+	var before string
+	c := &cobra.Command{
+		Use:   "purge",
+		Short: "delete audit records and stored payloads",
+		Long: "Delete the redaction audit log and the review store, or only records older than --before " +
+			"(a duration such as 30d, a date, or an RFC 3339 time). Asks for confirmation unless --yes is given.",
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			if auditOnly && reviewOnly {
+				return app.Usagef("redact purge: --audit and --review are exclusive; omit both to purge both")
+			}
+			cutoff, err := parseSince(before, a.Clock())
+			if err != nil {
+				return app.Usagef("redact purge: --before: %v", err)
+			}
+			if a.StateDir == "" {
+				return app.Failf("redact purge: no state directory; set JEVKIT_STATE_DIR")
+			}
+			what := map[bool]string{true: "all", false: "older than " + cutoff.Format(time.RFC3339)}[cutoff.IsZero()]
+			targets := map[bool]string{true: "audit records", false: "audit records and stored payloads"}[auditOnly]
+			if reviewOnly {
+				targets = "stored payloads"
+			}
+			if !yes {
+				ok, interactive, err := a.AskYesNo(fmt.Sprintf("Delete %s %s?", what, targets))
+				switch {
+				case err != nil:
+					return app.Failf("redact purge: %v", err)
+				case !interactive:
+					return app.Usagef("redact purge: not a terminal; pass --yes to delete %s %s", what, targets)
+				case !ok:
+					a.Outf("nothing deleted\n")
+					return nil
+				}
+			}
+			if !reviewOnly {
+				n, err := (&audit.Log{Path: a.AuditPath()}).Purge(cutoff)
+				if err != nil {
+					return app.Failf("redact purge: audit log: %v", err)
+				}
+				a.Outf("deleted %d audit record(s)\n", n)
+			}
+			if !auditOnly {
+				n, err := (&audit.Review{Path: a.ReviewPath(), Now: a.Now}).Purge(cutoff)
+				if err != nil {
+					return app.Failf("redact purge: review store: %v", err)
+				}
+				a.Outf("deleted %d stored payload(s)\n", n)
+			}
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&auditOnly, "audit", false, "purge only the audit log")
+	c.Flags().BoolVar(&reviewOnly, "review", false, "purge only the review store")
+	c.Flags().StringVar(&before, "before", "", "keep records from this point on: a duration back from now (30d, 12h), a date or an RFC 3339 time")
+	c.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
+	return c
 }

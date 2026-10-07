@@ -14,7 +14,6 @@ import (
 	"github.com/JoshJancula/jevkit/internal/keystore"
 	jevmcp "github.com/JoshJancula/jevkit/internal/mcp"
 	"github.com/JoshJancula/jevkit/internal/redact"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/registry"
 )
 
@@ -88,26 +87,12 @@ func (a *App) mcpServer() (*jevmcp.Server, error) {
 		return key, nil
 	}
 
-	var client jevmcp.Asker
 	keyFn := func() (string, error) { return resolve(context.Background()) }
-	if a.NewJev != nil {
-		client = a.RecordJev(a.NewJev(cfg, keyFn), cfg)
-	} else {
-		c := jev.New(cfg, keyFn)
-		c.Breaker = br
-		client = a.RecordJev(c, cfg)
-	}
-	client = app.UsageOrigin(client, "mcp", "")
+	client := app.UsageOrigin(a.GuardedJevClient(cfg, keyFn, br), "mcp", "")
 
 	loadRedactor := func() (*redact.Redactor, error) {
-		rc, err := config.Load(a.LoadOptions())
-		if err != nil {
-			return nil, err
-		}
-		if k, err := resolve(context.Background()); err == nil {
-			rc.Options.Key = k
-		}
-		return rc.Redactor()
+		_, r, err := a.Redaction(keyFn)
+		return r, err
 	}
 
 	return jevmcp.New(jevmcp.Config{

@@ -6,6 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
+	"github.com/JoshJancula/jevkit/internal/jev"
+
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
@@ -45,6 +50,10 @@ var (
 // is NOT agent-visible (telemetry only). Native Read/Grep/Glob and MCP:*
 // results may be replaced via updated_tool_output / updated_mcp_tool_output.
 type Cursor struct {
+	// Redactor and NeverSend apply the user's redaction config to
+	// compaction requests; nil uses the built-in rules.
+	Redactor  *redact.Redactor
+	NeverSend *redactconfig.NeverSend
 	// Binary is the jevkit executable name/path used in rewrites and install
 	// commands. Empty means "jevkit".
 	Binary string
@@ -55,7 +64,7 @@ type Cursor struct {
 	// ThresholdBytes overrides the compact threshold; zero uses the default.
 	ThresholdBytes int
 	// Asker is the optional jev ranked-line tier; nil is deterministic-only.
-	Asker compact.Asker
+	Asker jev.Asker
 	// StateDir is forwarded to compact shadow logging.
 	StateDir        string
 	Policy          *compact.Policy
@@ -221,6 +230,8 @@ func (c *Cursor) compactText(ctx context.Context, toolName, text string) (string
 		RawPointer:     pointer,
 		Runtime:        CursorName,
 		Policy:         c.Policy,
+		Redactor:       c.Redactor,
+		NeverSend:      c.NeverSend,
 	}
 	_, result := compact.JevCompact(ctx, toolName, text, "", 0, c.Asker, opts)
 	if !result.Compacted || c.shadow() {

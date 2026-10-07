@@ -101,7 +101,7 @@ func TestSDLCAgentEnrollWritesOnlyUserRoster(t *testing.T) {
 func TestSDLCJevSeesOnlyEligibleIDsAndRubrics(t *testing.T) {
 	a, _, fj := cliApp(t)
 	fakeSDLCReach(a)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
 agents:
@@ -154,7 +154,7 @@ roles:
 func TestSDLCUnnamedAdaptiveStartUsesTaskKindDecision(t *testing.T) {
 	a, _, fj := cliApp(t)
 	fakeSDLCReach(a)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
 agents:

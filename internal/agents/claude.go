@@ -6,6 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
+	"github.com/JoshJancula/jevkit/internal/jev"
+
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
@@ -32,13 +37,17 @@ var claudePostPassthrough = []byte("{}")
 // Non-zero exits fire PostToolUseFailure without tool_response, so this
 // adapter only replaces successful Bash output. Compaction assumes exit 0.
 type Claude struct {
+	// Redactor and NeverSend apply the user's redaction config to
+	// compaction requests; nil uses the built-in rules.
+	Redactor  *redact.Redactor
+	NeverSend *redactconfig.NeverSend
 	// Getenv reads process env; nil means os.Getenv. Gates:
 	// JEVKIT_COMPACT=1 enables compaction; JEVKIT_COMPACT_SHADOW=1 passes through.
 	Getenv func(string) string
 	// ThresholdBytes overrides the compact threshold; zero uses the default.
 	ThresholdBytes int
 	// Asker is the optional jev ranked-line tier; nil is deterministic-only.
-	Asker compact.Asker
+	Asker jev.Asker
 	// StateDir is forwarded to compact shadow logging (unused when shadow
 	// passthrough skips compaction).
 	StateDir        string
@@ -167,6 +176,8 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 		Runtime:           ClaudeName,
 		AuthoritativeExit: false,
 		Policy:            c.Policy,
+		Redactor:          c.Redactor,
+		NeverSend:         c.NeverSend,
 	}
 	_, result := compact.JevCompact(ctx, command, stdout, stderr, exitStatus, c.Asker, opts)
 	if !result.Compacted || c.shadow() {

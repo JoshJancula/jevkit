@@ -22,7 +22,7 @@ func WithUsageOrigin(ctx context.Context, origin, agent string) context.Context 
 }
 
 type usageOriginAsker struct {
-	inner         Asker
+	inner         jev.Asker
 	origin, agent string
 }
 
@@ -30,7 +30,7 @@ func (w usageOriginAsker) Ask(ctx context.Context, req jev.Request) (*jev.Respon
 	return w.inner.Ask(WithUsageOrigin(ctx, w.origin, w.agent), req)
 }
 
-func UsageOrigin(client Asker, origin, agent string) Asker {
+func UsageOrigin(client jev.Asker, origin, agent string) jev.Asker {
 	if client == nil {
 		return nil
 	}
@@ -38,7 +38,7 @@ func UsageOrigin(client Asker, origin, agent string) Asker {
 }
 
 type recordingJev struct {
-	inner    Asker
+	inner    jev.Asker
 	stateDir string
 	config   jev.Config
 }
@@ -111,6 +111,6 @@ func (r recordingJev) Ask(ctx context.Context, req jev.Request) (*jev.Response, 
 	return resp, nil
 }
 
-func (a *App) RecordJev(client Asker, cfg jev.Config) Asker {
+func (a *App) RecordJev(client jev.Asker, cfg jev.Config) jev.Asker {
 	return recordingJev{inner: client, stateDir: a.StateHome(), config: cfg}
 }

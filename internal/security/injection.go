@@ -6,10 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/internal/jev"
-	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
 	"github.com/JoshJancula/jevkit/internal/security/review"
@@ -49,7 +50,7 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 	if cfg.Injection.Scan != "all" && len(v.Hits) == 0 {
 		return v
 	}
-	r, err := redact.New(redact.Options{})
+	r, err := redactorFor(cfg)
 	if err != nil {
 		return v
 	}
@@ -57,6 +58,7 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 	if err != nil {
 		return v
 	}
+	audit.Note(ctx, req.Body, redacted.Text, redacted.Hits)
 	budget := cfg.Injection.MaxBytes
 	if budget <= 0 {
 		budget = 16384

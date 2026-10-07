@@ -19,7 +19,7 @@ func TestUsageReportSeparatesJevAndRuntimeAndLinksRun(t *testing.T) {
 	a := newApp(t)
 	id := "run-20260925T154040Z-d74628dc"
 	fake := &testkit.FakeJev{Resp: &jev.Response{Model: "jev-model", UsageReported: true, Usage: jev.Usage{InputTokens: 12, OutputTokens: 3}}}
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fake }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fake }
 	client := a.JevClient(jev.Config{Model: "jev-model"}, nil)
 	if _, err := client.Ask(app.WithUsageRun(context.Background(), id), jev.Request{QuestionSetID: "sdlc.route"}); err != nil {
 		t.Fatal(err)

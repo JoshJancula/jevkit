@@ -87,7 +87,7 @@ func TestSavedModelReachesJevClient(t *testing.T) {
 	mustRun(t, a, testkit.SecretKey+"\n", app.ExitOK, "key", "set")
 	mustRun(t, a, "", app.ExitOK, "model", "set", "jev-1.13.0")
 	var used string
-	a.NewJev = func(cfg jev.Config, key func() (string, error)) app.Asker {
+	a.NewJev = func(cfg jev.Config, key func() (string, error)) jev.Asker {
 		used = cfg.Model
 		return fj
 	}

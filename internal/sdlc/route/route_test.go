@@ -14,7 +14,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/registry"
 )
 
-// fakeAsker is an in-process Asker: no network, matching the repo's
+// fakeAsker is an in-process jev.Asker: no network, matching the repo's
 // "no real process spawned / fixture transport" testing discipline.
 type fakeAsker struct {
 	resp    *jev.Response
@@ -197,7 +197,7 @@ func TestDecideSeededSecretNeverReachesTheAsker(t *testing.T) {
 		t.Fatal("expected redaction rejection to surface as an error")
 	}
 	if asker.lastReq.Questions != nil {
-		t.Fatal("a secret that failed redaction must never reach the Asker")
+		t.Fatal("a secret that failed redaction must never reach the jev.Asker")
 	}
 }
 

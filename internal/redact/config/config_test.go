@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -613,53 +612,39 @@ func TestModeStrict(t *testing.T) {
 	_ = wantConfigErr(t, err, bad, "mode")
 }
 
-func TestGateNeverSendShortCircuits(t *testing.T) {
+func TestNeverSendMatchesBuiltinSubjects(t *testing.T) {
 	c, err := load(t, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := 0
-	send := func(_ context.Context, s string) (string, error) {
-		calls++
-		return "ok:" + s, nil
-	}
-	fail := func(context.Context, string) (string, error) {
-		t.Fatal("jev client called for a never_send subject")
-		return "", nil
-	}
 	for _, subj := range []string{"cat .env", "cat .env.local", "cd x && cat .env", "/repo/secrets/a.txt", "kubectl get secret db -o yaml"} {
-		out, pat, sent, err := c.Gate(context.Background(), subj, "password=hunter2", fail)
-		if err != nil || sent || out != "" || pat == "" {
-			t.Errorf("%q: out=%q pat=%q sent=%v err=%v", subj, out, pat, sent, err)
+		if pat, ok := c.NeverSend.Match(subj); !ok || pat == "" {
+			t.Errorf("%q: not matched", subj)
 		}
 	}
-	out, pat, sent, err := c.Gate(context.Background(), "ls -la", "password=hunter2 user@example.com", send)
-	if err != nil || !sent || pat != "" || calls != 1 {
-		t.Fatalf("normal subject: out=%q pat=%q sent=%v calls=%d err=%v", out, pat, sent, calls, err)
-	}
-	if strings.Contains(out, "hunter2") || strings.Contains(out, "user@example.com") {
-		t.Errorf("unredacted text reached send: %q", out)
+	if pat, ok := c.NeverSend.Match("ls -la"); ok {
+		t.Errorf("ls -la matched %q", pat)
 	}
 }
 
-func TestReviewAndConfirmSettings(t *testing.T) {
+func TestReviewSettings(t *testing.T) {
 	dir := t.TempDir()
 	c, err := load(t, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Review || c.Confirm || c.ReviewMax != DefaultReviewMax || c.ReviewTTL != DefaultReviewTTL {
+	if c.Review || c.ReviewMax != DefaultReviewMax || c.ReviewTTL != DefaultReviewTTL {
 		t.Errorf("defaults: %+v", c)
 	}
 	u := write(t, dir, "u/redact.yaml", "version: 1\nreview: true\nconfirm: true\nreview_max: 5\nreview_ttl: 90m\n", 0o600)
 	if c, err = load(t, u, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !c.Review || !c.Confirm || c.ReviewMax != 5 || c.ReviewTTL != 90*time.Minute {
+	if !c.Review || c.ReviewMax != 5 || c.ReviewTTL != 90*time.Minute {
 		t.Errorf("file settings: %+v", c)
 	}
 	// The environment overrides the file, both ways.
-	if c, err = load(t, u, "", "JEVKIT_REDACT_REVIEW=0", "JEVKIT_REDACT_CONFIRM=false"); err != nil || c.Review || c.Confirm {
+	if c, err = load(t, u, "", "JEVKIT_REDACT_REVIEW=0"); err != nil || c.Review {
 		t.Errorf("env off: %+v err=%v", c, err)
 	}
 	if c, err = load(t, "", "", "JEVKIT_REDACT_REVIEW=1"); err != nil || !c.Review {
@@ -680,7 +665,7 @@ func TestReviewAndConfirmSettings(t *testing.T) {
 	long := write(t, dir, "long/redact.yaml", "version: 1\nreview_ttl: 9999h\n", 0o600)
 	_, err = load(t, long, "")
 	_ = wantConfigErr(t, err, long, "review_ttl")
-	// An untrusted project file cannot switch storage on or confirm off.
+	// An untrusted project file cannot switch storage on.
 	for name, k := range map[string]string{
 		"review-true":   "review: true",
 		"confirm-false": "confirm: false",

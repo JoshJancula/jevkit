@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -145,6 +147,7 @@ func stateArg(args map[string]json.RawMessage) (string, error) {
 }
 
 func (s *Server) handleCurated(ctx context.Context, tool, setID string, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	ctx = audit.Track(ctx)
 	set, ok := s.cfg.Decider.Registry.Set(setID)
 	if !ok {
 		return nil, rpcErr(codeServer, "unknown question set: %s", setID)
@@ -181,11 +184,12 @@ func (s *Server) handleCurated(ctx context.Context, tool, setID string, req *sdk
 	if err != nil {
 		return nil, rpcErr(codeServer, "failed to apply options to %s", setID)
 	}
-	redacted, _, err := s.cfg.Redact(state)
+	redacted, hits, err := s.cfg.Redact(state)
 	if err != nil {
 		s.logf("tool=%s rejected=redaction", tool)
 		return nil, invalid(msgStateRejected)
 	}
+	audit.Note(ctx, state, redacted, hits)
 	resp, res, err := s.ask(ctx, tool, jev.Request{QuestionSetID: setID, State: redacted, Questions: questions}, setID)
 	if res != nil || err != nil {
 		return res, err
@@ -433,6 +437,7 @@ func callerID(req *sdk.CallToolRequest) string {
 }
 
 func (s *Server) handleAsk(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	ctx = audit.Track(ctx)
 	const tool = "jev_ask"
 	args, err := decodeArgs(req.Params.Arguments)
 	if err != nil {
@@ -468,6 +473,7 @@ func (s *Server) handleAsk(ctx context.Context, req *sdk.CallToolRequest) (*sdk.
 		wireQuestions[name] = q
 		hits = append(hits, qhits...)
 	}
+	audit.Note(ctx, string(args["state"]), redactedState, hits)
 	built := jev.Request{State: redactedState, Questions: wireQuestions}
 	if err := built.Validate(); err != nil {
 		return nil, invalid("%v", err)

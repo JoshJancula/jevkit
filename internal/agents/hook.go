@@ -7,6 +7,8 @@ import (
 	"io"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/JoshJancula/jevkit/internal/usage"
 )
 
@@ -52,6 +54,7 @@ const maxHookInput = 64 << 20
 // open: panics, timeouts, garbage stdin, version mismatches, and unknown
 // agents/events yield a safe passthrough body and exit 0.
 func Run(ctx context.Context, agent Agent, event Event, in io.Reader, out io.Writer, opts Options) int {
+	ctx = audit.Track(ctx)
 	start := opts.now()
 	timeout := opts.Timeout
 	if timeout <= 0 {

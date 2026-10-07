@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -305,6 +307,7 @@ func decodeCriteriaArray(raw, label string) ([]json.RawMessage, error) {
 }
 
 func (a *App) ask(ctx context.Context, kind, state, instructions string, criteria askCriteria, format string) error {
+	ctx = audit.Track(ctx)
 	cfg, ok := a.LoadConfig("ask")
 	if !ok {
 		return app.CodeErr(app.ExitFail)
@@ -316,15 +319,15 @@ func (a *App) ask(ctx context.Context, kind, state, instructions string, criteri
 	if err != nil {
 		return app.Failf("redaction failed")
 	}
-	state, err = app.RedactText(r, state)
+	state, err = app.RedactText(ctx, r, state)
 	if err != nil {
 		return app.Failf("redaction failed")
 	}
-	instructions, err = app.RedactText(r, instructions)
+	instructions, err = app.RedactText(ctx, r, instructions)
 	if err != nil {
 		return app.Failf("redaction failed")
 	}
-	redact := func(s string) (string, error) { return app.RedactText(r, s) }
+	redact := func(s string) (string, error) { return app.RedactText(ctx, r, s) }
 	q := map[string]jev.Question{}
 	switch kind {
 	case "noul":
@@ -371,6 +374,7 @@ func (a *App) ask(ctx context.Context, kind, state, instructions string, criteri
 }
 
 func (a *App) askRequest(ctx context.Context, path, modelOverride, format string) error {
+	ctx = audit.Track(ctx)
 	cfg, ok := a.LoadConfig("ask")
 	if !ok {
 		return app.CodeErr(app.ExitFail)
