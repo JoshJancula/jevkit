@@ -441,16 +441,13 @@ func commandWithPrompt(req Request, prompt string) (string, []string, error) {
 	if native && (req.Assignment.ReadOnly || a.ReadOnly) {
 		return "", nil, fmt.Errorf("worker: named agent %q owns its native permissions; Jevkit cannot enforce a read-only assignment without overriding them", a.RuntimeAgent)
 	}
+	info, ok := enrollment.RuntimeInfo(a.Runtime)
+	if !ok {
+		return "", nil, fmt.Errorf("worker: unsupported CLI runtime %q", a.Runtime)
+	}
 	bin := a.Binary
 	if bin == "" {
-		switch a.Runtime {
-		case "cursor":
-			bin = "cursor-agent"
-		case "antigravity":
-			bin = "agy"
-		default:
-			bin = a.Runtime
-		}
+		bin = info.Binary
 	}
 	builder, ok := runtimeCommands[a.Runtime]
 	if !ok {

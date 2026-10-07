@@ -384,146 +384,168 @@ func (s *State) apply(r Result) error {
 	}
 	switch s.Stage {
 	case Specializing:
-		if r.Outcome == "failed" {
-			s.Pause("specialist-failed")
-			return nil
-		}
-		if len(s.SpecialistQueue) == 0 || r.Revision != a.Revision {
-			return fmt.Errorf("adaptive: specialist result does not match exact revision")
-		}
-		idx := -1
-		for i, check := range s.SpecialistQueue {
-			if check.Role == a.Role {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			return fmt.Errorf("adaptive: specialist role %q is not queued", a.Role)
-		}
-		check := s.SpecialistQueue[idx]
-		check.AgentID, check.Binding = a.AgentID, a.Binding
-		check.Overlap = a.Binding == s.LastImplementerBinding
-		if check.Role == "research" {
-			if r.Outcome != "advice" && r.Outcome != "approved" {
-				return fmt.Errorf("adaptive: research must return advice")
-			}
-			check.Approved = true
-		} else {
-			if r.Outcome != "approved" && r.Outcome != "changes-required" {
-				return fmt.Errorf("adaptive: specialist review must approve or request changes")
-			}
-			check.Approved = r.Outcome == "approved"
-		}
-		s.SpecialistReviews = append(s.SpecialistReviews, check)
-		s.SpecialistQueue = append(append([]SpecialistCheck{}, s.SpecialistQueue[:idx]...), s.SpecialistQueue[idx+1:]...)
-		if !check.Approved {
-			s.rememberRejection(a, r)
-			s.SpecialistQueue = nil
-			s.Assignments = map[string]Assignment{} // cancel excess pending specialists
-			s.Stage = Implementing
-			return nil
-		}
-		if len(s.SpecialistQueue) == 0 && len(s.Assignments) == 0 {
-			s.Stage = s.AfterSpecialists
-			s.AfterSpecialists = ""
-		}
+		return s.applySpecializing(a, r)
 	case Planning:
-		switch r.Outcome {
-		case "answer", "no-change":
-			s.Stage, s.Outcome = Done, r.Outcome
-		case "planned":
-			if r.Revision == "" {
-				return fmt.Errorf("adaptive: plan revision required")
-			}
-			s.PlanRevision, s.Stage = r.Revision, Implementing
-		case "failed":
-			s.Stage, s.Outcome = Paused, "planner-failed"
-		default:
-			return fmt.Errorf("adaptive: invalid planning outcome %q", r.Outcome)
-		}
+		return s.applyPlanning(a, r)
 	case Implementing:
-		switch r.Outcome {
-		case "answer", "no-change":
-			if s.DiffRevision != "" {
-				s.implementationMadeNoProgress()
-				return nil
-			}
-			s.Stage, s.Outcome = Done, r.Outcome
-		case "changed":
-			if r.Revision == "" {
-				return fmt.Errorf("adaptive: new diff revision required")
-			}
-			if r.Revision == s.DiffRevision {
-				s.implementationMadeNoProgress()
-				return nil
-			}
-			s.RevisionCount++
-			if !s.TreeBudget && s.RevisionCount > s.MaxRevisions {
-				s.Pause("revision-budget-exhausted")
-				return nil
-			}
-			s.DiffRevision, s.Stage = r.Revision, Verifying
-			s.LastImplementerBinding = a.Binding
-			InvalidateOnCandidateChange(s)
-		case "failed":
-			s.Stage, s.Outcome = Paused, "implementer-failed"
-		default:
-			return fmt.Errorf("adaptive: invalid implementation outcome %q", r.Outcome)
-		}
+		return s.applyImplementing(a, r)
 	case Verifying:
 		return fmt.Errorf("adaptive: verifying is supervisor-owned; use ApplyVerificationResult")
 	case Assessing:
-		if r.Revision != a.Revision {
-			return fmt.Errorf("adaptive: assessment revision does not match assignment")
-		}
-		switch r.Outcome {
-		case "approved", "changes-required":
-			s.Assessments = append(s.Assessments, Assessment{InvocationID: r.InvocationID, AgentID: r.AgentID, Binding: a.Binding, Revision: r.Revision, Approved: r.Outcome == "approved"})
-		case "failed":
-			return nil // replacement can be routed
-		default:
-			return fmt.Errorf("adaptive: invalid assessment outcome %q", r.Outcome)
-		}
-		// A single changes-required is decisive: cancel excess pending reviewers
-		// and return to implementation (or pause when the revision budget is spent).
-		if r.Outcome == "changes-required" {
-			s.rememberRejection(a, r)
-			if !s.TreeBudget && s.RevisionCount >= s.MaxRevisions {
-				s.Pause("revision-budget-exhausted")
-			} else {
-				s.Stage = Implementing
-			}
-			s.Assignments = map[string]Assignment{}
-			return nil
-		}
-		if len(s.Assessments) >= s.Quorum {
-			approved := true
-			for _, x := range s.Assessments {
-				approved = approved && x.Approved && x.Revision == s.DiffRevision
-			}
-			if approved {
-				if !ChecksAllowCompletion(s.CheckReceipts, s.DiffRevision) {
-					// Supervisor receipts are authoritative; agent prose / Jev
-					// cannot mark a failed or missing required check as passed.
-					s.Assignments = map[string]Assignment{}
-					s.Assessments = nil
-					s.Stage = Verifying
-					s.Outcome = ""
-					s.PendingReason = "assessor quorum cannot complete without passing supervisor checks for this candidate"
-					return nil
-				}
-				s.Stage, s.Outcome = Done, "approved"
-			} else if !s.TreeBudget && s.RevisionCount >= s.MaxRevisions {
-				s.Pause("revision-budget-exhausted")
-			} else {
-				s.Stage = Implementing
-			}
-			s.Assignments = map[string]Assignment{} // cancel excess pending reviews after decision
-		}
+		return s.applyAssessing(a, r)
 	default:
 		return fmt.Errorf("adaptive: run is %s", s.Stage)
 	}
+}
+func (s *State) applySpecializing(a Assignment, r Result) error {
+	if r.Outcome == "failed" {
+		s.Pause("specialist-failed")
+		return nil
+	}
+	if len(s.SpecialistQueue) == 0 || r.Revision != a.Revision {
+		return fmt.Errorf("adaptive: specialist result does not match exact revision")
+	}
+	idx := -1
+	for i, check := range s.SpecialistQueue {
+		if check.Role == a.Role {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return fmt.Errorf("adaptive: specialist role %q is not queued", a.Role)
+	}
+	check := s.SpecialistQueue[idx]
+	check.AgentID, check.Binding = a.AgentID, a.Binding
+	check.Overlap = a.Binding == s.LastImplementerBinding
+	if check.Role == "research" {
+		if r.Outcome != "advice" && r.Outcome != "approved" {
+			return fmt.Errorf("adaptive: research must return advice")
+		}
+		check.Approved = true
+	} else {
+		if r.Outcome != "approved" && r.Outcome != "changes-required" {
+			return fmt.Errorf("adaptive: specialist review must approve or request changes")
+		}
+		check.Approved = r.Outcome == "approved"
+	}
+	s.SpecialistReviews = append(s.SpecialistReviews, check)
+	s.SpecialistQueue = append(append([]SpecialistCheck{}, s.SpecialistQueue[:idx]...), s.SpecialistQueue[idx+1:]...)
+	if !check.Approved {
+		s.rememberRejection(a, r)
+		s.SpecialistQueue = nil
+		s.Assignments = map[string]Assignment{} // cancel excess pending specialists
+		s.Stage = Implementing
+		return nil
+	}
+	if len(s.SpecialistQueue) == 0 && len(s.Assignments) == 0 {
+		s.Stage = s.AfterSpecialists
+		s.AfterSpecialists = ""
+	}
+
+	return nil
+}
+
+func (s *State) applyPlanning(a Assignment, r Result) error {
+	switch r.Outcome {
+	case "answer", "no-change":
+		s.Stage, s.Outcome = Done, r.Outcome
+	case "planned":
+		if r.Revision == "" {
+			return fmt.Errorf("adaptive: plan revision required")
+		}
+		s.PlanRevision, s.Stage = r.Revision, Implementing
+	case "failed":
+		s.Stage, s.Outcome = Paused, "planner-failed"
+	default:
+		return fmt.Errorf("adaptive: invalid planning outcome %q", r.Outcome)
+	}
+
+	return nil
+}
+
+func (s *State) applyImplementing(a Assignment, r Result) error {
+	switch r.Outcome {
+	case "answer", "no-change":
+		if s.DiffRevision != "" {
+			s.implementationMadeNoProgress()
+			return nil
+		}
+		s.Stage, s.Outcome = Done, r.Outcome
+	case "changed":
+		if r.Revision == "" {
+			return fmt.Errorf("adaptive: new diff revision required")
+		}
+		if r.Revision == s.DiffRevision {
+			s.implementationMadeNoProgress()
+			return nil
+		}
+		s.RevisionCount++
+		if !s.TreeBudget && s.RevisionCount > s.MaxRevisions {
+			s.Pause("revision-budget-exhausted")
+			return nil
+		}
+		s.DiffRevision, s.Stage = r.Revision, Verifying
+		s.LastImplementerBinding = a.Binding
+		InvalidateOnCandidateChange(s)
+	case "failed":
+		s.Stage, s.Outcome = Paused, "implementer-failed"
+	default:
+		return fmt.Errorf("adaptive: invalid implementation outcome %q", r.Outcome)
+	}
+
+	return nil
+}
+
+func (s *State) applyAssessing(a Assignment, r Result) error {
+	if r.Revision != a.Revision {
+		return fmt.Errorf("adaptive: assessment revision does not match assignment")
+	}
+	switch r.Outcome {
+	case "approved", "changes-required":
+		s.Assessments = append(s.Assessments, Assessment{InvocationID: r.InvocationID, AgentID: r.AgentID, Binding: a.Binding, Revision: r.Revision, Approved: r.Outcome == "approved"})
+	case "failed":
+		return nil // replacement can be routed
+	default:
+		return fmt.Errorf("adaptive: invalid assessment outcome %q", r.Outcome)
+	}
+	// A single changes-required is decisive: cancel excess pending reviewers
+	// and return to implementation (or pause when the revision budget is spent).
+	if r.Outcome == "changes-required" {
+		s.rememberRejection(a, r)
+		if !s.TreeBudget && s.RevisionCount >= s.MaxRevisions {
+			s.Pause("revision-budget-exhausted")
+		} else {
+			s.Stage = Implementing
+		}
+		s.Assignments = map[string]Assignment{}
+		return nil
+	}
+	if len(s.Assessments) >= s.Quorum {
+		approved := true
+		for _, x := range s.Assessments {
+			approved = approved && x.Approved && x.Revision == s.DiffRevision
+		}
+		if approved {
+			if !ChecksAllowCompletion(s.CheckReceipts, s.DiffRevision) {
+				// Supervisor receipts are authoritative; agent prose / Jev
+				// cannot mark a failed or missing required check as passed.
+				s.Assignments = map[string]Assignment{}
+				s.Assessments = nil
+				s.Stage = Verifying
+				s.Outcome = ""
+				s.PendingReason = "assessor quorum cannot complete without passing supervisor checks for this candidate"
+				return nil
+			}
+			s.Stage, s.Outcome = Done, "approved"
+		} else if !s.TreeBudget && s.RevisionCount >= s.MaxRevisions {
+			s.Pause("revision-budget-exhausted")
+		} else {
+			s.Stage = Implementing
+		}
+		s.Assignments = map[string]Assignment{} // cancel excess pending reviews after decision
+	}
+
 	return nil
 }
 

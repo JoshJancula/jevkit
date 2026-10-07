@@ -72,16 +72,8 @@ func DiscoverRuntimeAgents(runtime string, dirs ...string) []NativeAgent {
 }
 
 func parseRuntimeAgentFile(path, fallbackName string) NativeAgent {
-	raw, err := os.ReadFile(path)
+	fm, err := readFrontmatter(path)
 	if err != nil {
-		return NativeAgent{}
-	}
-	body, ok := extractFrontmatter(raw)
-	if !ok {
-		return NativeAgent{}
-	}
-	var fm frontmatter
-	if yaml.Unmarshal(body, &fm) != nil {
 		return NativeAgent{}
 	}
 	if fm.Name == "" {
@@ -150,17 +142,9 @@ func DiscoverNative(dirs ...string) []NativeAgent {
 // Any failure (missing delimiters, invalid YAML, missing name or
 // description) yields a zero-value NativeAgent carrying a Warnings entry.
 func parseAgentFile(path string) NativeAgent {
-	raw, err := os.ReadFile(path)
+	fm, err := readFrontmatter(path)
 	if err != nil {
 		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: %v", path, err)}}
-	}
-	body, ok := extractFrontmatter(raw)
-	if !ok {
-		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: missing --- frontmatter delimiters", path)}}
-	}
-	var fm frontmatter
-	if err := yaml.Unmarshal(body, &fm); err != nil {
-		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: invalid frontmatter: %v", path, err)}}
 	}
 	if fm.Name == "" || fm.Description == "" {
 		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: frontmatter needs both name and description", path)}}
@@ -184,4 +168,20 @@ func extractFrontmatter(raw []byte) (body []byte, ok bool) {
 		}
 	}
 	return nil, false
+}
+
+func readFrontmatter(path string) (frontmatter, error) {
+	var fm frontmatter
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fm, err
+	}
+	body, ok := extractFrontmatter(raw)
+	if !ok {
+		return fm, fmt.Errorf("missing --- frontmatter delimiters")
+	}
+	if err := yaml.Unmarshal(body, &fm); err != nil {
+		return fm, fmt.Errorf("invalid frontmatter: %w", err)
+	}
+	return fm, nil
 }

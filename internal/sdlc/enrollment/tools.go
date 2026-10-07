@@ -1,12 +1,12 @@
 package enrollment
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"gopkg.in/yaml.v3"
 )
@@ -73,17 +73,18 @@ func (p *ToolPolicy) Fingerprint() string {
 		return ""
 	}
 	raw, _ := json.Marshal(p)
-	digest := sha256.Sum256(raw)
-	return hex.EncodeToString(digest[:])
+	return textutil.SHA256Hex(raw)
 }
 
 // NamedAgentSupported describes actual --agent support in the worker adapter.
 func NamedAgentSupported(runtime string) bool {
-	return runtime == "claude" || runtime == "opencode" || runtime == "antigravity"
+	info, ok := RuntimeInfo(runtime)
+	return ok && info.NamedAgent
 }
 
 func ToolPolicySupported(runtime string) bool {
-	return runtime == "codex" || runtime == "claude"
+	info, ok := RuntimeInfo(runtime)
+	return ok && info.ToolPolicy
 }
 
 // ValidateTools is shared by enrollment, suggestions, and the execution

@@ -421,37 +421,13 @@ func Load(o LoadOptions) (*Config, error) {
 	cfg := &Config{Options: redact.OptionsFromEnv(o.Environ), RuleSource: map[string]string{}}
 	never := append([]string(nil), builtinNeverSend...)
 
-	type layer struct {
-		file    string
-		trusted bool
-		spec    *fileSpec
+	layers, err := loadLayers(o)
+	if err != nil {
+		return nil, err
 	}
-	var layers []layer
-	for _, l := range []struct {
-		file    string
-		trusted bool
-	}{{o.UserPath, true}, {o.ProjectPath, false}} {
-		if l.file == "" {
-			continue
-		}
-		data, missing, err := readRegular(l.file, l.trusted)
-		if err != nil {
-			return nil, err
-		}
-		if missing {
-			continue
-		}
-		spec, err := parse(l.file, data, l.trusted)
-		if err != nil {
-			return nil, err
-		}
-		if err := validate(l.file, spec); err != nil {
-			return nil, err
-		}
-		layers = append(layers, layer{l.file, l.trusted, spec})
-		cfg.Sources = append(cfg.Sources, l.file)
+	for _, layer := range layers {
+		cfg.Sources = append(cfg.Sources, layer.file)
 	}
-
 	ruleOwner := map[string]string{}
 	var globs []string
 	disable := map[string]bool{}
@@ -477,60 +453,10 @@ func Load(o LoadOptions) (*Config, error) {
 		globs = append(globs, s.EnvValues...)
 		never = append(never, s.NeverSend...)
 
-		// Everything below is only reachable from the trusted USER file: parse
-		// rejected these keys in a project file.
-		for _, id := range s.Disable {
-			disable[id] = true
+		if err := cfg.applyLayer(l.spec, o.SaltPath, disable); err != nil {
+			return nil, err
 		}
-		for _, a := range s.Allowlist {
-			pat := a.Regex
-			if a.Literal != "" {
-				pat = regexp.QuoteMeta(a.Literal)
-			}
-			if cfg.Options.Allow == nil {
-				cfg.Options.Allow = map[string][]string{}
-			}
-			ids := allowableSoft
-			if a.Rule != "" {
-				ids = []string{a.Rule}
-			}
-			for _, id := range ids {
-				cfg.Options.Allow[id] = append(cfg.Options.Allow[id], pat)
-			}
-		}
-		if t := s.Tuning; t != nil {
-			if t.EntropyThreshold != nil {
-				cfg.Options.EntropyThreshold = *t.EntropyThreshold
-			}
-			if t.MinTokenLength != nil {
-				cfg.Options.MinTokenLen = *t.MinTokenLength
-			}
-			if t.PathHandling == "keep" {
-				disable[redact.RuleHomePath] = true
-				disable[redact.RuleUserPath] = true
-			}
-		}
-		if s.Review != nil {
-			cfg.Review = *s.Review
-		}
-		if s.ReviewMax > 0 {
-			cfg.ReviewMax = s.ReviewMax
-		}
-		if s.ReviewTTL != "" {
-			cfg.ReviewTTL, _ = time.ParseDuration(s.ReviewTTL) // checked by validate
-		}
-		if s.Placeholder != "" {
-			switch s.Placeholder {
-			case "label":
-				cfg.Options.Placeholder = redact.LabelPlaceholder
-			case "stable":
-				salt, err := LoadSalt(o.SaltPath)
-				if err != nil {
-					return nil, err
-				}
-				cfg.Options.Placeholder = redact.StablePlaceholder(salt)
-			}
-		}
+
 	}
 	if cfg.ReviewMax == 0 {
 		cfg.ReviewMax = DefaultReviewMax
@@ -590,4 +516,97 @@ func envBool(environ []string, name string) (v, ok bool) {
 		return false, false
 	}
 	return textutil.ParseBool(val)
+}
+
+type layer struct {
+	file    string
+	trusted bool
+	spec    *fileSpec
+}
+
+func loadLayers(o LoadOptions) ([]layer, error) {
+	var layers []layer
+	for _, l := range []struct {
+		file    string
+		trusted bool
+	}{{o.UserPath, true}, {o.ProjectPath, false}} {
+		if l.file == "" {
+			continue
+		}
+		data, missing, err := readRegular(l.file, l.trusted)
+		if err != nil {
+			return nil, err
+		}
+		if missing {
+			continue
+		}
+		spec, err := parse(l.file, data, l.trusted)
+		if err != nil {
+			return nil, err
+		}
+		if err := validate(l.file, spec); err != nil {
+			return nil, err
+		}
+		layers = append(layers, layer{l.file, l.trusted, spec})
+	}
+
+	return layers, nil
+}
+
+func (cfg *Config) applyLayer(s *fileSpec, saltPath string, disable map[string]bool) error {
+	// Everything below is only reachable from the trusted USER file: parse
+	// rejected these keys in a project file.
+	for _, id := range s.Disable {
+		disable[id] = true
+	}
+	for _, a := range s.Allowlist {
+		pat := a.Regex
+		if a.Literal != "" {
+			pat = regexp.QuoteMeta(a.Literal)
+		}
+		if cfg.Options.Allow == nil {
+			cfg.Options.Allow = map[string][]string{}
+		}
+		ids := allowableSoft
+		if a.Rule != "" {
+			ids = []string{a.Rule}
+		}
+		for _, id := range ids {
+			cfg.Options.Allow[id] = append(cfg.Options.Allow[id], pat)
+		}
+	}
+	if t := s.Tuning; t != nil {
+		if t.EntropyThreshold != nil {
+			cfg.Options.EntropyThreshold = *t.EntropyThreshold
+		}
+		if t.MinTokenLength != nil {
+			cfg.Options.MinTokenLen = *t.MinTokenLength
+		}
+		if t.PathHandling == "keep" {
+			disable[redact.RuleHomePath] = true
+			disable[redact.RuleUserPath] = true
+		}
+	}
+	if s.Review != nil {
+		cfg.Review = *s.Review
+	}
+	if s.ReviewMax > 0 {
+		cfg.ReviewMax = s.ReviewMax
+	}
+	if s.ReviewTTL != "" {
+		cfg.ReviewTTL, _ = time.ParseDuration(s.ReviewTTL) // checked by validate
+	}
+	if s.Placeholder != "" {
+		switch s.Placeholder {
+		case "label":
+			cfg.Options.Placeholder = redact.LabelPlaceholder
+		case "stable":
+			salt, err := LoadSalt(saltPath)
+			if err != nil {
+				return err
+			}
+			cfg.Options.Placeholder = redact.StablePlaceholder(salt)
+		}
+	}
+	return nil
 }

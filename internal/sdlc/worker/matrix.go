@@ -15,7 +15,7 @@ import (
 // know how to invoke. It is the enumeration source for the capability matrix,
 // so adding a runtime to command() without adding it here is a compile-time
 // omission, not a silently stale matrix.
-var KnownRuntimes = []string{"codex", "claude", "cursor", "opencode", "antigravity"}
+var KnownRuntimes = enrollment.RuntimeNames()
 
 // RuntimeMatrix is the tested, evidence-backed capability contract for one
 // CLI runtime's invocation by CLIExecutor. Every boolean here is derived by
@@ -174,26 +174,16 @@ func permissionBypassArgument(args []string) string {
 }
 
 func sessionResumePresent(runtime string, args []string, sessionID string) bool {
-	for i, a := range args {
-		switch runtime {
-		case "codex":
-			if a == "resume" && i+1 < len(args) && args[i+1] == sessionID {
-				return true
-			}
-		case "claude", "cursor":
-			if a == "--resume" && i+1 < len(args) && args[i+1] == sessionID {
-				return true
-			}
-		case "opencode":
-			if a == "--session" && i+1 < len(args) && args[i+1] == sessionID {
-				return true
-			}
-		case "antigravity":
-			if a == "--conversation" && i+1 < len(args) && args[i+1] == sessionID {
-				return true
-			}
+	info, ok := enrollment.RuntimeInfo(runtime)
+	if !ok {
+		return false
+	}
+	for i, arg := range args {
+		if arg == info.ResumeFlag && i+1 < len(args) && args[i+1] == sessionID {
+			return true
 		}
 	}
+
 	return false
 }
 
