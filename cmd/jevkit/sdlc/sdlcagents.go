@@ -22,7 +22,14 @@ import (
 // sdlcRuntimeBinaries maps each known CLI runtime to the binary jevkit
 // invokes for it. Kept in one place so cliReach() and the capabilities
 // command never disagree about which binary a runtime name means.
-var sdlcRuntimeBinaries = map[string]string{"claude": "claude", "codex": "codex", "cursor": "cursor-agent", "opencode": "opencode", "antigravity": "agy"}
+var sdlcRuntimeBinaries = func() map[string]string {
+	out := map[string]string{}
+	for _, name := range enrollment.RuntimeNames() {
+		info, _ := enrollment.RuntimeInfo(name)
+		out[name] = info.Binary
+	}
+	return out
+}()
 
 func (a *App) sdlcPolicyPath() string {
 	return filepath.Join(a.WorkDir, ".jevkit", "sdlc", "policy.yaml")
@@ -194,11 +201,11 @@ func sdlcFileURL(path string) string {
 }
 
 func (a *App) sdlcEnrollment() (enrollment.Policy, enrollment.Roster, error) {
-	p, err := enrollment.LoadPolicy(a.sdlcPolicyPath())
+	p, err := a.policy()
 	if err != nil {
 		return p, enrollment.Roster{}, err
 	}
-	r, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	r, err := a.roster()
 	return p, r, err
 }
 
@@ -219,7 +226,7 @@ func (a *App) cliReach() enrollment.Reach {
 			reach.Runtimes[runtime] = enrollment.RuntimeCapability{Write: true, ReadOnly: runtime != "opencode"}
 		}
 	}
-	if roster, err := enrollment.LoadRoster(a.sdlcRosterPath()); err == nil {
+	if roster, err := a.roster(); err == nil {
 		for _, ag := range roster.Agents {
 			if ag.Via == enrollment.Runtime && ag.Binary != "" && (ag.Runtime == "claude" || ag.Runtime == "codex" || ag.Runtime == "cursor" || ag.Runtime == "opencode" || ag.Runtime == "antigravity") {
 				if _, err := lookPath(ag.Binary); err == nil {
@@ -251,7 +258,7 @@ The copy is separate: editing the suggestion later does not update the roster.`,
 			for _, w := range c.Warnings {
 				a.Errf("jevkit: sdlc agents discover: warning: %s\n", w)
 			}
-			roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+			roster, err := a.roster()
 			if err != nil {
 				return app.Failf("%v", err)
 			}
@@ -433,7 +440,7 @@ CLI; "sdlc doctor" checks whether it can actually run.`,
 			if ag.Rubric == "" {
 				return app.Usagef("--rubric is required; describe when this agent should be chosen")
 			}
-			roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+			roster, err := a.roster()
 			if err != nil {
 				return app.Failf("%v", err)
 			}
@@ -601,7 +608,7 @@ Use "sdlc agents c" or "sdlc agents caps" for tool configuration examples.`,
 			if err := a.ensureSDLCRoster(); err != nil {
 				return app.Failf("%v", err)
 			}
-			roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+			roster, err := a.roster()
 			if err != nil {
 				return app.Failf("%v", err)
 			}

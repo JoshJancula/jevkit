@@ -46,6 +46,7 @@ type Policy struct {
 }
 
 type Agent struct {
+	validated    string
 	ID           string            `yaml:"id" json:"id"`
 	Disabled     bool              `yaml:"disabled,omitempty" json:"disabled,omitempty"`
 	Roles        []string          `yaml:"roles" json:"roles"`
@@ -194,6 +195,9 @@ func LoadRoster(path string) (Roster, error) {
 	if err := r.Validate(); err != nil {
 		return Roster{}, fmt.Errorf("user roster %s: %w", path, err)
 	}
+	for i := range r.Agents {
+		r.Agents[i].validated = r.Agents[i].validationKey()
+	}
 	return r, nil
 }
 
@@ -266,11 +270,13 @@ func Eligible(p Policy, roster Roster, reach Reach, req Requirement) []Candidate
 	req.Isolated = req.Isolated || rule.Isolated
 	var out []Candidate
 	for _, a := range roster.Agents {
-		if a.ValidateTools() != nil {
-			continue
-		}
-		if _, err := a.ParseRuntimeArgs(req.ReadOnly || a.ReadOnly); err != nil {
-			continue
+		if a.validated == "" || a.validated != a.validationKey() || req.ReadOnly && !a.ReadOnly {
+			if a.ValidateTools() != nil {
+				continue
+			}
+			if _, err := a.ParseRuntimeArgs(req.ReadOnly || a.ReadOnly); err != nil {
+				continue
+			}
 		}
 		if !a.Ready() || req.Excluded[a.ID] || !contains(a.Roles, req.Role) || !contains(rule.Via, a.Via) {
 			continue
@@ -363,4 +369,9 @@ func Rubrics(candidates []Candidate, role ...string) map[string]string {
 		out[c.Agent.ID] = rubric
 	}
 	return out
+}
+
+func (a Agent) validationKey() string {
+	auto := a.Tools != nil && a.Tools.Auto
+	return fmt.Sprintf("%q/%q/%q/%q/%t/%t/%t/%s", a.Via, a.Runtime, a.RuntimeAgent, a.RuntimeArgs, a.ReadOnly, a.Tools != nil, auto, a.Tools.Fingerprint())
 }

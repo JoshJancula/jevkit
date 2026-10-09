@@ -532,9 +532,6 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 // policy loads the project SDLC policy. Budget, timeout and session
 // enforcement must use it so a broken policy file stops the run instead of
 // silently applying default limits.
-func (a *App) policy() (enrollment.Policy, error) {
-	return enrollment.LoadPolicy(a.sdlcPolicyPath())
-}
 
 // policyOrDefault is policy for display only, where showing default limits
 // beats showing nothing.
