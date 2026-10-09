@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	usagecmd "github.com/JoshJancula/jevkit/cmd/jevkit/usage"
@@ -339,50 +338,35 @@ const (
 	watchKeyHistoryPageNewer
 )
 
-type watchInputParser struct {
-	state byte
-	csi   []byte
-}
+type watchInputParser struct{ decoder keyDecoder }
 
 func (p *watchInputParser) feed(b byte) (watchInputEvent, bool) {
-	switch p.state {
-	case 0:
-		if b == 0x1b {
-			p.state = 1
-			return watchInputEvent{}, false
-		}
-		return watchInputEvent{key: b}, true
-	case 1:
-		p.state = 0
-		if b == '[' {
-			p.state = 2
-			p.csi = p.csi[:0]
-		}
-		return watchInputEvent{}, false
-	case 2:
-		if len(p.csi) >= 32 {
-			p.state = 0
-			return watchInputEvent{}, false
-		}
-		p.csi = append(p.csi, b)
-		if b < '@' || b > '~' {
-			return watchInputEvent{}, false
-		}
-		p.state = 0
-		seq := string(p.csi)
-		switch seq {
-		case "A":
-			return watchInputEvent{key: watchKeyHistoryOlder}, true
-		case "B":
-			return watchInputEvent{key: watchKeyHistoryNewer}, true
-		case "5~":
-			return watchInputEvent{key: watchKeyHistoryPageOlder}, true
-		case "6~":
-			return watchInputEvent{key: watchKeyHistoryPageNewer}, true
-		}
+	key, complete := p.decoder.feed(b)
+	if !complete {
 		return watchInputEvent{}, false
 	}
-	return watchInputEvent{}, false
+	switch key {
+	case sdlcKeyUp:
+		if string(p.decoder.sequence) != "A" {
+			return watchInputEvent{}, false
+		}
+		return watchInputEvent{watchKeyHistoryOlder}, true
+	case sdlcKeyDown:
+		if string(p.decoder.sequence) != "B" {
+			return watchInputEvent{}, false
+		}
+		return watchInputEvent{watchKeyHistoryNewer}, true
+	case keyPageUp:
+		return watchInputEvent{watchKeyHistoryPageOlder}, true
+	case keyPageDown:
+		return watchInputEvent{watchKeyHistoryPageNewer}, true
+	case sdlcKeyLeft, sdlcKeyRight, sdlcKeyEscape:
+		return watchInputEvent{}, false
+	}
+	if key > 255 {
+		return watchInputEvent{}, false
+	}
+	return watchInputEvent{byte(key)}, true
 }
 
 func watchTTYEnter() string {
@@ -542,20 +526,8 @@ func (m *watchModel) handleInput(b byte) (bool, error) {
 			}
 			m.paused = false
 			m.startDrive(func() error { return m.retry("auto") })
-		case 0x7f, 0x08:
-			if len(m.draft) > 0 {
-				_, size := utf8.DecodeLastRune(m.draft)
-				m.draft = m.draft[:len(m.draft)-size]
-			}
-		case 0x15: // Ctrl-U
-			m.draft = m.draft[:0]
 		default:
-			if (b >= 0x20 || b == '\t') && len(m.draft) < worker.MaxPlanFeedbackInlineBytes {
-				if b == '\t' {
-					b = ' '
-				}
-				m.draft = append(m.draft, b)
-			}
+			m.draft, _ = editLine(m.draft, int(b), worker.MaxPlanFeedbackInlineBytes)
 		}
 		m.last = ""
 		return false, nil

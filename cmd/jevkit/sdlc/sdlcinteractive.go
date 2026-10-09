@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/JoshJancula/jevkit/internal/textutil"
 
@@ -40,14 +39,6 @@ func (a *App) sdlcTTYInput() <-chan byte {
 	return a.sdlcInputBytes
 }
 
-const (
-	sdlcKeyUp = 256 + iota
-	sdlcKeyDown
-	sdlcKeyLeft
-	sdlcKeyRight
-	sdlcKeyEscape
-)
-
 func (a *App) sdlcReadKey(ctx context.Context) (int, error) {
 	input := a.sdlcTTYInput()
 	read := func(timeout time.Duration) (byte, bool, error) {
@@ -73,45 +64,29 @@ func (a *App) sdlcReadKey(ctx context.Context) (int, error) {
 			return 0, false, nil
 		}
 	}
-	b, _, err := read(0)
-	if err != nil || b != 0x1b {
-		return int(b), err
-	}
-	lead, ok, err := read(80 * time.Millisecond)
-	if err != nil {
-		return 0, err
-	}
-	if !ok {
-		return sdlcKeyEscape, nil
-	}
-	if lead != '[' && lead != 'O' {
-		a.sdlcPendingByte = lead
-		a.sdlcHasPending = true
-		return sdlcKeyEscape, nil
-	}
-	for range 16 {
-		part, ok, err := read(80 * time.Millisecond)
+	var decoder keyDecoder
+	timeout := time.Duration(0)
+	for {
+		b, ok, err := read(timeout)
 		if err != nil {
 			return 0, err
 		}
 		if !ok {
 			return sdlcKeyEscape, nil
 		}
-		switch part {
-		case 'A':
-			return sdlcKeyUp, nil
-		case 'B':
-			return sdlcKeyDown, nil
-		case 'C':
-			return sdlcKeyRight, nil
-		case 'D':
-			return sdlcKeyLeft, nil
+		key, complete := decoder.feed(b)
+		if decoder.hasPending {
+			a.sdlcPendingByte, a.sdlcHasPending = decoder.pending, true
 		}
-		if part >= '@' && part <= '~' {
-			break
+		if complete {
+			return key, nil
 		}
+		if decoder.state == 0 {
+			return 0, nil
+		}
+		timeout = 80 * time.Millisecond
 	}
-	return 0, nil
+
 }
 
 func (a *App) sdlcApprovalTarget(rootID string) (string, ledger.Run, error) {
@@ -310,18 +285,10 @@ func (a *App) sdlcEditPlanFeedback(ctx context.Context) (string, error) {
 				return clean, nil
 			}
 			a.sdlcRenderFeedbackBox(feedback, width, true, true)
-		case 0x7f, 0x08:
-			if feedback != "" {
-				_, size := utf8.DecodeLastRuneInString(feedback)
-				feedback = feedback[:len(feedback)-size]
-				a.sdlcRenderFeedbackBox(feedback, width, true, false)
-			}
 		default:
-			if key >= ' ' && key <= 255 && key != 0x7f {
-				if len(feedback) < 16*1024 {
-					feedback += string([]byte{byte(key)})
-					a.sdlcRenderFeedbackBox(feedback, width, true, false)
-				}
+			if next, changed := editLine([]byte(feedback), key, 16*1024); changed {
+				feedback = string(next)
+				a.sdlcRenderFeedbackBox(feedback, width, true, false)
 			}
 		}
 	}
