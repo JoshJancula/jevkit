@@ -122,32 +122,14 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 	if !strings.EqualFold(payload.HookEventName, "PostToolUse") {
 		return passthrough, nil
 	}
+	var pointer string
 	if c.Security != nil && c.Security.Injection.Mode != "off" {
-		body := claudeResponseText(payload.ToolResponseRaw)
-		if body != "" {
-			key, workspace := hookSession(req.Raw, ClaudeName)
-			pointer, err := StoreRawResult(c.StateDir, ClaudeName, body)
-			if err == nil {
-				input := payload.ToolInput.Command
-				if input == "" {
-					input = string(payload.ToolInputRaw)
-				}
-				if rec, halt := scanToolOutput(ctx, c.Security, c.SecurityDecider, ClaudeName, payload.ToolName, input, body, workspace, key, pointer); halt {
-					extra := map[string]any{}
-					if payload.ToolName == "Bash" {
-						if updated, e := marshalClaudeUpdatedOutput(reviewNotice(rec.ID), "", payload.ToolResponse); e == nil {
-							var fields map[string]any
-							_ = json.Unmarshal(updated, &fields)
-							maps.Copy(extra, fields)
-						}
-					}
-					if strings.HasPrefix(payload.ToolName, "mcp__") {
-						extra["hookSpecificOutput"] = map[string]any{"hookEventName": "PostToolUse", "updatedMCPToolOutput": reviewNotice(rec.ID)}
-					}
-					return Response{Body: stopBody(rec.ID, extra), Deny: true, Outcome: OutcomeHalt}, nil
-				}
-			}
+		if body := claudeResponseText(payload.ToolResponseRaw); body != "" {
+			pointer, _ = StoreRawResult(c.StateDir, ClaudeName, body)
 		}
+	}
+	if response, halt := c.scanPostTool(ctx, req, payload, pointer); halt {
+		return response, nil
 	}
 	if !c.compactEnabled() || payload.ToolName != "Bash" {
 		return passthrough, nil
@@ -159,9 +141,12 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 	command := payload.ToolInput.Command
 	stdout := payload.ToolResponse.Stdout
 	stderr := payload.ToolResponse.Stderr
-	pointer, err := StoreRawResult(c.StateDir, ClaudeName, joinToolStreams(stdout, stderr))
-	if err != nil {
-		return passthrough, nil
+	if pointer == "" {
+		var err error
+		pointer, err = StoreRawResult(c.StateDir, ClaudeName, joinToolStreams(stdout, stderr))
+		if err != nil {
+			return passthrough, nil
+		}
 	}
 	// Spike confirmed PostToolUse has no exit code; success-only path uses 0.
 	const exitStatus = 0
@@ -277,4 +262,35 @@ func (c *Claude) compactEnabled() bool {
 
 func (c *Claude) shadow() bool {
 	return compactEnvEnabled(c.getenv, "JEVKIT_COMPACT_SHADOW")
+}
+
+func (c *Claude) scanPostTool(ctx context.Context, req Request, payload claudePostPayload, pointer string) (Response, bool) {
+	if c.Security != nil && c.Security.Injection.Mode != "off" {
+		body := claudeResponseText(payload.ToolResponseRaw)
+		if body != "" {
+			key, workspace := hookSession(req.Raw, ClaudeName)
+			if pointer != "" {
+				input := payload.ToolInput.Command
+				if input == "" {
+					input = string(payload.ToolInputRaw)
+				}
+				if rec, halt := scanToolOutput(ctx, c.Security, c.SecurityDecider, ClaudeName, payload.ToolName, input, body, workspace, key, pointer); halt {
+					extra := map[string]any{}
+					if payload.ToolName == "Bash" {
+						if updated, e := marshalClaudeUpdatedOutput(reviewNotice(rec.ID), "", payload.ToolResponse); e == nil {
+							var fields map[string]any
+							_ = json.Unmarshal(updated, &fields)
+							maps.Copy(extra, fields)
+						}
+					}
+					if strings.HasPrefix(payload.ToolName, "mcp__") {
+						extra["hookSpecificOutput"] = map[string]any{"hookEventName": "PostToolUse", "updatedMCPToolOutput": reviewNotice(rec.ID)}
+					}
+					return Response{Body: stopBody(rec.ID, extra), Deny: true, Outcome: OutcomeHalt}, true
+				}
+			}
+		}
+	}
+
+	return Response{}, false
 }

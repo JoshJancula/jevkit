@@ -226,68 +226,13 @@ func PlanIntegration(s Schedule, contribs []SubtaskContribution, project Project
 		return repairOrPause(rec, now, successes, failed, nil, "failed subtask(s)")
 	}
 
-	// Stale base: contribution base must match recorded source and project head when known.
-	var stale []string
-	for _, c := range successes {
-		if s.SourceRevision != "" && c.BaseRevision != "" && c.BaseRevision != s.SourceRevision {
-			stale = append(stale, c.SubtaskID)
-			rec.Decisions = append(rec.Decisions, IntegrationDecision{
-				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != source %s", c.SubtaskID, c.BaseRevision, s.SourceRevision),
-			})
-		}
-		if project.HeadRevision != "" && c.BaseRevision != "" && project.HeadRevision != c.BaseRevision {
-			stale = append(stale, c.SubtaskID)
-			rec.Decisions = append(rec.Decisions, IntegrationDecision{
-				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != project head %s", c.SubtaskID, c.BaseRevision, project.HeadRevision),
-			})
-		}
-	}
+	stale := integrationStaleBases(&rec, s.SourceRevision, project.HeadRevision, successes, now)
 	stale = uniqueSorted(stale)
 	if len(stale) > 0 {
 		return repairOrPause(rec, now, successes, nil, stale, "stale base revision")
 	}
 
-	// Scope + overlap detection before any project write.
-	claimed := map[string]string{} // path -> subtask
-	var scopeViolations []string
-	var overlaps []string
-	var dirtyConflicts []string
-	for _, c := range successes {
-		for _, raw := range c.ChangedPaths {
-			p := cleanRel(raw)
-			if p == "" {
-				continue
-			}
-			if !pathInOwnedScopes(p, c.OwnedPaths) {
-				scopeViolations = append(scopeViolations, p)
-				rec.Decisions = append(rec.Decisions, IntegrationDecision{
-					At: now, Kind: "scope-violation", Detail: fmt.Sprintf("%s changed %s outside owned scopes", c.SubtaskID, p), Paths: []string{p},
-				})
-				continue
-			}
-			if owner, ok := claimed[p]; ok && owner != c.SubtaskID {
-				overlaps = append(overlaps, p)
-				rec.Decisions = append(rec.Decisions, IntegrationDecision{
-					At: now, Kind: "overlap", Detail: fmt.Sprintf("%s and %s both change %s", owner, c.SubtaskID, p), Paths: []string{p},
-				})
-				continue
-			}
-			claimed[p] = c.SubtaskID
-			if dirty[p] {
-				dirtyConflicts = append(dirtyConflicts, p)
-				rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "preserve-dirty", Reason: "user dirty file preserved"})
-				rec.PreservedDirty = append(rec.PreservedDirty, p)
-				rec.Decisions = append(rec.Decisions, IntegrationDecision{
-					At: now, Kind: "preserve-dirty", Detail: "refusing to overwrite pre-existing dirty file", Paths: []string{p},
-				})
-				continue
-			}
-			rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "apply"})
-		}
-		rec.PendingSubtasks = append(rec.PendingSubtasks, c.SubtaskID)
-	}
-	rec.PreservedDirty = uniqueSorted(rec.PreservedDirty)
-
+	scopeViolations, overlaps, dirtyConflicts := integrationPathPlan(&rec, successes, dirty, now)
 	if len(scopeViolations) > 0 || len(overlaps) > 0 {
 		conflictPaths := uniqueSorted(append(scopeViolations, overlaps...))
 		rec.Status = IntegrationStatusConflict
@@ -582,4 +527,68 @@ func ContributionsByID(contribs []SubtaskContribution) map[string]SubtaskContrib
 		out[c.SubtaskID] = c
 	}
 	return out
+}
+
+func integrationStaleBases(rec *IntegrationRecord, sourceRevision, headRevision string, successes []SubtaskContribution, now string) []string {
+	// Stale base: contribution base must match recorded source and project head when known.
+	var stale []string
+	for _, c := range successes {
+		if sourceRevision != "" && c.BaseRevision != "" && c.BaseRevision != sourceRevision {
+			stale = append(stale, c.SubtaskID)
+			rec.Decisions = append(rec.Decisions, IntegrationDecision{
+				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != source %s", c.SubtaskID, c.BaseRevision, sourceRevision),
+			})
+		}
+		if headRevision != "" && c.BaseRevision != "" && headRevision != c.BaseRevision {
+			stale = append(stale, c.SubtaskID)
+			rec.Decisions = append(rec.Decisions, IntegrationDecision{
+				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != project head %s", c.SubtaskID, c.BaseRevision, headRevision),
+			})
+		}
+	}
+	return stale
+}
+func integrationPathPlan(rec *IntegrationRecord, successes []SubtaskContribution, dirty map[string]bool, now string) ([]string, []string, []string) {
+	// Scope + overlap detection before any project write.
+	claimed := map[string]string{} // path -> subtask
+	var scopeViolations []string
+	var overlaps []string
+	var dirtyConflicts []string
+	for _, c := range successes {
+		for _, raw := range c.ChangedPaths {
+			p := cleanRel(raw)
+			if p == "" {
+				continue
+			}
+			if !pathInOwnedScopes(p, c.OwnedPaths) {
+				scopeViolations = append(scopeViolations, p)
+				rec.Decisions = append(rec.Decisions, IntegrationDecision{
+					At: now, Kind: "scope-violation", Detail: fmt.Sprintf("%s changed %s outside owned scopes", c.SubtaskID, p), Paths: []string{p},
+				})
+				continue
+			}
+			if owner, ok := claimed[p]; ok && owner != c.SubtaskID {
+				overlaps = append(overlaps, p)
+				rec.Decisions = append(rec.Decisions, IntegrationDecision{
+					At: now, Kind: "overlap", Detail: fmt.Sprintf("%s and %s both change %s", owner, c.SubtaskID, p), Paths: []string{p},
+				})
+				continue
+			}
+			claimed[p] = c.SubtaskID
+			if dirty[p] {
+				dirtyConflicts = append(dirtyConflicts, p)
+				rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "preserve-dirty", Reason: "user dirty file preserved"})
+				rec.PreservedDirty = append(rec.PreservedDirty, p)
+				rec.Decisions = append(rec.Decisions, IntegrationDecision{
+					At: now, Kind: "preserve-dirty", Detail: "refusing to overwrite pre-existing dirty file", Paths: []string{p},
+				})
+				continue
+			}
+			rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "apply"})
+		}
+		rec.PendingSubtasks = append(rec.PendingSubtasks, c.SubtaskID)
+	}
+	rec.PreservedDirty = uniqueSorted(rec.PreservedDirty)
+
+	return scopeViolations, overlaps, dirtyConflicts
 }
