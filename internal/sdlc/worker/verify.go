@@ -1,10 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -62,7 +65,13 @@ type VerifyResult struct {
 func CaptureWorktreeIdentity(ctx context.Context, workspace string) (string, error) {
 	snap, err := newWorkspaceSnapshot(ctx, workspace)
 	if err != nil {
-		return nogitWorktreeIdentity(workspace), nil
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && bytes.Contains(exit.Stderr, []byte("not a git repository")) {
+			return nogitWorktreeIdentity(workspace), nil
+		}
+		return "", err
 	}
 	defer snap.close()
 	return snap.capture(ctx)
