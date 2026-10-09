@@ -212,38 +212,11 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 // result (a string) while Antigravity puts an object there. A typed struct
 // field would reject the whole line and drop usage/cost for those runtimes.
 func failedUsage(runtime string, raw []byte) Reply {
+	return usageFromEvents(runtime, decodeStreamEvents(raw))
+}
+func usageFromEvents(runtime string, events []StreamEvent) Reply {
 	var reply Reply
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		var event struct {
-			Type         string          `json:"type"`
-			TotalCostUSD *float64        `json:"total_cost_usd"`
-			Result       json.RawMessage `json:"result"`
-			Part         struct {
-				Cost   *float64 `json:"cost"`
-				Tokens *struct {
-					Input  int64 `json:"input"`
-					Output int64 `json:"output"`
-					Cache  *struct {
-						Read  *int64 `json:"read"`
-						Write *int64 `json:"write"`
-					} `json:"cache"`
-				} `json:"tokens"`
-			} `json:"part"`
-			Usage *struct {
-				Input           *int64 `json:"input_tokens"`
-				Output          *int64 `json:"output_tokens"`
-				InputCamel      *int64 `json:"inputTokens"`
-				OutputCamel     *int64 `json:"outputTokens"`
-				CachedInput     *int64 `json:"cached_input_tokens"`
-				CacheRead       *int64 `json:"cache_read_input_tokens"`
-				CacheCreation   *int64 `json:"cache_creation_input_tokens"`
-				CacheReadCamel  *int64 `json:"cacheReadTokens"`
-				CacheWriteCamel *int64 `json:"cacheWriteTokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(line, &event) != nil {
-			continue
-		}
+	for _, event := range events {
 		if runtime == "opencode" && event.Type == "step_finish" && event.Part.Tokens != nil {
 			if reply.InputTokens == nil {
 				reply.InputTokens, reply.OutputTokens = new(int64), new(int64)
@@ -378,37 +351,22 @@ func firstInt64(values ...*int64) *int64 {
 }
 
 func cursorResult(raw []byte) ([]byte, string, *int64, *int64, bool) {
+	return cursorResultEvents(decodeStreamEvents(raw))
+}
+func cursorResultEvents(events []StreamEvent) ([]byte, string, *int64, *int64, bool) {
 	var content []byte
 	var sessionID string
 	var inputTokens, outputTokens *int64
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		var event struct {
-			Result    string           `json:"result"`
-			SessionID string           `json:"session_id"`
-			Usage     map[string]int64 `json:"usage"`
-		}
-		if json.Unmarshal(line, &event) != nil {
-			continue
-		}
+	for _, event := range events {
 		if event.SessionID != "" {
 			sessionID = event.SessionID
 		}
-		if event.Result != "" {
-			content = []byte(event.Result)
+		if event.ResultText() != "" {
+			content = []byte(event.ResultText())
 			inputTokens, outputTokens = nil, nil
-			for _, key := range []string{"inputTokens", "input_tokens"} {
-				if value, ok := event.Usage[key]; ok {
-					v := value
-					inputTokens = &v
-					break
-				}
-			}
-			for _, key := range []string{"outputTokens", "output_tokens"} {
-				if value, ok := event.Usage[key]; ok {
-					v := value
-					outputTokens = &v
-					break
-				}
+			if event.Usage != nil {
+				inputTokens = firstInt64(event.Usage.InputCamel, event.Usage.Input)
+				outputTokens = firstInt64(event.Usage.OutputCamel, event.Usage.Output)
 			}
 		}
 	}

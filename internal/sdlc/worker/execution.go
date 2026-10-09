@@ -2,7 +2,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -135,6 +134,7 @@ func (e *execution) extractReply() (Reply, error) {
 	resultPath, layout, toolCalls := e.resultPath, e.layout, e.toolCalls
 	partialUsage := e.partialUsage
 	var err error
+	events := decodeStreamEvents(stdout.Bytes())
 	raw := stdout.Bytes()
 	if resultPath != "" {
 		raw, err = os.ReadFile(resultPath)
@@ -146,7 +146,7 @@ func (e *execution) extractReply() (Reply, error) {
 	var cursorInput, cursorOutput *int64
 	if req.Agent.Runtime == "cursor" {
 		var found bool
-		raw, cursorSessionID, cursorInput, cursorOutput, found = cursorResult(raw)
+		raw, cursorSessionID, cursorInput, cursorOutput, found = cursorResultEvents(events)
 		if !found {
 			return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: Cursor stream ended without a final result; inspect the saved stdout and stderr logs"))
 		}
@@ -155,28 +155,15 @@ func (e *execution) extractReply() (Reply, error) {
 	var compactSessionID string
 	var compactInput, compactOutput *int64
 	if req.Agent.Runtime == "claude" && (req.Compact || req.LogDir != "" || req.LiveOutput != nil) {
-		for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
-			var event struct {
-				Type      string `json:"type"`
-				Subtype   string `json:"subtype"`
-				Result    string `json:"result"`
-				SessionID string `json:"session_id"`
-				Usage     struct {
-					InputTokens  int64 `json:"input_tokens"`
-					OutputTokens int64 `json:"output_tokens"`
-				} `json:"usage"`
-			}
-			if json.Unmarshal(line, &event) != nil {
-				continue
-			}
+		for _, event := range events {
 			if event.Type == "system" && event.Subtype == "compact_boundary" {
 				compactCompleted = true
 			}
 			if event.Type == "result" {
-				raw = []byte(event.Result)
+				raw = []byte(event.ResultText())
 				compactSessionID = event.SessionID
-				if event.Usage.InputTokens > 0 || event.Usage.OutputTokens > 0 {
-					compactInput, compactOutput = &event.Usage.InputTokens, &event.Usage.OutputTokens
+				if event.inputTokens() > 0 || event.outputTokens() > 0 {
+					compactInput, compactOutput = new(event.inputTokens()), new(event.outputTokens())
 				}
 			}
 		}
@@ -186,18 +173,7 @@ func (e *execution) extractReply() (Reply, error) {
 	}
 	if req.Agent.Runtime == "opencode" && req.CaptureSession {
 		var content strings.Builder
-		for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-			var event struct {
-				Type      string `json:"type"`
-				SessionID string `json:"sessionID"`
-				Part      struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"part"`
-			}
-			if json.Unmarshal(line, &event) != nil {
-				continue
-			}
+		for _, event := range events {
 			if event.Part.Type == "text" {
 				content.WriteString(event.Part.Text)
 			}
@@ -211,48 +187,31 @@ func (e *execution) extractReply() (Reply, error) {
 	var sessionID string
 	var inputTokens, outputTokens *int64
 	if req.Agent.Runtime == "antigravity" {
-		for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
-			var event struct {
-				Event          string `json:"event"`
-				ConversationID string `json:"conversation_id"`
-				Result         struct {
-					ConversationID string `json:"conversation_id"`
-					Status         string `json:"status"`
-					Response       string `json:"response"`
-					Usage          struct {
-						InputTokens  int64 `json:"input_tokens"`
-						OutputTokens int64 `json:"output_tokens"`
-					} `json:"usage"`
-				} `json:"result"`
-			}
-			if json.Unmarshal(line, &event) != nil {
-				continue
-			}
+		for _, event := range events {
 			if event.ConversationID != "" {
 				sessionID = event.ConversationID
 			}
 			if event.Event == "result" {
-				if event.Result.ConversationID != "" {
-					sessionID = event.Result.ConversationID
+				var result streamResult
+				if json.Unmarshal(event.Result, &result) != nil {
+					continue
 				}
-				if event.Result.Status != "SUCCESS" {
-					return partialUsage(), fmt.Errorf("worker: Antigravity result status %s", event.Result.Status)
+				if result.ConversationID != "" {
+					sessionID = result.ConversationID
 				}
-				raw = []byte(event.Result.Response)
-				inputTokens, outputTokens = &event.Result.Usage.InputTokens, &event.Result.Usage.OutputTokens
+				if result.Status != "SUCCESS" {
+					return partialUsage(), fmt.Errorf("worker: Antigravity result status %s", result.Status)
+				}
+				raw = []byte(result.Response)
+				if result.Usage != nil {
+					inputTokens, outputTokens = new(derefOrZero(result.Usage.Input)), new(derefOrZero(result.Usage.Output))
+				}
 			}
 		}
 	}
 	if req.CaptureSession {
-		var envelope struct {
-			Result    json.RawMessage `json:"result"`
-			SessionID string          `json:"session_id"`
-			Usage     struct {
-				InputTokens  int64 `json:"input_tokens"`
-				OutputTokens int64 `json:"output_tokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(stdout.Bytes(), &envelope) == nil {
+		if len(events) == 1 && json.Valid(stdout.Bytes()) {
+			envelope := events[0]
 			sessionID = envelope.SessionID
 			if len(envelope.Result) > 0 && req.Agent.Runtime == "claude" {
 				var message string
@@ -260,49 +219,26 @@ func (e *execution) extractReply() (Reply, error) {
 					raw = []byte(message)
 				}
 			}
-			if envelope.Usage.InputTokens > 0 || envelope.Usage.OutputTokens > 0 {
-				inputTokens, outputTokens = &envelope.Usage.InputTokens, &envelope.Usage.OutputTokens
+			if envelope.inputTokens() > 0 || envelope.outputTokens() > 0 {
+				inputTokens, outputTokens = new(envelope.inputTokens()), new(envelope.outputTokens())
 			}
 		}
 		if req.Agent.Runtime == "codex" {
-			for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
-				var event struct {
-					Type     string `json:"type"`
-					ThreadID string `json:"thread_id"`
-					Usage    struct {
-						InputTokens  int64 `json:"input_tokens"`
-						OutputTokens int64 `json:"output_tokens"`
-					} `json:"usage"`
-				}
-				if json.Unmarshal(line, &event) != nil {
-					continue
-				}
+			for _, event := range events {
 				if event.Type == "thread.started" {
 					sessionID = event.ThreadID
 				}
 				if event.Type == "turn.completed" {
-					inputTokens, outputTokens = &event.Usage.InputTokens, &event.Usage.OutputTokens
+					inputTokens, outputTokens = new(event.inputTokens()), new(event.outputTokens())
 				}
 			}
 		}
 		if req.Agent.Runtime == "opencode" {
-			for line := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
-				var event struct {
-					SessionID string `json:"sessionID"`
-					Part      struct {
-						Tokens struct {
-							Input  int64 `json:"input"`
-							Output int64 `json:"output"`
-						} `json:"tokens"`
-					} `json:"part"`
+			for _, event := range events {
+				if event.OpenCodeSessionID != "" {
+					sessionID = event.OpenCodeSessionID
 				}
-				if json.Unmarshal(line, &event) != nil {
-					continue
-				}
-				if event.SessionID != "" {
-					sessionID = event.SessionID
-				}
-				if event.Part.Tokens.Input > 0 || event.Part.Tokens.Output > 0 {
+				if event.Part.Tokens != nil && (event.Part.Tokens.Input > 0 || event.Part.Tokens.Output > 0) {
 					inputTokens, outputTokens = &event.Part.Tokens.Input, &event.Part.Tokens.Output
 				}
 			}
@@ -335,7 +271,7 @@ func (e *execution) extractReply() (Reply, error) {
 	}
 	reply.SessionID, reply.InputTokens, reply.OutputTokens = sessionID, inputTokens, outputTokens
 	reply.ToolCalls = toolCalls.result()
-	measured := failedUsage(req.Agent.Runtime, stdout.Bytes())
+	measured := usageFromEvents(req.Agent.Runtime, events)
 	if req.Agent.Runtime == "opencode" && measured.InputTokens != nil {
 		reply.InputTokens, reply.OutputTokens = measured.InputTokens, measured.OutputTokens
 	}
