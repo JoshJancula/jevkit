@@ -31,7 +31,7 @@ type InjectionVerdict struct {
 // review before replacing output; a failed review write must not hide content.
 func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionRequest, decider *registry.Decider) InjectionVerdict {
 	v := InjectionVerdict{Hash: review.Hash(req.Body)}
-	if cfg == nil || cfg.Injection.Mode == "off" || cfg.Injection.Mode == "" || req.Body == "" || review.Allowed(cfg.StateDir, v.Hash) {
+	if cfg == nil || cfg.Injection.Mode == "off" || cfg.Injection.Mode == "" || req.Body == "" {
 		return v
 	}
 	if len(cfg.Injection.Tools) > 0 {
@@ -43,6 +43,9 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 	var strong bool
 	v.Hits, strong = injectionHits(req.Body)
 	if cfg.Injection.Scan != "all" && len(v.Hits) == 0 {
+		return v
+	}
+	if review.Allowed(cfg.StateDir, v.Hash) {
 		return v
 	}
 	r, err := redactorFor(cfg)
@@ -64,6 +67,17 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 		v.Halt = true
 		v.Reason = "strong prompt-injection marker"
 	}
+	scoreInjection(ctx, cfg, state, decider, &v)
+	if v.Halt && cfg.Injection.Mode == "shadow" {
+		v.Shadow = true
+		v.Halt = false
+		recordShadow(cfg.StateDir, "would-halt: "+v.Reason, req.Runtime)
+	}
+	v.Reason = strings.TrimSpace(v.Reason)
+	return v
+}
+
+func scoreInjection(ctx context.Context, cfg *config.Config, state string, decider *registry.Decider, v *InjectionVerdict) {
 	if cfg.Asker != nil && decider != nil {
 		reg := decider.Registry
 		if reg == nil {
@@ -96,11 +110,4 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 			}
 		}
 	}
-	if v.Halt && cfg.Injection.Mode == "shadow" {
-		v.Shadow = true
-		v.Halt = false
-		recordShadow(cfg.StateDir, "would-halt: "+v.Reason, req.Runtime)
-	}
-	v.Reason = strings.TrimSpace(v.Reason)
-	return v
 }

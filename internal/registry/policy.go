@@ -181,8 +181,8 @@ func primary(a jev.Answer) (conf float64, chosen *string, hasChoice bool) {
 }
 
 func offeredWith(q Question, choice string, dynamic map[string]json.RawMessage) bool {
-	var m map[string]string
-	if err := json.Unmarshal(q.Criteria, &m); err != nil {
+	m, _, err := q.criteriaValues()
+	if err != nil {
 		return false
 	}
 	_, ok := m[choice]
