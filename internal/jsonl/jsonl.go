@@ -19,6 +19,12 @@ import (
 // path+".lock", so concurrent writers never interleave. The parent directory
 // is created 0700 and the file 0600.
 func Append(path string, v any) error {
+	return AppendWithLock(path, path+".lock", v)
+}
+
+// AppendWithLock uses a caller-owned lock path, allowing run ledgers to keep
+// locks outside directories that can be pruned while other processes wait.
+func AppendWithLock(path, lockPath string, v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -26,7 +32,7 @@ func Append(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	l, err := filelock.Acquire(path + ".lock")
+	l, err := filelock.Acquire(lockPath)
 	if err != nil {
 		return err
 	}

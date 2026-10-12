@@ -77,7 +77,7 @@ func (s *Store) AppendDecision(d Decision) error {
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	return jsonl.Append(filepath.Join(s.Dir, decisionsFile), d)
+	return s.appendJSONL(decisionsFile, d)
 }
 
 func (s *Store) ReadDecisions() ([]Decision, error) {

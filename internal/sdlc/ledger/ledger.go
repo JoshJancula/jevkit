@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/jsonl"
 
 	"github.com/JoshJancula/jevkit/internal/fsutil"
@@ -234,14 +236,11 @@ func (s *Store) WithRunLock(fn func() error) error {
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	// Keep locks outside the runs directory so Windows can remove a run while
-	// its lock is held, without adding entries to the run listing.
-	runsDir := filepath.Dir(s.Dir)
-	lockDir := filepath.Join(filepath.Dir(runsDir), "."+filepath.Base(runsDir)+"-locks")
-	if err := safeMkdirAll(lockDir); err != nil {
+	path, err := s.lockPath("update")
+	if err != nil {
 		return err
 	}
-	l, err := filelock.Acquire(filepath.Join(lockDir, filepath.Base(s.Dir)+".update.lock"))
+	l, err := filelock.Acquire(path)
 	if err != nil {
 		return err
 	}
@@ -275,7 +274,7 @@ func (s *Store) WriteArtifact(artifact string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomicBytes(path, data)
+	return s.writeAtomicBytes(path, data)
 }
 
 // ReadArtifact reads a previously stored artifact.
@@ -292,7 +291,7 @@ func (s *Store) WriteRun(r Run) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	if err := writeAtomicJSON(s.runPath(), r); err != nil {
+	if err := s.writeAtomicJSON(s.runPath(), r); err != nil {
 		return err
 	}
 	e := Event{At: r.UpdatedAt, RunID: r.RunID, Workflow: r.Workflow}
@@ -350,7 +349,7 @@ func (s *Store) AppendEvent(e Event) error {
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	return jsonl.Append(filepath.Join(s.Dir, eventsFile), e)
+	return s.appendJSONL(eventsFile, e)
 }
 
 func (s *Store) ReadEvents() ([]Event, error) {
@@ -390,23 +389,27 @@ func safeMkdirAll(dir string) error {
 }
 
 // writeAtomicJSON marshals v and writes it to path under an exclusive lock
-// on path+".lock", via a same-directory temp file and rename.
-func writeAtomicJSON(path string, v any) error {
+// outside the run directory, via a synced same-directory temp file and rename.
+func (s *Store) writeAtomicJSON(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	return writeAtomicBytes(path, data)
+	return s.writeAtomicBytes(path, data)
 }
 
 // writeAtomicBytes writes data to path under an exclusive lock on
 // path+".lock", via a same-directory temp file and rename.
-func writeAtomicBytes(path string, data []byte) error {
+func (s *Store) writeAtomicBytes(path string, data []byte) error {
 	if err := safeMkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	l, err := filelock.Acquire(path + ".lock")
+	lockPath, err := s.lockPath("file-" + textutil.SHA256Hex([]byte(path)))
+	if err != nil {
+		return err
+	}
+	l, err := filelock.Acquire(lockPath)
 	if err != nil {
 		return err
 	}
@@ -422,4 +425,20 @@ func readJSON(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(data, v)
+}
+
+func (s *Store) lockPath(kind string) (string, error) {
+	runsDir := filepath.Dir(s.Dir)
+	dir := filepath.Join(filepath.Dir(runsDir), "."+filepath.Base(runsDir)+"-locks")
+	if err := safeMkdirAll(dir); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, filepath.Base(s.Dir)+"."+kind+".lock"), nil
+}
+func (s *Store) appendJSONL(name string, value any) error {
+	lockPath, err := s.lockPath(name)
+	if err != nil {
+		return err
+	}
+	return jsonl.AppendWithLock(filepath.Join(s.Dir, name), lockPath, value)
 }
