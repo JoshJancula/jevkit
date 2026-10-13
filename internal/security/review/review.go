@@ -2,7 +2,6 @@ package review
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/internal/fsutil"
 
@@ -42,10 +43,7 @@ type Record struct {
 
 var validID = regexp.MustCompile(`^[a-f0-9]{24}$`)
 
-func Hash(content string) string {
-	sum := sha256.Sum256([]byte(content))
-	return hex.EncodeToString(sum[:])
-}
+func Hash(content string) string { return textutil.SHA256Hex([]byte(content)) }
 func SessionKey(runtime, sessionID, conversationID, workspace string) string {
 	if runtime == "cursor" && conversationID != "" {
 		return conversationID

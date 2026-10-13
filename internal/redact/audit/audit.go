@@ -1,6 +1,6 @@
 // Package audit is the transparency layer for what leaves the machine: an
 // append-only audit log of counts (never content), an opt-in store of the
-// exact redacted payloads of recent sends, and an optional confirm step.
+// exact redacted payloads of recent sends.
 package audit
 
 import (

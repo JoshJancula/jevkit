@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 type configStamp struct {
@@ -15,6 +16,7 @@ type configStamp struct {
 	mod       time.Time
 	mode      os.FileMode
 	statError string
+	digest    string
 }
 type configCache[T any] struct {
 	mu     sync.Mutex
@@ -30,6 +32,14 @@ func cachedConfig[T any](kind, path string, load func(string) (T, error)) (T, er
 	var stamp configStamp
 	if info, err := os.Stat(path); err == nil {
 		stamp = configStamp{size: info.Size(), mod: info.ModTime(), mode: info.Mode()}
+	} else {
+		stamp.statError = err.Error()
+	}
+	// Some shared filesystems can preserve size and timestamps across a rewrite.
+	// These files are small; checking their bytes keeps enforcement exact while
+	// still avoiding repeated YAML parsing and validation.
+	if raw, err := os.ReadFile(path); err == nil {
+		stamp.digest = textutil.SHA256Hex(raw)
 	} else {
 		stamp.statError = err.Error()
 	}

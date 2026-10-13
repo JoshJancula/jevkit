@@ -59,12 +59,10 @@ func (a *Antigravity) Name() string { return AntigravityName }
 
 func (a *Antigravity) Capabilities() Capabilities {
 	return Capabilities{
-		PreTool:        true,
-		PreToolRewrite: true,
+		PreTool: true,
 		// Antigravity's PostToolUse payload has no command or output, so the
 		// installed integration uses no post-tool hook at all.
-		PostTool:      false,
-		OutputReplace: false,
+		PostTool: false,
 	}
 }
 

@@ -96,9 +96,6 @@ func TestRuntimeCapabilityAuditMatchesAdapterClaims(t *testing.T) {
 			t.Fatalf("missing adapter or profile for %q", name)
 		}
 		caps := adapter.Capabilities()
-		if caps.OutputReplace != (profile.Replacement != agents.ReplacementNone) {
-			t.Fatalf("%s OutputReplace=%v conflicts with audited %s", name, caps.OutputReplace, profile.Replacement)
-		}
 		if profile.Telemetry && !caps.PostTool {
 			t.Fatalf("%s telemetry requires PostTool dispatch", name)
 		}

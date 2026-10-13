@@ -18,11 +18,8 @@ func TestAntigravityLookupRegistered(t *testing.T) {
 		t.Fatalf("antigravity not registered: %+v", got)
 	}
 	caps := got.Capabilities()
-	if !caps.PreTool || !caps.PreToolRewrite || caps.PostTool {
+	if !caps.PreTool || caps.PostTool {
 		t.Fatalf("unexpected caps: %+v", caps)
-	}
-	if caps.OutputReplace {
-		t.Fatalf("agy has no output replace: %+v", caps)
 	}
 }
 

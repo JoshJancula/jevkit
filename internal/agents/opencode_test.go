@@ -21,11 +21,8 @@ func TestOpenCodeLookupRegistered(t *testing.T) {
 		t.Fatalf("opencode not registered: %+v", got)
 	}
 	caps := got.Capabilities()
-	if caps.PreTool || caps.PreToolRewrite || !caps.PostTool {
+	if caps.PreTool || !caps.PostTool {
 		t.Fatalf("unexpected caps: %+v", caps)
-	}
-	if !caps.OutputReplace {
-		t.Fatalf("post-tool output replacement must be enabled: %+v", caps)
 	}
 }
 

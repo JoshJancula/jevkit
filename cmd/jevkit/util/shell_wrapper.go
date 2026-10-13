@@ -46,10 +46,6 @@ func (a *App) shellWrapperCmd() *cobra.Command {
 	return c
 }
 
-func (a *App) runShellWrapper(workspace, runtime, command string) error {
-	return a.runShellWrapperSession(workspace, runtime, command, "")
-}
-
 func (a *App) runShellWrapperSession(workspace, runtime, command, session string) error {
 	ctx := audit.Track(context.Background())
 	opts := a.SecurityLoadOptions()

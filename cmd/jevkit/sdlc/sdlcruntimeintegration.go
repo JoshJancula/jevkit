@@ -2,12 +2,12 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/internal/fsutil"
 
@@ -32,7 +32,7 @@ func (a *App) sdlcRuntimeIntegrationPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256([]byte(filepath.Clean(project)))
+	digest := textutil.SHA256Hex([]byte(filepath.Clean(project)))
 	return filepath.Join(a.StateHome(), "jevkit", "sdlc", "integrations", fmt.Sprintf("%x.json", digest[:16])), nil
 }
 
@@ -182,35 +182,6 @@ func (a *App) printSDLCIntegrationDefaults(choice sdlcRuntimeIntegration, saved 
 
 // Codex records trust against each exact hook definition for standalone runs.
 // SDLC invocations with hooks enabled bypass that trust check.
-func (a *App) codexHookReadiness(workDir string) string {
-	path := filepath.Join(workDir, ".codex", "hooks.json")
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return "not installed yet; SDLC will install hooks and bypass trust when hooks are enabled"
-	}
-	if err != nil {
-		return "could not inspect hook file"
-	}
-	if !strings.Contains(string(raw), "_runtime dispatch --protocol 1 codex") {
-		return "Jevkit hooks not installed"
-	}
-	home := a.Getenv("CODEX_HOME")
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return "installed; standalone Codex trust status unavailable (review with codex /hooks); SDLC runs with hooks enabled bypass trust"
-		}
-		home = filepath.Join(userHome, ".codex")
-	}
-	config, err := os.ReadFile(filepath.Join(home, "config.toml"))
-	if err != nil {
-		return "installed; standalone Codex trust status unavailable (review with codex /hooks); SDLC runs with hooks enabled bypass trust"
-	}
-	if !strings.Contains(string(config), `[hooks.state."`+path+`:`) {
-		return "installed; standalone Codex trust review needed (run codex /hooks); SDLC runs with hooks enabled bypass trust"
-	}
-	return "installed; standalone Codex trust records present (verify current definitions with codex /hooks); SDLC runs with hooks enabled bypass trust"
-}
 
 func (a *App) sdlcAskYesNo(ctx context.Context, prompt string) (bool, error) {
 	if a.Confirm != nil {

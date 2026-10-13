@@ -2,8 +2,6 @@ package sdlc
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -51,23 +49,5 @@ func TestPromptCacheDecisionUsesJevAndDefaultsOff(t *testing.T) {
 	a.sdlcPromptCacheDecision(context.Background(), store, run, &req)
 	if req.PromptCache == nil || *req.PromptCache || fake.Calls != before {
 		t.Fatalf("user cache setting ignored: cache=%v calls=%d", req.PromptCache, fake.Calls)
-	}
-}
-
-func TestCodexHookReadinessFindsMissingTrust(t *testing.T) {
-	a := newApp(t)
-	project, config := t.TempDir(), t.TempDir()
-	a.Environ = append(a.Environ, "CODEX_HOME="+config)
-	if err := os.MkdirAll(filepath.Join(project, ".codex"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(project, ".codex", "hooks.json"), []byte(`{"hooks":{"PreToolUse":[{"command":"jevkit _runtime dispatch --protocol 1 codex pre-tool"}]}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(config, "config.toml"), []byte("[hooks.state]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := a.codexHookReadiness(project); !strings.Contains(got, "trust review needed") {
-		t.Fatal(got)
 	}
 }

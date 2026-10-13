@@ -20,7 +20,7 @@ func TestClaudeLookupRegistered(t *testing.T) {
 		t.Fatalf("claude not registered: %+v", got)
 	}
 	caps := got.Capabilities()
-	if !caps.PostTool || !caps.OutputReplace || !caps.PreTool {
+	if !caps.PostTool || !caps.PreTool {
 		t.Fatalf("unexpected caps: %+v", caps)
 	}
 }

@@ -18,7 +18,7 @@ func TestCursorLookupRegistered(t *testing.T) {
 		t.Fatalf("cursor not registered: %+v", got)
 	}
 	caps := got.Capabilities()
-	if !caps.PreTool || !caps.PreToolRewrite || !caps.PostTool || !caps.OutputReplace {
+	if !caps.PreTool || !caps.PostTool {
 		t.Fatalf("unexpected caps: %+v", caps)
 	}
 }

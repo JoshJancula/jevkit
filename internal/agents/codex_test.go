@@ -25,11 +25,8 @@ func TestCodexLookupRegistered(t *testing.T) {
 		t.Fatalf("codex not registered: %+v", got)
 	}
 	caps := got.Capabilities()
-	if !caps.PreTool || !caps.PreToolRewrite || !caps.PostTool {
+	if !caps.PreTool || !caps.PostTool {
 		t.Fatalf("unexpected caps: %+v", caps)
-	}
-	if !caps.OutputReplace {
-		t.Fatalf("codex PostToolUse replacement must be enabled: %+v", caps)
 	}
 }
 

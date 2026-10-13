@@ -31,11 +31,6 @@ type Capabilities struct {
 	PostTool bool
 	// Stop is true when HandleStop may block or continue a stop event.
 	Stop bool
-	// OutputReplace is true when PostTool can replace model-visible output.
-	OutputReplace bool
-	// PreToolRewrite is true when PreTool can rewrite the shell command into
-	// `jevkit exec -- ...`.
-	PreToolRewrite bool
 }
 
 // Request is one stdin payload delivered to an adapter.

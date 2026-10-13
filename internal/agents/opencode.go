@@ -32,6 +32,7 @@ var opencodeEmptyPassthrough = []byte(`{}`)
 // .opencode/plugins/ that shells out to `jevkit hook opencode ...`. The Go
 // handlers below are what that plugin invokes.
 type OpenCode struct {
+	runtimeBase
 	// Redactor and NeverSend apply the user's redaction config to
 	// compaction requests; nil uses the built-in rules.
 	Redactor  *redact.Redactor
@@ -59,8 +60,7 @@ func (o *OpenCode) Name() string { return OpenCodeName }
 
 func (o *OpenCode) Capabilities() Capabilities {
 	return Capabilities{
-		PostTool:      true,
-		OutputReplace: true,
+		PostTool: true,
 	}
 }
 
@@ -124,10 +124,6 @@ func isShellTool(tool string) bool {
 		return true
 	}
 	return false
-}
-
-func (o *OpenCode) HandleStop(ctx context.Context, req Request) (Response, error) {
-	return Response{Body: o.Passthrough(EventStop)}, nil
 }
 
 func (o *OpenCode) binary() string {

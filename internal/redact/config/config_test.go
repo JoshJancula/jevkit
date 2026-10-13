@@ -636,7 +636,7 @@ func TestReviewSettings(t *testing.T) {
 	if c.Review || c.ReviewMax != DefaultReviewMax || c.ReviewTTL != DefaultReviewTTL {
 		t.Errorf("defaults: %+v", c)
 	}
-	u := write(t, dir, "u/redact.yaml", "version: 1\nreview: true\nconfirm: true\nreview_max: 5\nreview_ttl: 90m\n", 0o600)
+	u := write(t, dir, "u/redact.yaml", "version: 1\nreview: true\nreview_max: 5\nreview_ttl: 90m\n", 0o600)
 	if c, err = load(t, u, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -657,6 +657,7 @@ func TestReviewSettings(t *testing.T) {
 		"review_ttl": "version: 1\nreview_ttl: soon\n",
 		"review_max": "version: 1\nreview_max: 0\n",
 		"review":     "version: 1\nreview: yes-please\n",
+		"confirm":    "version: 1\nconfirm: true\n",
 	} {
 		f := write(t, dir, "bad-"+key+"/redact.yaml", body, 0o600)
 		_, err := load(t, f, "")

@@ -50,6 +50,7 @@ var (
 // is NOT agent-visible (telemetry only). Native Read/Grep/Glob and MCP:*
 // results may be replaced via updated_tool_output / updated_mcp_tool_output.
 type Cursor struct {
+	runtimeBase
 	// Redactor and NeverSend apply the user's redaction config to
 	// compaction requests; nil uses the built-in rules.
 	Redactor  *redact.Redactor
@@ -85,10 +86,8 @@ func (c *Cursor) Name() string { return CursorName }
 
 func (c *Cursor) Capabilities() Capabilities {
 	return Capabilities{
-		PreTool:        true,
-		PreToolRewrite: true,
-		PostTool:       true,
-		OutputReplace:  true, // native + MCP; Shell post is telemetry-only
+		PreTool:  true,
+		PostTool: true,
 	}
 }
 
@@ -192,10 +191,6 @@ func (c *Cursor) HandlePostTool(ctx context.Context, req Request) (Response, err
 		return passthrough, nil
 	}
 	return c.compactMCPResult(ctx, passthrough, payload)
-}
-
-func (c *Cursor) HandleStop(ctx context.Context, req Request) (Response, error) {
-	return Response{Body: c.Passthrough(EventStop)}, nil
 }
 
 func (c *Cursor) compactMCPResult(ctx context.Context, passthrough Response, payload cursorPostPayload) (Response, error) {

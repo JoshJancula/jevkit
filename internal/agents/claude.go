@@ -38,6 +38,7 @@ var claudePostPassthrough = []byte("{}")
 // Non-zero exits fire PostToolUseFailure without tool_response, so this
 // adapter only replaces successful Bash output. Compaction assumes exit 0.
 type Claude struct {
+	runtimeBase
 	// Redactor and NeverSend apply the user's redaction config to
 	// compaction requests; nil uses the built-in rules.
 	Redactor  *redact.Redactor
@@ -70,9 +71,8 @@ func (c *Claude) Name() string { return ClaudeName }
 
 func (c *Claude) Capabilities() Capabilities {
 	return Capabilities{
-		PreTool:       true,
-		PostTool:      true,
-		OutputReplace: true,
+		PreTool:  true,
+		PostTool: true,
 	}
 }
 
@@ -104,10 +104,6 @@ func (c *Claude) HandlePreTool(ctx context.Context, req Request) (Response, erro
 		}
 	}
 	return Response{Body: c.Passthrough(EventPreTool)}, nil
-}
-
-func (c *Claude) HandleStop(ctx context.Context, req Request) (Response, error) {
-	return Response{Body: c.Passthrough(EventStop)}, nil
 }
 
 // HandlePostTool compacts PostToolUse:Bash tool_response when jev compaction

@@ -5,16 +5,13 @@ import (
 	"strings"
 )
 
-// ApplyReport is the outcome of InstallAgent / UninstallAgent.
+// ApplyReport is the outcome of installing or uninstalling selected integration components.
 type ApplyReport struct {
 	Agent    string
 	Previews []FilePreview
 }
 
 // InstallAgent runs hook Install then MCP registration for one adapter.
-func InstallAgent(a Agent, opts InstallOptions) (ApplyReport, error) {
-	return InstallAgentComponents(a, opts, DefaultComponents())
-}
 
 // InstallAgentComponents installs only the selected, independently reversible
 // integration components.
@@ -38,9 +35,6 @@ func InstallAgentComponents(a Agent, opts InstallOptions, components Components)
 }
 
 // UninstallAgent removes MCP registration then restores hook config.
-func UninstallAgent(a Agent, opts InstallOptions) (ApplyReport, error) {
-	return UninstallAgentComponents(a, opts, DefaultComponents())
-}
 
 // UninstallAgentComponents removes only components selected by the caller.
 func UninstallAgentComponents(a Agent, opts InstallOptions, components Components) (ApplyReport, error) {

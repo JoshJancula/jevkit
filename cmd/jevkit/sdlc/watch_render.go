@@ -150,21 +150,21 @@ func ttyStyleLine(line string) string {
 		if strings.Contains(content, "working") {
 			code = app.ANSIGreen
 		}
-		return style("\x1b[2m", "┌─ ") + style(code, content[:at]) + style("\x1b[2m", content[at:])
+		return style(app.ANSIDim, "┌─ ") + style(code, content[:at]) + style(app.ANSIDim, content[at:])
 	}
 	if strings.HasPrefix(line, "└") {
-		return style("\x1b[2m", line)
+		return style(app.ANSIDim, line)
 	}
 	if after, ok := strings.CutPrefix(line, "│ "); ok {
 		content := after
 		right := ""
 		if strings.HasSuffix(content, " │") {
 			content = content[:len(content)-len(" │")]
-			right = style("\x1b[2m", " │")
+			right = style(app.ANSIDim, " │")
 		}
 		if strings.Contains(content, "\x1b[") {
 			// Detail rows arrive highlighted by watchDetailRows.
-			return style("\x1b[2m", "│ ") + content + right
+			return style(app.ANSIDim, "│ ") + content + right
 		}
 		code := ""
 		trimmed := strings.TrimSpace(content)
@@ -178,7 +178,7 @@ func ttyStyleLine(line string) string {
 		case strings.HasPrefix(content, "› "):
 			code = app.ANSICyan
 		case strings.HasPrefix(content, "Recent  "):
-			code = "\x1b[2m"
+			code = app.ANSIDim
 		case strings.HasPrefix(content, "Agent result"), strings.HasPrefix(content, "Result  "):
 			code = app.ANSIGreen
 		case strings.HasPrefix(content, "Tool result"), strings.HasPrefix(content, "Files changed"), strings.HasPrefix(content, "Files being edited"), strings.HasPrefix(content, "Edit · "), strings.HasPrefix(content, "Write · "):
@@ -187,11 +187,11 @@ func ttyStyleLine(line string) string {
 		if code != "" {
 			content = style(code, content)
 		}
-		return style("\x1b[2m", "│ ") + content + right
+		return style(app.ANSIDim, "│ ") + content + right
 	}
 	for _, label := range []string{"Task  ", "Budget  ", "Children  ", "DECISIONS", "Usage  "} {
 		if strings.HasPrefix(line, label) {
-			return style("\x1b[2m", label) + line[len(label):]
+			return style(app.ANSIDim, label) + line[len(label):]
 		}
 	}
 	if strings.HasPrefix(line, "PAUSED  ") {
@@ -217,10 +217,10 @@ func ttyStyleLine(line string) string {
 				code = app.ANSIGreen
 			}
 			if code != "" {
-				return style("\x1b[2m", line[:choiceStart]) + style(code, choice) + style("\x1b[2m", line[choiceStart+len(choice):])
+				return style(app.ANSIDim, line[:choiceStart]) + style(code, choice) + style(app.ANSIDim, line[choiceStart+len(choice):])
 			}
 		}
-		return style("\x1b[2m", line)
+		return style(app.ANSIDim, line)
 	}
 	return line
 }
