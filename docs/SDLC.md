@@ -124,6 +124,10 @@ stay under `.jevkit/sdlc/` in the workdir. Config (`JEVKIT_CONFIG_DIR` /
 
 Informational quotas pause further invocations; they never auto-delete:
 
+Storage quotas are checked before launching work. An uninterrupted drive reuses
+that scan; a new drive or resume checks again. Per-stream log tails remain
+bounded on every write, including during a long drive.
+
 | Bound | Default | Env override |
 | --- | --- | --- |
 | Total saved SDLC state | 5 GiB | `JEVKIT_SDLC_STORAGE_QUOTA_BYTES` |

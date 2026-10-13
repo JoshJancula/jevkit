@@ -45,6 +45,9 @@ Host integrations can use next and report to execute native agents.`,
 }
 
 func (a *App) sdlcDriveUntilDone(ctx context.Context, runID string) error {
+	if ctx.Value(quotaScopeKey{}) == nil {
+		ctx = context.WithValue(ctx, quotaScopeKey{}, &quotaScope{checked: map[string]bool{}})
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -205,7 +208,7 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 	if err != nil {
 		return app.Failf("%v", err)
 	}
-	if err := a.sdlcQuotaCheck(runID); err != nil {
+	if err := a.checkDriveQuota(ctx, runID); err != nil {
 		return a.sdlcFailAssignment(runID, *assignment, err)
 	}
 	var agent *enrollment.Agent
@@ -244,109 +247,8 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 		}
 		req.LiveOutput = live
 	}
-	if agent.Via == enrollment.Runtime {
-		strategy, sessionID, err := a.chooseSession(ctx, store, run, *assignment, policy.SessionStrategy)
-		if err != nil {
-			return a.pauseSessionRecovery(runID, *assignment, err)
-		}
-		if strategy == "compact" && agent.Runtime == "codex" {
-			if err := worker.CompactCodex(ctx, agent.Binary, a.WorkDir, sessionID); err != nil {
-				_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "failed", Outcome: err.Error(), Next: "pause run"})
-				return a.sdlcFailAssignment(runID, *assignment, err)
-			}
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "completed", Next: "resume compacted session"})
-		}
-		if strategy == "fresh" && len(run.Sessions) > 0 {
-			req.Task += "\n\nContext recovered from saved run artifacts. This is a new conversation; the original agent conversation is unavailable here."
-		}
-		req.SessionID, req.CaptureSession = sessionID, true
-		req.Compact = strategy == "compact" && agent.Runtime == "claude"
-	}
-	if assignment.Role == "planner" && run.PlanFeedback != "" {
-		previous, err := store.ReadArtifact("plan.md")
-		if err != nil {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read previous plan: %w", err))
-		}
-		req.Plan = string(previous)
-		feedback := worker.BoundText(run.PlanFeedback, worker.MaxPlanFeedbackInlineBytes)
-		req.Task += "\n\nHuman feedback on the previous plan: " + feedback + "\nRevise the plan to address this feedback before implementation."
-	}
-	if run.OperatorGuidance != "" {
-		req.Task += "\n\nOperator guidance (from the human running this SDLC after it paused; follow it): " + worker.BoundText(run.OperatorGuidance, worker.MaxPlanFeedbackInlineBytes)
-	}
-	if assignment.Role == "implementer" {
-		if note := sdlcRepairContext(store, *run.Adaptive); note != "" {
-			req.Task += "\n\n" + note
-		}
-		if note := sdlcVerificationFailureNote(store, run); note != "" {
-			req.Task += "\n\n" + note
-		}
-		if run.ReviewRecovery != nil && run.ReviewRecovery.Applied && run.ReviewRecovery.Outcome == "changes-required" && run.ReviewRecovery.Revision == run.Adaptive.DiffRevision {
-			assessmentPath := store.Dir + "/artifacts/last-assessment.md"
-			summary := worker.BoundVerificationSummary(run.ReviewRecovery.Content, assessmentPath, worker.MaxVerificationSummaryBytes)
-			req.Task += "\n\nLast assessment (" + run.ReviewRecovery.Invocation + "):\n" + summary
-			if len(run.ReviewRecovery.Paths) > 0 {
-				req.Task += "\nPaths observed changing during assessment (editor unknown):\n" + strings.Join(run.ReviewRecovery.Paths, "\n")
-			}
-		}
-		if advice, err := store.ReadArtifact("research-advice.md"); err == nil {
-			req.Task += "\n\nResearch advice:\n" + worker.BoundText(string(advice), worker.MaxResearchAdviceInlineBytes)
-			if len(advice) > worker.MaxResearchAdviceInlineBytes {
-				req.Task += "\nFull research advice saved locally: " + store.Dir + "/artifacts/research-advice.md"
-			}
-		}
-	}
-	if assignment.Role != "planner" {
-		plan, err := store.ReadArtifact("plan.md")
-		if assignment.Role == "implementer" && run.RequirePlanApproval {
-			if err != nil || !planApprovalComplete(run) || textutil.SHA256Hex(plan) != run.ApprovedPlanRevision {
-				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
-			}
-			checks, cerr := store.ReadArtifact(adaptive.ArtifactChecks)
-			subtasks, serr := store.ReadArtifact(adaptive.ArtifactSubtasks)
-			if cerr != nil || serr != nil ||
-				textutil.SHA256Hex(checks) != run.ApprovedChecksRevision ||
-				textutil.SHA256Hex(subtasks) != run.ApprovedSubtasksRevision {
-				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
-			}
-		}
-		if assignment.Role == "implementer" {
-			checks, _ := store.ReadArtifact(adaptive.ArtifactChecks)
-			var parsed adaptive.ChecksFile
-			_ = json.Unmarshal(checks, &parsed)
-			if argvChecksNeedAuthorization(parsed.Checks, run.AuthorizedChecksRevision, textutil.SHA256Hex(checks)) {
-				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("planner-proposed commands are not authorized for this run"))
-			}
-		}
-		if err != nil && assignment.Role == "assessor" {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read plan: %w", err))
-		}
-		if err == nil {
-			req.Plan = string(plan)
-		}
-	}
-	if assignment.Role == "assessor" || assignment.Role == "qa" || assignment.Role == "security" || assignment.Role == "code-review" {
-		if assignment.Role == "assessor" && run.ReviewRecovery != nil && run.ReviewRecovery.Applied && len(run.ReviewRecovery.Paths) > 0 {
-			req.Task += "\n\nWorkspace paths observed changing during the previous assessment (editor unknown). Inspect the current workspace before approving:\n" + strings.Join(run.ReviewRecovery.Paths, "\n")
-		}
-		if run.Adaptive != nil && len(run.Adaptive.CheckReceipts) > 0 {
-			req.Task += "\n\n" + adaptive.FormatReceiptsForAssessor(run.Adaptive.CheckReceipts, run.Adaptive.DiffRevision)
-		} else if run.Verification != nil && len(run.Verification.Receipts) > 0 {
-			rev := ""
-			if run.Adaptive != nil {
-				rev = run.Adaptive.DiffRevision
-			}
-			req.Task += "\n\n" + adaptive.FormatReceiptsForAssessor(run.Verification.Receipts, rev)
-		}
-		diff, err := store.ReadArtifact("patch.diff")
-		if err != nil {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read diff: %w", err))
-		}
-		if err := validateReviewArtifact(diff); err != nil {
-			return a.sdlcPauseUnsafeReview(runID, *assignment, err)
-		}
-		req.Diff = string(diff)
-		req.DiffPath = store.Dir + "/artifacts/patch.diff"
+	if err := a.prepareAssignment(ctx, store, run, assignment, agent, policy, &req); err != nil {
+		return err
 	}
 	a.sdlcPromptCacheDecision(ctx, store, run, &req)
 	executor := a.SdlcExecutor
@@ -393,80 +295,8 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 		a.Outf("  %s invocation failed: %v; checking other %s agents\n", agent.ID, execErr, assignment.Role)
 		return a.sdlcRecordResult(runID, adaptive.Result{InvocationID: assignment.InvocationID, AgentID: assignment.AgentID, Outcome: "invocation-failed", Revision: assignment.Revision, Reason: execErr.Error()}, "", nil)
 	}
-	if req.Compact {
-		if !reply.CompactCompleted {
-			err := fmt.Errorf("claude /compact did not confirm completion")
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: err.Error(), Next: "pause run"})
-			return a.sdlcFailAssignment(runID, *assignment, err)
-		}
-		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Invocation: assignment.InvocationID, Runtime: "claude", Choice: "completed", Next: "continue agent work"})
-	}
-	if reply.ReportedOutcome != "" && reply.ReportedOutcome != reply.Outcome {
-		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "reply-normalization", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Runtime: agent.Runtime, Trigger: reply.ReportedOutcome, Choice: reply.Outcome, Detail: "accepted an unambiguous role-prefixed outcome", Next: "apply agent result"})
-	}
-	if assignment.Role == "assessor" && len(reply.WorkspaceDrift) > 0 {
-		if err := a.saveReviewRecovery(store, *assignment, agent.Model, reply); err != nil {
-			return a.sdlcFailAssignment(runID, *assignment, err)
-		}
-	}
-	if err := a.saveInvocationUsage(store, *assignment, agent.Model, reply); err != nil {
-		return a.sdlcFailAssignment(runID, *assignment, err)
-	}
-	if assignment.Role == "assessor" && len(reply.WorkspaceDrift) > 0 {
-		return a.finishReviewRecovery(runID, *assignment, reply)
-	}
-	result := adaptive.Result{InvocationID: assignment.InvocationID, AgentID: assignment.AgentID, Outcome: reply.Outcome, CostUSD: reply.CostUSD, Focus: reply.Focus, Reason: reply.Reason}
-	artifactName := ""
-	var artifact []byte
-	var extraArtifacts map[string][]byte
-	if reply.Outcome == "planned" || reply.Outcome == "changed" {
-		artifact = []byte(reply.Content)
-		if len(artifact) == 0 {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("empty %s artifact", reply.Outcome))
-		}
-		if reply.Outcome == "changed" && run.Adaptive.DiffRevision != "" {
-			if prior, err := store.ReadArtifact("patch.diff"); err == nil && len(prior) > 0 {
-				const maxCumulativeReport = 256 * 1024
-				if len(prior)+len(artifact) <= maxCumulativeReport {
-					artifact = append(append(prior, []byte("\n\nNext implementation invocation "+assignment.InvocationID+":\n")...), artifact...)
-				} else {
-					archive := "prior-patch-" + run.Adaptive.DiffRevision + ".diff"
-					if err := store.WriteArtifact(archive, prior); err != nil {
-						return a.sdlcFailAssignment(runID, *assignment, err)
-					}
-					artifact = append([]byte("Previous change report: "+store.Dir+"/artifacts/"+archive+"\nPrevious revision: "+run.Adaptive.DiffRevision+"\n\n"), artifact...)
-				}
-			}
-		}
-		result.Revision = textutil.SHA256Hex(artifact)
-		if reply.Outcome == "planned" {
-			artifactName = adaptive.ArtifactPlan
-			planned, err := preparePlannedArtifacts(reply, run.Adaptive.MaxConcurrent, remainingAssignmentBudget(run))
-			if err != nil {
-				return a.sdlcFailAssignment(runID, *assignment, err)
-			}
-			extraArtifacts = planned
-		} else {
-			artifactName = "patch.diff"
-		}
-	} else if assignment.Role == "assessor" || assignment.Role == "research" || assignment.Role == "qa" || assignment.Role == "security" || assignment.Role == "code-review" {
-		result.Revision = assignment.Revision
-	}
-	if artifactName == "" && reply.Content != "" {
-		artifactName = "responses/" + assignment.InvocationID + ".txt"
-		if assignment.Role == "research" && reply.Outcome == "advice" {
-			artifactName = "research-advice.md"
-		}
-		if (assignment.Role == "assessor" || assignment.Role == "qa" || assignment.Role == "security" || assignment.Role == "code-review") &&
-			(reply.Outcome == "changes-required" || reply.Outcome == "approved") {
-			_ = store.WriteArtifact("last-assessment.md", []byte(reply.Content))
-		}
-		artifact = []byte(reply.Content)
-	}
-	if err := a.sdlcRecordResultExtras(runID, result, artifactName, artifact, extraArtifacts); err != nil {
-		return a.sdlcFailAssignment(runID, *assignment, err)
-	}
-	return nil
+	return a.finishAssignment(store, run, assignment, agent, req, reply)
+
 }
 
 // Read the accepted rejection from durable state, never last-assessment.md:
@@ -580,4 +410,196 @@ func (a *App) sdlcFailAssignment(runID string, assignment adaptive.Assignment, c
 		return err
 	}
 	return app.Failf("run %s paused: %v; fix the invocation error, then use jevkit sdlc resume %s --retry-failed", runID, cause, runID)
+}
+
+func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run ledger.Run, assignment *adaptive.Assignment, agent *enrollment.Agent, policy enrollment.Policy, req *worker.Request) error {
+	runID := run.RunID
+	if agent.Via == enrollment.Runtime {
+		strategy, sessionID, err := a.chooseSession(ctx, store, run, *assignment, policy.SessionStrategy)
+		if err != nil {
+			return a.pauseSessionRecovery(runID, *assignment, err)
+		}
+		if strategy == "compact" && agent.Runtime == "codex" {
+			if err := worker.CompactCodex(ctx, agent.Binary, a.WorkDir, sessionID); err != nil {
+				_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "failed", Outcome: err.Error(), Next: "pause run"})
+				return a.sdlcFailAssignment(runID, *assignment, err)
+			}
+			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "completed", Next: "resume compacted session"})
+		}
+		if strategy == "fresh" && len(run.Sessions) > 0 {
+			req.Task += "\n\nContext recovered from saved run artifacts. This is a new conversation; the original agent conversation is unavailable here."
+		}
+		req.SessionID, req.CaptureSession = sessionID, true
+		req.Compact = strategy == "compact" && agent.Runtime == "claude"
+	}
+	if assignment.Role == "planner" && run.PlanFeedback != "" {
+		previous, err := store.ReadArtifact("plan.md")
+		if err != nil {
+			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read previous plan: %w", err))
+		}
+		req.Plan = string(previous)
+		feedback := worker.BoundText(run.PlanFeedback, worker.MaxPlanFeedbackInlineBytes)
+		req.Task += "\n\nHuman feedback on the previous plan: " + feedback + "\nRevise the plan to address this feedback before implementation."
+	}
+	if run.OperatorGuidance != "" {
+		req.Task += "\n\nOperator guidance (from the human running this SDLC after it paused; follow it): " + worker.BoundText(run.OperatorGuidance, worker.MaxPlanFeedbackInlineBytes)
+	}
+	if assignment.Role == "implementer" {
+		if note := sdlcRepairContext(store, *run.Adaptive); note != "" {
+			req.Task += "\n\n" + note
+		}
+		if note := sdlcVerificationFailureNote(store, run); note != "" {
+			req.Task += "\n\n" + note
+		}
+		if run.ReviewRecovery != nil && run.ReviewRecovery.Applied && run.ReviewRecovery.Outcome == "changes-required" && run.ReviewRecovery.Revision == run.Adaptive.DiffRevision {
+			assessmentPath := store.Dir + "/artifacts/last-assessment.md"
+			summary := worker.BoundVerificationSummary(run.ReviewRecovery.Content, assessmentPath, worker.MaxVerificationSummaryBytes)
+			req.Task += "\n\nLast assessment (" + run.ReviewRecovery.Invocation + "):\n" + summary
+			if len(run.ReviewRecovery.Paths) > 0 {
+				req.Task += "\nPaths observed changing during assessment (editor unknown):\n" + strings.Join(run.ReviewRecovery.Paths, "\n")
+			}
+		}
+		if advice, err := store.ReadArtifact("research-advice.md"); err == nil {
+			req.Task += "\n\nResearch advice:\n" + worker.BoundText(string(advice), worker.MaxResearchAdviceInlineBytes)
+			if len(advice) > worker.MaxResearchAdviceInlineBytes {
+				req.Task += "\nFull research advice saved locally: " + store.Dir + "/artifacts/research-advice.md"
+			}
+		}
+	}
+	if assignment.Role != "planner" {
+		plan, err := store.ReadArtifact("plan.md")
+		if assignment.Role == "implementer" && run.RequirePlanApproval {
+			if err != nil || !planApprovalComplete(run) || textutil.SHA256Hex(plan) != run.ApprovedPlanRevision {
+				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
+			}
+			checks, cerr := store.ReadArtifact(adaptive.ArtifactChecks)
+			subtasks, serr := store.ReadArtifact(adaptive.ArtifactSubtasks)
+			if cerr != nil || serr != nil ||
+				textutil.SHA256Hex(checks) != run.ApprovedChecksRevision ||
+				textutil.SHA256Hex(subtasks) != run.ApprovedSubtasksRevision {
+				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
+			}
+		}
+		if assignment.Role == "implementer" {
+			checks, _ := store.ReadArtifact(adaptive.ArtifactChecks)
+			var parsed adaptive.ChecksFile
+			_ = json.Unmarshal(checks, &parsed)
+			if argvChecksNeedAuthorization(parsed.Checks, run.AuthorizedChecksRevision, textutil.SHA256Hex(checks)) {
+				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("planner-proposed commands are not authorized for this run"))
+			}
+		}
+		if err != nil && assignment.Role == "assessor" {
+			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read plan: %w", err))
+		}
+		if err == nil {
+			req.Plan = string(plan)
+		}
+	}
+	if isReviewerRole(assignment.Role) {
+		if assignment.Role == "assessor" && run.ReviewRecovery != nil && run.ReviewRecovery.Applied && len(run.ReviewRecovery.Paths) > 0 {
+			req.Task += "\n\nWorkspace paths observed changing during the previous assessment (editor unknown). Inspect the current workspace before approving:\n" + strings.Join(run.ReviewRecovery.Paths, "\n")
+		}
+		if run.Adaptive != nil && len(run.Adaptive.CheckReceipts) > 0 {
+			req.Task += "\n\n" + adaptive.FormatReceiptsForAssessor(run.Adaptive.CheckReceipts, run.Adaptive.DiffRevision)
+		} else if run.Verification != nil && len(run.Verification.Receipts) > 0 {
+			rev := ""
+			if run.Adaptive != nil {
+				rev = run.Adaptive.DiffRevision
+			}
+			req.Task += "\n\n" + adaptive.FormatReceiptsForAssessor(run.Verification.Receipts, rev)
+		}
+		diff, err := store.ReadArtifact("patch.diff")
+		if err != nil {
+			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read diff: %w", err))
+		}
+		if err := validateReviewArtifact(diff); err != nil {
+			return a.sdlcPauseUnsafeReview(runID, *assignment, err)
+		}
+		req.Diff = string(diff)
+		req.DiffPath = store.Dir + "/artifacts/patch.diff"
+	}
+
+	return nil
+}
+
+func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *adaptive.Assignment, agent *enrollment.Agent, req worker.Request, reply worker.Reply) error {
+	runID := run.RunID
+	if req.Compact {
+		if !reply.CompactCompleted {
+			err := fmt.Errorf("claude /compact did not confirm completion")
+			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: err.Error(), Next: "pause run"})
+			return a.sdlcFailAssignment(runID, *assignment, err)
+		}
+		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Invocation: assignment.InvocationID, Runtime: "claude", Choice: "completed", Next: "continue agent work"})
+	}
+	if reply.ReportedOutcome != "" && reply.ReportedOutcome != reply.Outcome {
+		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "reply-normalization", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Runtime: agent.Runtime, Trigger: reply.ReportedOutcome, Choice: reply.Outcome, Detail: "accepted an unambiguous role-prefixed outcome", Next: "apply agent result"})
+	}
+	if assignment.Role == "assessor" && len(reply.WorkspaceDrift) > 0 {
+		if err := a.saveReviewRecovery(store, *assignment, agent.Model, reply); err != nil {
+			return a.sdlcFailAssignment(runID, *assignment, err)
+		}
+	}
+	if err := a.saveInvocationUsage(store, *assignment, agent.Model, reply); err != nil {
+		return a.sdlcFailAssignment(runID, *assignment, err)
+	}
+	if assignment.Role == "assessor" && len(reply.WorkspaceDrift) > 0 {
+		return a.finishReviewRecovery(runID, *assignment, reply)
+	}
+	result := adaptive.Result{InvocationID: assignment.InvocationID, AgentID: assignment.AgentID, Outcome: reply.Outcome, CostUSD: reply.CostUSD, Focus: reply.Focus, Reason: reply.Reason}
+	artifactName := ""
+	var artifact []byte
+	var extraArtifacts map[string][]byte
+	if reply.Outcome == "planned" || reply.Outcome == "changed" {
+		artifact = []byte(reply.Content)
+		if len(artifact) == 0 {
+			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("empty %s artifact", reply.Outcome))
+		}
+		if reply.Outcome == "changed" && run.Adaptive.DiffRevision != "" {
+			if prior, err := store.ReadArtifact("patch.diff"); err == nil && len(prior) > 0 {
+				const maxCumulativeReport = 256 * 1024
+				if len(prior)+len(artifact) <= maxCumulativeReport {
+					artifact = append(append(prior, []byte("\n\nNext implementation invocation "+assignment.InvocationID+":\n")...), artifact...)
+				} else {
+					archive := "prior-patch-" + run.Adaptive.DiffRevision + ".diff"
+					if err := store.WriteArtifact(archive, prior); err != nil {
+						return a.sdlcFailAssignment(runID, *assignment, err)
+					}
+					artifact = append([]byte("Previous change report: "+store.Dir+"/artifacts/"+archive+"\nPrevious revision: "+run.Adaptive.DiffRevision+"\n\n"), artifact...)
+				}
+			}
+		}
+		result.Revision = textutil.SHA256Hex(artifact)
+		if reply.Outcome == "planned" {
+			artifactName = adaptive.ArtifactPlan
+			planned, err := preparePlannedArtifacts(reply, run.Adaptive.MaxConcurrent, remainingAssignmentBudget(run))
+			if err != nil {
+				return a.sdlcFailAssignment(runID, *assignment, err)
+			}
+			extraArtifacts = planned
+		} else {
+			artifactName = "patch.diff"
+		}
+	} else if assignment.Role == "assessor" || assignment.Role == "research" || assignment.Role == "qa" || assignment.Role == "security" || assignment.Role == "code-review" {
+		result.Revision = assignment.Revision
+	}
+	if artifactName == "" && reply.Content != "" {
+		artifactName = "responses/" + assignment.InvocationID + ".txt"
+		if assignment.Role == "research" && reply.Outcome == "advice" {
+			artifactName = "research-advice.md"
+		}
+		if (isReviewerRole(assignment.Role)) &&
+			(reply.Outcome == "changes-required" || reply.Outcome == "approved") {
+			_ = store.WriteArtifact("last-assessment.md", []byte(reply.Content))
+		}
+		artifact = []byte(reply.Content)
+	}
+	if err := a.sdlcRecordResultExtras(runID, result, artifactName, artifact, extraArtifacts); err != nil {
+		return a.sdlcFailAssignment(runID, *assignment, err)
+	}
+	return nil
+}
+
+func isReviewerRole(role string) bool {
+	return role == "assessor" || role == "qa" || role == "security" || role == "code-review"
 }

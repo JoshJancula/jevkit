@@ -277,51 +277,9 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 			return nil, app.Failf("run %s paused: assessment quorum unavailable", runID)
 		}
 	}
-	choice := candidates[0]
-	decision := ledger.Decision{RunID: runID, Kind: "agent-selection", Stage: st.Stage, Trigger: "assignment requested", Rubrics: enrollment.Rubrics(candidates, st.Role())}
-	decision.Candidates = routingCandidates(roster, st, candidates)
-	decision.Outcome = "single eligible binding"
-	if len(candidates) > 1 {
-		stop, err := a.budgetActivity(ctx, run, runID+"/agent-selection")
-		if err != nil {
-			return nil, err
-		}
-		defer stop()
-		router, err := a.sdlcRouter()
-		if err != nil {
-			return nil, app.Failf("%v", err)
-		}
-		state := fmt.Sprintf("task kind: %s\ntask: %s\nrole: %s\nplan revision: %s\ndiff revision: %s\nhandoff focus: %s\nhandoff reason: %s", st.TaskKind, run.Task, st.Role(), st.PlanRevision, st.DiffRevision, st.PendingFocus, st.PendingReason)
-		if st.Role() == "implementer" {
-			state += "\n" + sdlcRepairContext(store, st)
-		}
-		rubrics := enrollment.Rubrics(candidates, st.Role())
-		if run.StageFlow != nil {
-			if stage, ok := run.StageFlow.Stage(); ok && stage.Work != nil {
-				state += "\nstage objective: " + stage.Work.Objective
-				if stage.Work.Focus != "" {
-					state += "\nstage focus: " + stage.Work.Focus
-				}
-			}
-		}
-		result, err := router.Decide(ctx, "sdlc.agent-selection", state, route.CriteriaFromRubrics(rubrics))
-		if err != nil {
-			return nil, app.Failf("route agent: %v", err)
-		}
-		decision.Confidence = &result.Decision.Confidence
-		decision.Outcome = string(result.Decision.Decision)
-		decision.Detail = result.Decision.Reason
-		if !result.Available {
-			decision.Outcome = "Jev unavailable; policy fallback"
-		}
-		if result.Decision.Decision == registry.Act || result.Decision.Decision == registry.Gather {
-			for _, c := range candidates {
-				if result.Decision.Chosen != nil && c.Agent.ID == *result.Decision.Chosen {
-					choice = c
-					break
-				}
-			}
-		}
+	choice, decision, err := a.chooseAssignment(ctx, run, st, store, roster, candidates)
+	if err != nil {
+		return nil, err
 	}
 	rule := p.Roles[st.Role()]
 	assignment := adaptive.Assignment{InvocationID: a.newRunID(a.Clock()), AgentID: choice.Agent.ID, Binding: choice.Binding, Via: choice.Agent.Via, Runtime: choice.Agent.Runtime, Role: st.Role(), ReadOnly: !rule.Write || rule.ReadOnly || choice.Agent.ReadOnly, Isolated: rule.Isolated || choice.Agent.Isolated, ProjectWriteScopes: append([]string(nil), rule.WriteScopes...), AgentWriteScopes: append([]string(nil), choice.Agent.WriteScopes...)}
@@ -659,4 +617,56 @@ func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artif
 	}
 	a.Outf("\n")
 	return nil
+}
+
+func (a *App) chooseAssignment(ctx context.Context, run ledger.Run, st adaptive.State, store *ledger.Store, roster enrollment.Roster, candidates []enrollment.Candidate) (enrollment.Candidate, ledger.Decision, error) {
+	runID := run.RunID
+	choice := candidates[0]
+	decision := ledger.Decision{RunID: runID, Kind: "agent-selection", Stage: st.Stage, Trigger: "assignment requested", Rubrics: enrollment.Rubrics(candidates, st.Role())}
+	decision.Candidates = routingCandidates(roster, st, candidates)
+	decision.Outcome = "single eligible binding"
+	if len(candidates) > 1 {
+		stop, err := a.budgetActivity(ctx, run, runID+"/agent-selection")
+		if err != nil {
+			return enrollment.Candidate{}, ledger.Decision{}, err
+		}
+		defer stop()
+		router, err := a.sdlcRouter()
+		if err != nil {
+			return enrollment.Candidate{}, ledger.Decision{}, app.Failf("%v", err)
+		}
+		state := fmt.Sprintf("task kind: %s\ntask: %s\nrole: %s\nplan revision: %s\ndiff revision: %s\nhandoff focus: %s\nhandoff reason: %s", st.TaskKind, run.Task, st.Role(), st.PlanRevision, st.DiffRevision, st.PendingFocus, st.PendingReason)
+		if st.Role() == "implementer" {
+			state += "\n" + sdlcRepairContext(store, st)
+		}
+		rubrics := enrollment.Rubrics(candidates, st.Role())
+		if run.StageFlow != nil {
+			if stage, ok := run.StageFlow.Stage(); ok && stage.Work != nil {
+				state += "\nstage objective: " + stage.Work.Objective
+				if stage.Work.Focus != "" {
+					state += "\nstage focus: " + stage.Work.Focus
+				}
+			}
+		}
+		result, err := router.Decide(ctx, "sdlc.agent-selection", state, route.CriteriaFromRubrics(rubrics))
+		if err != nil {
+			return enrollment.Candidate{}, ledger.Decision{}, app.Failf("route agent: %v", err)
+		}
+		decision.Confidence = &result.Decision.Confidence
+		decision.Outcome = string(result.Decision.Decision)
+		decision.Detail = result.Decision.Reason
+		if !result.Available {
+			decision.Outcome = "Jev unavailable; policy fallback"
+		}
+		if result.Decision.Decision == registry.Act || result.Decision.Decision == registry.Gather {
+			for _, c := range candidates {
+				if result.Decision.Chosen != nil && c.Agent.ID == *result.Decision.Chosen {
+					choice = c
+					break
+				}
+			}
+		}
+	}
+
+	return choice, decision, nil
 }

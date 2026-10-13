@@ -357,21 +357,7 @@ func (a *App) startStageFlow(wf availableWorkflow, task string, files []seed.Fil
 	if created != nil {
 		*created = runID
 	}
-	if format == "json" {
-		data, _ := json.MarshalIndent(run, "", "  ")
-		a.Outf("%s\n", data)
-	} else {
-		verb := "created"
-		if drive {
-			verb = "started"
-		}
-		a.Outf("run %s %s (workflow %s, policy %s; first stage %s)\n", runID, verb, wf.Name, profile, flow.Current)
-		a.Outf("  Limits: %s; %d stage transitions\n", sdlcLimitSummary(p), flow.Workflow.MaxSteps)
-		if !drive {
-			a.Outf("  Continue: jevkit sdlc resume %s\n", runID)
-		}
-	}
-	return nil
+	return a.reportCreatedRun(run, format, drive, "workflow", wf.Name, profile, flow.Current, sdlcLimitSummary(p)+fmt.Sprintf("; %d stage transitions", flow.Workflow.MaxSteps))
 }
 
 func (a *App) selectAdaptiveKind(ctx context.Context, task string) (string, error) {
@@ -523,21 +509,7 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 	if created != nil {
 		*created = runID
 	}
-	if format == "json" {
-		data, _ := json.MarshalIndent(run, "", "  ")
-		a.Outf("%s\n", data)
-	} else {
-		verb := "created"
-		if drive {
-			verb = "started"
-		}
-		a.Outf("run %s %s (task kind %s, policy %s; first step %s)\n", runID, verb, name, profile, st.Role())
-		a.Outf("  Limits: %s\n", sdlcLimitSummary(p))
-		if !drive {
-			a.Outf("  Continue: jevkit sdlc resume %s\n", runID)
-		}
-	}
-	return nil
+	return a.reportCreatedRun(run, format, drive, "task kind", name, profile, st.Role(), sdlcLimitSummary(p))
 }
 
 func (a *App) printSelection(wf availableWorkflow, dec *route.Result, format string) error {
@@ -559,5 +531,24 @@ func (a *App) printSelection(wf availableWorkflow, dec *route.Result, format str
 		return nil
 	}
 	a.Outf("workflow: %s (decision=%s confidence=%.2f available=%v)\n", wf.Name, dec.Decision.Decision, dec.Decision.Confidence, dec.Available)
+	return nil
+}
+
+func (a *App) reportCreatedRun(run ledger.Run, format string, drive bool, kind, name, profile, first, limits string) error {
+	if format == "json" {
+		return a.PrintJSON(run)
+	}
+	verb, step := "created", "step"
+	if drive {
+		verb = "started"
+	}
+	if kind == "workflow" {
+		step = "stage"
+	}
+	a.Outf("run %s %s (%s %s, policy %s; first %s %s)\n", run.RunID, verb, kind, name, profile, step, first)
+	a.Outf("  Limits: %s\n", limits)
+	if !drive {
+		a.Outf("  Continue: jevkit sdlc resume %s\n", run.RunID)
+	}
 	return nil
 }

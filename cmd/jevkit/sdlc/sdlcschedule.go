@@ -157,6 +157,9 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 	if err != nil || !ok {
 		return false, err
 	}
+	if err := a.checkDriveQuota(ctx, runID); err != nil {
+		return true, err
+	}
 	policy, _, err := a.sdlcEnrollment()
 	if err != nil {
 		return true, app.Failf("%v", err)
@@ -362,23 +365,8 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 		return true, nil
 	}
 
-	var wg sync.WaitGroup
-	errCh := make(chan error, len(reserved))
-	for _, r := range reserved {
-		wg.Go(func() {
-			errCh <- a.runFanoutSubtask(ctx, runID, store, r.id, r.assignment, r.agent, r.workspace)
-		})
-	}
-	wg.Wait()
-	close(errCh)
-	var first error
-	for e := range errCh {
-		if e != nil && first == nil {
-			first = e
-		}
-	}
-	if first != nil {
-		return true, first
+	if err := a.executeFanout(ctx, runID, store, reserved); err != nil {
+		return true, err
 	}
 	run, err = store.ReadRun()
 	if err != nil {
@@ -554,4 +542,27 @@ func (a *App) completeFanout(store *ledger.Store, subtaskID string, assignment a
 		}
 		return a.completeBudget(r, assignment.InvocationID, result.Outcome == "changed", result.CostUSD)
 	})
+}
+
+func (a *App) executeFanout(ctx context.Context, runID string, store *ledger.Store, reserved []fanoutReservation) error {
+	var wg sync.WaitGroup
+	errCh := make(chan error, len(reserved))
+	for _, r := range reserved {
+		wg.Go(func() {
+			errCh <- a.runFanoutSubtask(ctx, runID, store, r.id, r.assignment, r.agent, r.workspace)
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	var first error
+	for e := range errCh {
+		if e != nil && first == nil {
+			first = e
+		}
+	}
+	if first != nil {
+		return first
+	}
+
+	return nil
 }

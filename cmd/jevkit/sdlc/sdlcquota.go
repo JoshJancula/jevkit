@@ -1,12 +1,47 @@
 package sdlc
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
+
+type quotaScopeKey struct{}
+type quotaScope struct {
+	mu      sync.Mutex
+	checked map[string]bool
+}
+
+// checkDriveQuota reuses a successful scan for one uninterrupted drive. A new
+// drive/resume command scans again; saved invocation logs remain capped on write.
+func (a *App) checkDriveQuota(ctx context.Context, runID string) error {
+	scope, _ := ctx.Value(quotaScopeKey{}).(*quotaScope)
+	if scope == nil {
+		return a.sdlcQuotaCheck(runID)
+	}
+	run, err := a.RunStore(runID).ReadRun()
+	if err != nil {
+		return err
+	}
+	root, err := a.rootRun(run)
+	if err != nil {
+		return err
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	if scope.checked[root.RunID] {
+		return nil
+	}
+	if err := a.sdlcQuotaCheck(runID); err != nil {
+		return err
+	}
+	scope.checked[root.RunID] = true
+	return nil
+}
 
 // defaultSDLCRunTreeQuotaBytes bounds one root run's whole descendant tree:
 // its own artifacts/logs plus every child run's. Each invocation's saved
