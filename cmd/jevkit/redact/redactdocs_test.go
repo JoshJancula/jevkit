@@ -2,6 +2,7 @@ package redact
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -58,7 +59,18 @@ func TestRedactionDocYAMLValid(t *testing.T) {
 			continue
 		}
 		n++
-		if err := config.ValidateFile("REDACTION.md", []byte(f.body), trusted); err != nil {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "redact.yaml")
+		if err := os.WriteFile(file, []byte(f.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts := config.LoadOptions{SaltPath: filepath.Join(dir, "salt")}
+		if trusted {
+			opts.UserPath = file
+		} else {
+			opts.ProjectPath = file
+		}
+		if _, err := config.Load(opts); err != nil {
 			t.Errorf("yaml fence at line %d: %v\n%s", f.line, err, f.body)
 		}
 	}

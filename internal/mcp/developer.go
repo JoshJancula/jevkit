@@ -11,8 +11,6 @@ import (
 	"github.com/JoshJancula/jevkit/internal/redact/audit"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/JoshJancula/jevkit/internal/jev"
 )
 
 // developerAssessment describes one built-in developer.* question set the
@@ -189,35 +187,11 @@ func (s *Server) handleDeveloperAssess(ctx context.Context, req *sdk.CallToolReq
 		return nil, rpcErr(codeServer, "failed to build questions for %s", da.ID)
 	}
 
-	resp, res, err := s.ask(ctx, tool, jev.Request{QuestionSetID: da.ID, State: string(redactedState), Questions: questions}, da.ID)
-	if res != nil || err != nil {
-		return res, err
-	}
-	dec, derr := s.cfg.Decider.Decide(da.ID, resp.Answers)
-	if derr != nil {
-		s.logf("tool=%s policy-decide-failed", tool)
-		return nil, rpcErr(codeServer, "policy decide failed for %s", da.ID)
-	}
-	version := dec.RegistryVersion
-	if version == "" {
-		version = s.cfg.Decider.Registry.RegistryVersion
-	}
-	s.logf("tool=%s assessment=%s decision=%s", tool, da.ID, dec.Decision)
 	var missing []string
-	for _, k := range da.HelpfulState {
-		if _, ok := stateFields[k]; !ok {
-			missing = append(missing, k)
+	for _, key := range da.HelpfulState {
+		if _, ok := stateFields[key]; !ok {
+			missing = append(missing, key)
 		}
 	}
-	guide := guidance(set, dec, missing)
-	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: summary("assessment", da.ID, set, resp.Answers, dec, guide)}},
-		StructuredContent: map[string]any{
-			"answer":          fullAnswersJSON(resp.Answers),
-			"decision":        compact(dec),
-			"guidance":        guide,
-			"assessment":      da.ID,
-			"registryVersion": version,
-		},
-	}, nil
+	return s.assessSet(ctx, tool, set, string(redactedState), questions, assessmentOptions{field: "assessment", full: true, missing: missing})
 }

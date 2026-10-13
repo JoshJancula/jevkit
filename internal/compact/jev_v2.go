@@ -68,7 +68,11 @@ func compactV2(ctx context.Context, command, stdout, stderr string, exit int, as
 	if err != nil {
 		return fallback(err)
 	}
-	markers, firstMarker, middleMarkers := markerStats(lines)
+	preserve := make([]bool, len(lines))
+	for i, line := range lines {
+		preserve[i] = shouldPreserve(line)
+	}
+	markers, firstMarker, middleMarkers := markerStats(lines, preserve)
 	state := triageState(redactedCommand.Text, exit, opts, lines, markers, firstMarker, middleMarkers)
 	resp, err := asker.Ask(ctx, jev.Request{QuestionSetID: set.ID, State: state, Questions: questions})
 	if err != nil {
@@ -115,40 +119,8 @@ func compactV2(ctx context.Context, command, stdout, stderr string, exit int, as
 	selected := make(map[int]bool)
 	var salientDecision *registry.Decision
 	switch locus {
-	case "tail":
-		selectTail(lines, selected, budgetLines[level])
-		for i := 0; i < len(lines)-budgetLines[level]; i++ {
-			if shouldPreserve(lines[i]) {
-				locus = "first-failure"
-				break
-			}
-		}
-	case "head":
-		if kind != "help-usage" && kind != "version-probe" && outcome != "success" && outcome != "no-op" {
-			locus = "first-failure"
-		}
-		selectHead(lines, selected, budgetLines[level])
-		for i := budgetLines[level]; i < len(lines); i++ {
-			if shouldPreserve(lines[i]) {
-				locus = "first-failure"
-				break
-			}
-		}
-	case "nowhere":
-		retainedTail := min(2, budgetLines[level])
-		if exit != 0 || !opts.AuthoritativeExit || (outcome != "success" && outcome != "no-op") || level > 1 || kind == "data-query" || kind == "log-stream" || kind == "help-usage" || kind == "migration-schema" || kind == "deploy-infra" {
-			locus = "tail"
-		} else {
-			for i, line := range lines {
-				if errorRE.MatchString(line) || (summaryRE.MatchString(line) && i < len(lines)-retainedTail) {
-					locus = "tail"
-					break
-				}
-			}
-		}
-		if locus == "nowhere" {
-			selectTail(lines, selected, retainedTail)
-		}
+	case "tail", "head", "nowhere":
+		locus, selected = selectV2Ends(locus, outcome, kind, level, exit, opts.AuthoritativeExit, lines, preserve)
 	case "scattered":
 		selected, salientDecision, err = selectSalient(ctx, asker, reg, redactedCommand.Text, exit, lines, firstMarker, budgetLines[level], set.Policy, opts)
 		if err != nil {
@@ -188,8 +160,8 @@ func compactV2(ctx context.Context, command, stdout, stderr string, exit int, as
 	// A locally recognizable diagnostic line is never discarded on the model
 	// path. Scattered selection can add it within the registered budget; other
 	// loci fall back to the deterministic tier when their claim is falsified.
-	for i, line := range lines {
-		if !shouldPreserve(line) || selected[i] {
+	for i := range lines {
+		if !preserve[i] || selected[i] {
 			continue
 		}
 		if locus != "scattered" || len(selected) >= budgetLines[level] {
@@ -212,14 +184,14 @@ func compactV2(ctx context.Context, command, stdout, stderr string, exit int, as
 	return JevResult{Body: body, Used: true}, Result{Stdout: body, Compacted: true, StdoutCompacted: true, Family: base.Family, Status: StatusCompacted, ExitStatus: exit}
 }
 
-func markerStats(lines []string) (count, first, middle int) {
+func markerStats(lines []string, preserve []bool) (count, first, middle int) {
 	first = -1
 	firstFailure := -1
 	for i, line := range lines {
 		if firstFailure < 0 && errorRE.MatchString(line) {
 			firstFailure = i
 		}
-		if shouldPreserve(line) {
+		if preserve[i] {
 			count++
 			if first < 0 {
 				first = i
@@ -464,4 +436,46 @@ func logCompactDecision(opts JevOptions, dec registry.Decision, family string, b
 	dec.LinesBefore, dec.LinesAfter = linesBefore, linesAfter
 	dec.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	_ = registry.AppendDecision(opts.StateDir, dec)
+}
+
+func selectV2Ends(locus, outcome, kind string, level, exit int, authoritative bool, lines []string, preserve []bool) (string, map[int]bool) {
+	selected := map[int]bool{}
+	switch locus {
+	case "tail":
+		selectTail(lines, selected, budgetLines[level])
+		for i := 0; i < len(lines)-budgetLines[level]; i++ {
+			if preserve[i] {
+				locus = "first-failure"
+				break
+			}
+		}
+	case "head":
+		if kind != "help-usage" && kind != "version-probe" && outcome != "success" && outcome != "no-op" {
+			locus = "first-failure"
+		}
+		selectHead(lines, selected, budgetLines[level])
+		for i := budgetLines[level]; i < len(lines); i++ {
+			if preserve[i] {
+				locus = "first-failure"
+				break
+			}
+		}
+	case "nowhere":
+		retainedTail := min(2, budgetLines[level])
+		if exit != 0 || !authoritative || (outcome != "success" && outcome != "no-op") || level > 1 || kind == "data-query" || kind == "log-stream" || kind == "help-usage" || kind == "migration-schema" || kind == "deploy-infra" {
+			locus = "tail"
+		} else {
+			for i, line := range lines {
+				if errorRE.MatchString(line) || (summaryRE.MatchString(line) && i < len(lines)-retainedTail) {
+					locus = "tail"
+					break
+				}
+			}
+		}
+		if locus == "nowhere" {
+			selectTail(lines, selected, retainedTail)
+		}
+
+	}
+	return locus, selected
 }

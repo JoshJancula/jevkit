@@ -191,41 +191,7 @@ func (s *Server) handleCurated(ctx context.Context, tool, setID string, req *sdk
 		return nil, invalid(msgStateRejected)
 	}
 	audit.Note(ctx, state, redacted, hits)
-	resp, res, err := s.ask(ctx, tool, jev.Request{QuestionSetID: setID, State: redacted, Questions: questions}, setID)
-	if res != nil || err != nil {
-		return res, err
-	}
-	callTime := make(map[string]map[string]json.RawMessage)
-	for id, q := range questions {
-		if choice, ok := q.(jev.ChoiceQuestion); ok && set.Questions[id].CriteriaMode == "call-time" {
-			callTime[id] = choice.Criteria
-		}
-	}
-	dec, derr := s.cfg.Decider.DecideWith(setID, resp.Answers, callTime)
-	if derr != nil {
-		s.logf("tool=%s policy-decide-failed", tool)
-		return nil, rpcErr(codeServer, "policy decide failed for %s", setID)
-	}
-	version := dec.RegistryVersion
-	if version == "" {
-		version = s.cfg.Decider.Registry.RegistryVersion
-	}
-	s.logf("tool=%s questionSetId=%s decision=%s", tool, setID, dec.Decision)
-	guide := guidance(set, dec, nil)
-	out := map[string]any{
-		"answer":          answersJSON(resp.Answers),
-		"decision":        compact(dec),
-		"guidance":        guide,
-		"questionSetId":   setID,
-		"registryVersion": version,
-	}
-	if r := ranked(resp.Answers[set.Policy.PrimaryQuestion]); wantOptions && r != nil {
-		out["ranked"] = r
-	}
-	return &sdk.CallToolResult{
-		Content:           []sdk.Content{&sdk.TextContent{Text: summary("questionSetId", setID, set, resp.Answers, dec, guide)}},
-		StructuredContent: out,
-	}, nil
+	return s.assessSet(ctx, tool, set, redacted, questions, assessmentOptions{field: "questionSetId", ranked: wantOptions})
 }
 
 func optionsArg(args map[string]json.RawMessage, setID string) ([]string, error) {
@@ -600,4 +566,43 @@ func (s *Server) buildAskQuestion(name string, q askQuestion) (jev.Question, []r
 	default:
 		return nil, nil, invalid("question %q: type must be noul, choice or score", name)
 	}
+}
+
+type assessmentOptions struct {
+	field        string
+	full, ranked bool
+	missing      []string
+}
+
+func (s *Server) assessSet(ctx context.Context, tool string, set *registry.Set, state string, questions map[string]jev.Question, options assessmentOptions) (*sdk.CallToolResult, error) {
+	resp, res, err := s.ask(ctx, tool, jev.Request{QuestionSetID: set.ID, State: state, Questions: questions}, set.ID)
+	if res != nil || err != nil {
+		return res, err
+	}
+	callTime := map[string]map[string]json.RawMessage{}
+	for id, q := range questions {
+		if choice, ok := q.(jev.ChoiceQuestion); ok && set.Questions[id].CriteriaMode == "call-time" {
+			callTime[id] = choice.Criteria
+		}
+	}
+	dec, err := s.cfg.Decider.DecideWith(set.ID, resp.Answers, callTime)
+	if err != nil {
+		s.logf("tool=%s policy-decide-failed", tool)
+		return nil, rpcErr(codeServer, "policy decide failed for %s", set.ID)
+	}
+	version := dec.RegistryVersion
+	if version == "" {
+		version = s.cfg.Decider.Registry.RegistryVersion
+	}
+	s.logf("tool=%s %s=%s decision=%s", tool, options.field, set.ID, dec.Decision)
+	guide := guidance(set, dec, options.missing)
+	answers := answersJSON(resp.Answers)
+	if options.full {
+		answers = fullAnswersJSON(resp.Answers)
+	}
+	out := map[string]any{"answer": answers, "decision": compact(dec), "guidance": guide, options.field: set.ID, "registryVersion": version}
+	if r := ranked(resp.Answers[set.Policy.PrimaryQuestion]); options.ranked && r != nil {
+		out["ranked"] = r
+	}
+	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: summary(options.field, set.ID, set, resp.Answers, dec, guide)}}, StructuredContent: out}, nil
 }

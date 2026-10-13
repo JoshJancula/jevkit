@@ -81,7 +81,6 @@ type fileSpec struct {
 	Mode        string      `json:"mode"`
 	Tests       []TestCase  `json:"tests"`
 	Review      *bool       `json:"review"`
-	Confirm     *bool       `json:"confirm"` // accepted for older files; ignored
 	ReviewMax   int         `json:"review_max"`
 	ReviewTTL   string      `json:"review_ttl"`
 }
@@ -121,7 +120,7 @@ type tuningSpec struct {
 // Everything else can disable or loosen redaction, so a project file naming it
 // is an error.
 var (
-	userKeys    = []string{"version", "rules", "literals", "env_values", "allowlist", "disable", "tuning", "never_send", "placeholder", "mode", "tests", "review", "confirm", "review_max", "review_ttl"}
+	userKeys    = []string{"version", "rules", "literals", "env_values", "allowlist", "disable", "tuning", "never_send", "placeholder", "mode", "tests", "review", "review_max", "review_ttl"}
 	projectKeys = []string{"version", "rules", "literals", "env_values", "never_send", "mode", "tests"}
 )
 
@@ -390,16 +389,6 @@ const (
 	DefaultReviewTTL = 24 * time.Hour
 	maxReviewTTL     = 30 * 24 * time.Hour
 )
-
-// ValidateFile checks one config file's bytes without loading any layer.
-// trusted selects the user-file (true) or project-file (false) key rules.
-func ValidateFile(file string, data []byte, trusted bool) error {
-	spec, err := parse(file, data, trusted)
-	if err != nil {
-		return err
-	}
-	return validate(file, spec)
-}
 
 // Redactor builds the redaction engine for the resolved config.
 func (c *Config) Redactor() (*redact.Redactor, error) {
