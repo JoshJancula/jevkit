@@ -113,7 +113,7 @@ func (a *App) sdlcAdvanceStageFlowAfterVerification(store *ledger.Store, run *le
 		return app.Failf("store workflow after verification: %v", err)
 	}
 	_ = a.recordDecision(store, ledger.Decision{
-		RunID: run.RunID, Kind: "stage-transition", Stage: stage.ID,
+		RunID: run.RunID, Kind: ledger.KindStageTransition, Stage: stage.ID,
 		Trigger: "supervisor-verification", Choice: "changed", Outcome: st.Stage,
 		Next: run.StageFlow.Current, Detail: "implementation stage advanced after join/verification",
 	})

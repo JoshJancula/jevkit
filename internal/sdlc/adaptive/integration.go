@@ -342,7 +342,7 @@ func ApplyIntegratedCandidate(st *State, fingerprint string) error {
 	InvalidateOnCandidateChange(st)
 	st.RevisionCount++
 	if !st.TreeBudget && st.MaxRevisions > 0 && st.RevisionCount > st.MaxRevisions {
-		st.Pause("revision-budget-exhausted")
+		st.Pause(OutcomeRevisionBudgetExhausted)
 		return nil
 	}
 	st.DiffRevision = fingerprint

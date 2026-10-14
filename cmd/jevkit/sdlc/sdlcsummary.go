@@ -73,10 +73,10 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 	if root.Adaptive != nil && root.RequirePlanApproval && root.Adaptive.PlanRevision != "" && !planApprovalComplete(root) {
 		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", a.RunStore(rootID).Dir+"/artifacts/plan.md")
 	}
-	if root.Adaptive != nil && root.Adaptive.Outcome == "command-authorization-required" {
+	if root.Adaptive != nil && root.Adaptive.Outcome == adaptive.OutcomeCommandAuthorizationRequired {
 		_, _ = fmt.Fprintf(out, "  Checks:   %s\n", a.RunStore(rootID).Dir+"/artifacts/checks.json")
 	}
-	if root.Adaptive != nil && root.Adaptive.Outcome == "child-plan-approval-required" && root.StageFlow != nil {
+	if root.Adaptive != nil && root.Adaptive.Outcome == adaptive.OutcomeChildPlanApprovalRequired && root.StageFlow != nil {
 		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", a.RunStore(root.StageFlow.ChildRunID).Dir+"/artifacts/plan.md")
 	}
 
@@ -87,7 +87,7 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 			continue
 		}
 		for _, d := range decisions {
-			if d.Kind == "invocation-outcome" || (d.Kind == "stage-transition" && d.Trigger == "workflow question") {
+			if d.Kind == ledger.KindInvocationOutcome || (d.Kind == ledger.KindStageTransition && d.Trigger == "workflow question") {
 				actions = append(actions, d)
 			}
 		}
@@ -132,11 +132,11 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		case adaptive.Assessing:
 			role = "assessor"
 		}
-		if d.Kind == "stage-transition" {
+		if d.Kind == ledger.KindStageTransition {
 			role = "question " + role
 		}
 		actor := ""
-		if d.Kind == "invocation-outcome" && d.Trigger != "" {
+		if d.Kind == ledger.KindInvocationOutcome && d.Trigger != "" {
 			actor = " " + d.Trigger
 		}
 		line := fmt.Sprintf("%s%s: %s", role, actor, d.Choice)
@@ -180,7 +180,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 	const displayLimit = 64 << 10
 	for _, d := range slices.Backward(actions) {
 
-		if d.Kind != "invocation-outcome" || d.Choice != "answer" || d.Invocation == "" {
+		if d.Kind != ledger.KindInvocationOutcome || d.Choice != "answer" || d.Invocation == "" {
 			continue
 		}
 		artifact := "responses/" + d.Invocation + ".txt"
@@ -314,19 +314,19 @@ func sdlcSummaryNext(run ledger.Run, rootID string) string {
 	case adaptive.Done:
 		return "Review the saved logs and artifacts if needed."
 	case adaptive.Paused:
-		if st.Outcome == "child-plan-approval-required" {
+		if st.Outcome == adaptive.OutcomeChildPlanApprovalRequired {
 			return "Review the child plan, then run: jevkit sdlc resume " + rootID + " --approve-plan"
 		}
-		if st.Outcome == "plan-approval-required" {
+		if st.Outcome == adaptive.OutcomePlanApprovalRequired {
 			return "Review plan.md, checks.json, and subtasks.json, then run: jevkit sdlc resume " + rootID + " --approve-plan"
 		}
-		if st.Outcome == "command-authorization-required" {
+		if st.Outcome == adaptive.OutcomeCommandAuthorizationRequired {
 			return "Review checks.json, then run: jevkit sdlc resume " + rootID + " --authorize-checks"
 		}
-		if st.Outcome == "automatic-child-paused" && run.AutoChildRunID != "" {
+		if st.Outcome == adaptive.OutcomeAutomaticChildPaused && run.AutoChildRunID != "" {
 			return "Inspect child " + run.AutoChildRunID + ", then resume the parent: jevkit sdlc resume " + rootID
 		}
-		if st.Outcome == "review-workspace-drift" || st.Outcome == "review-recovery-invalid" {
+		if st.Outcome == adaptive.OutcomeReviewWorkspaceDrift || st.Outcome == adaptive.OutcomeReviewRecoveryInvalid {
 			return "Reassess the changed workspace: jevkit sdlc resume " + rootID + " --retry-failed"
 		}
 		if st.Outcome == adaptive.OutcomeVerificationEnvironment {

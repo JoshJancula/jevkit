@@ -69,6 +69,9 @@ type FilePreview struct {
 
 // InstallOptions configures Install/Uninstall of an agent's hook config.
 type InstallOptions struct {
+	// MCPPath and MCPName override the client file and server key for an
+	// explicitly selected generic client config.
+	MCPPath, MCPName string
 	// WorkDir is the project root (project-scoped config).
 	WorkDir string
 	// ConfigDir is the user config home (user-scoped config).

@@ -173,12 +173,12 @@ func ApplyVerificationResult(st *State, rec VerificationRecord) error {
 			return nil
 		}
 		if st.BudgetExhausted() {
-			st.Pause("assignment-budget-exhausted")
+			st.Pause(OutcomeAssignmentBudgetExhausted)
 			st.PendingReason = recoveryMessage(reason, "assignment/cost budget exhausted; extend this run explicitly after inspecting the failure summary")
 			return nil
 		}
 		if !st.TreeBudget && st.MaxRevisions > 0 && st.RevisionCount >= st.MaxRevisions {
-			st.Pause("revision-budget-exhausted")
+			st.Pause(OutcomeRevisionBudgetExhausted)
 			st.PendingReason = recoveryMessage(reason, "revision budget exhausted; saved run limits are fixed. Inspect the failure summary, then start a new run with a tighter plan or a higher policy limit")
 			return nil
 		}

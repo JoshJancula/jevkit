@@ -36,7 +36,7 @@ func (a *App) sdlcPromptCacheDecision(ctx context.Context, store *ledger.Store, 
 		}
 	}
 	_ = a.recordDecision(store, ledger.Decision{
-		RunID: run.RunID, Kind: "prompt-cache", Stage: run.Adaptive.Stage,
+		RunID: run.RunID, Kind: ledger.KindPromptCache, Stage: run.Adaptive.Stage,
 		Invocation: req.Assignment.InvocationID, Runtime: req.Agent.Runtime,
 		Choice: choice, Detail: reason, Next: "invoke agent",
 	})

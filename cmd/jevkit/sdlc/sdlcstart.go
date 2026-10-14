@@ -248,7 +248,7 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 				if err := store.WriteRun(run); err != nil {
 					return err
 				}
-				d := ledger.Decision{RunID: run.RunID, Kind: "workflow-selection", Stage: run.Adaptive.Stage, Trigger: "task supplied without workflow", Choice: wf.Name, Next: "start workflow"}
+				d := ledger.Decision{RunID: run.RunID, Kind: ledger.KindWorkflowSelection, Stage: run.Adaptive.Stage, Trigger: "task supplied without workflow", Choice: wf.Name, Next: "start workflow"}
 				if selection != nil {
 					d.Confidence = &selection.Decision.Confidence
 					d.Outcome = selection.Decision.Decision

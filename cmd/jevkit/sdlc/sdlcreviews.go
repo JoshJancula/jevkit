@@ -224,7 +224,7 @@ func (a *App) sdlcNoteCancelledReview(runID string, assignment adaptive.Assignme
 			Invocation: assignment.InvocationID, Reason: reason,
 		})
 		return a.recordDecision(store, ledger.Decision{
-			RunID: runID, Kind: "invocation-outcome", Stage: assignment.Role,
+			RunID: runID, Kind: ledger.KindInvocationOutcome, Stage: assignment.Role,
 			Invocation: assignment.InvocationID, Runtime: assignment.Runtime,
 			Trigger: assignment.AgentID, Choice: "cancelled", Outcome: run.Adaptive.Stage,
 			Detail: reason, Next: "usage already incurred remains charged",
@@ -237,7 +237,7 @@ func (a *App) sdlcIgnoreStaleReview(store *ledger.Store, runID string, run *ledg
 		return err
 	}
 	_ = a.recordDecision(store, ledger.Decision{
-		RunID: runID, Kind: "invocation-outcome", Stage: run.Adaptive.Stage,
+		RunID: runID, Kind: ledger.KindInvocationOutcome, Stage: run.Adaptive.Stage,
 		Invocation: result.InvocationID, Trigger: result.AgentID, Choice: "cancelled",
 		Outcome: run.Adaptive.Stage, Detail: reason + "; outcome was " + result.Outcome,
 		Next: "usage already incurred remains charged",

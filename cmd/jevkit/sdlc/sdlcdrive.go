@@ -97,7 +97,7 @@ func (a *App) pauseDriveError(runID string, cause error) error {
 		if err := store.WriteRun(run); err != nil {
 			return err
 		}
-		return a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "stage-transition", Stage: role,
+		return a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindStageTransition, Stage: role,
 			Trigger: "driver error", Choice: adaptive.Paused, Outcome: st.Outcome, Detail: cause.Error(),
 			Next: next})
 	})
@@ -277,7 +277,7 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 			}
 		}
 		if req.Compact {
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: execErr.Error(), Next: "pause run"})
+			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: execErr.Error(), Next: "pause run"})
 			return a.sdlcFailAssignment(runID, *assignment, execErr)
 		}
 		if errors.Is(execErr, context.DeadlineExceeded) {
@@ -364,7 +364,7 @@ func (a *App) sdlcPauseUnsafeReview(runID string, assignment adaptive.Assignment
 			return err
 		}
 		_ = store.AppendEvent(ledger.Event{At: run.UpdatedAt, RunID: runID, Stage: adaptive.Paused, Outcome: st.Outcome, Agent: assignment.AgentID, Runtime: assignment.Runtime, Invocation: assignment.InvocationID, Reason: cause.Error()})
-		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "stage-transition", Stage: adaptive.Assessing, Invocation: assignment.InvocationID, Trigger: "unsafe review artifact", Choice: adaptive.Paused, Outcome: st.Outcome, Detail: cause.Error(), Next: "start a new SDLC run"})
+		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindStageTransition, Stage: adaptive.Assessing, Invocation: assignment.InvocationID, Trigger: "unsafe review artifact", Choice: adaptive.Paused, Outcome: st.Outcome, Detail: cause.Error(), Next: "start a new SDLC run"})
 		return nil
 	})
 	if err != nil {
@@ -378,7 +378,7 @@ func (a *App) sdlcTimeoutAssignment(runID string, assignment adaptive.Assignment
 	if err := a.sdlcRecordResult(runID, result, "", nil); err != nil {
 		return err
 	}
-	return app.Failf("run %s paused: %s", runID, map[string]string{"timed-out": "invocation-timeout", "run-time-exhausted": "run-time-budget-exhausted"}[outcome])
+	return app.Failf("run %s paused: %s", runID, map[string]string{"timed-out": adaptive.OutcomeInvocationTimeout, "run-time-exhausted": adaptive.OutcomeRunTimeBudgetExhausted}[outcome])
 }
 
 func (a *App) sdlcFailAssignment(runID string, assignment adaptive.Assignment, cause error) error {
@@ -402,7 +402,7 @@ func (a *App) sdlcFailAssignment(runID string, assignment adaptive.Assignment, c
 		if err := store.WriteRun(run); err != nil {
 			return err
 		}
-		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "stage-transition", Stage: assignment.Role,
+		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindStageTransition, Stage: assignment.Role,
 			Invocation: assignment.InvocationID, Runtime: assignment.Runtime, Trigger: "invocation error", Choice: adaptive.Paused,
 			Outcome: st.Outcome, Detail: cause.Error(), Next: "fix the invocation error; jevkit sdlc resume " + runID + " --retry-failed"})
 		return nil
@@ -421,10 +421,10 @@ func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run le
 		}
 		if strategy == "compact" && agent.Runtime == "codex" {
 			if err := worker.CompactCodex(ctx, agent.Binary, a.WorkDir, sessionID); err != nil {
-				_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "failed", Outcome: err.Error(), Next: "pause run"})
+				_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "failed", Outcome: err.Error(), Next: "pause run"})
 				return a.sdlcFailAssignment(runID, *assignment, err)
 			}
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "completed", Next: "resume compacted session"})
+			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "completed", Next: "resume compacted session"})
 		}
 		if strategy == "fresh" && len(run.Sessions) > 0 {
 			req.Task += "\n\nContext recovered from saved run artifacts. This is a new conversation; the original agent conversation is unavailable here."
@@ -527,10 +527,10 @@ func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *
 	if req.Compact {
 		if !reply.CompactCompleted {
 			err := fmt.Errorf("claude /compact did not confirm completion")
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: err.Error(), Next: "pause run"})
+			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: err.Error(), Next: "pause run"})
 			return a.sdlcFailAssignment(runID, *assignment, err)
 		}
-		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "session-compaction", Invocation: assignment.InvocationID, Runtime: "claude", Choice: "completed", Next: "continue agent work"})
+		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Invocation: assignment.InvocationID, Runtime: "claude", Choice: "completed", Next: "continue agent work"})
 	}
 	if reply.ReportedOutcome != "" && reply.ReportedOutcome != reply.Outcome {
 		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "reply-normalization", Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Runtime: agent.Runtime, Trigger: reply.ReportedOutcome, Choice: reply.Outcome, Detail: "accepted an unambiguous role-prefixed outcome", Next: "apply agent result"})

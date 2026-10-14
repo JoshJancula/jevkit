@@ -38,7 +38,7 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 		return false, err
 	}
 	if remaining <= 0 {
-		run.Adaptive.Pause("run-time-budget-exhausted")
+		run.Adaptive.Pause(adaptive.OutcomeRunTimeBudgetExhausted)
 		_ = store.WriteRun(run)
 		return true, app.Failf("run %s paused: %s", run.RunID, run.Adaptive.Outcome)
 	}
@@ -197,7 +197,7 @@ func (a *App) driveAutoChild(ctx context.Context, parent ledger.Run) (bool, erro
 	if child.Adaptive.Stage != adaptive.Done && child.Adaptive.Stage != adaptive.Paused {
 		if err := a.sdlcDrive(ctx, child.RunID); err != nil {
 			if latest, readErr := childStore.ReadRun(); readErr == nil && latest.Adaptive != nil && latest.Adaptive.Stage == adaptive.Paused {
-				parent.Adaptive.Pause("automatic-child-paused")
+				parent.Adaptive.Pause(adaptive.OutcomeAutomaticChildPaused)
 				_ = a.RunStore(parent.RunID).WriteRun(parent)
 			}
 			return true, err
@@ -208,7 +208,7 @@ func (a *App) driveAutoChild(ctx context.Context, parent ledger.Run) (bool, erro
 		}
 	}
 	if child.Adaptive.Stage == adaptive.Paused {
-		parent.Adaptive.Pause("automatic-child-paused")
+		parent.Adaptive.Pause(adaptive.OutcomeAutomaticChildPaused)
 		_ = a.RunStore(parent.RunID).WriteRun(parent)
 		return true, app.Failf("run %s paused: automatic child %s", parent.RunID, child.RunID)
 	}

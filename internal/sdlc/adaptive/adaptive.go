@@ -331,7 +331,7 @@ func (s *State) apply(r Result) error {
 	delete(s.Assignments, r.InvocationID)
 	s.EstimatedCostUSD += r.CostUSD
 	if !s.TreeBudget && s.MaxEstimatedCostUSD > 0 && s.EstimatedCostUSD > s.MaxEstimatedCostUSD {
-		s.Pause("cost-budget-exhausted")
+		s.Pause(OutcomeCostBudgetExhausted)
 		return nil
 	}
 	if r.Outcome == "handoff" {
@@ -340,7 +340,7 @@ func (s *State) apply(r Result) error {
 		}
 		if s.HandoffCount >= 2 {
 			s.PendingPhase = s.Stage
-			s.Pause("handoff-budget-exhausted")
+			s.Pause(OutcomeHandoffBudgetExhausted)
 			return nil
 		}
 		s.HandoffCount++
@@ -358,11 +358,11 @@ func (s *State) apply(r Result) error {
 	s.HandoffFallbackUsed = false
 	s.HandoffExcluded = nil
 	if r.Outcome == "timed-out" {
-		s.Pause("invocation-timeout")
+		s.Pause(OutcomeInvocationTimeout)
 		return nil
 	}
 	if r.Outcome == "run-time-exhausted" {
-		s.Pause("run-time-budget-exhausted")
+		s.Pause(OutcomeRunTimeBudgetExhausted)
 		return nil
 	}
 	if r.Outcome == "auth-failed" || r.Outcome == "invocation-failed" {
@@ -399,7 +399,7 @@ func (s *State) apply(r Result) error {
 }
 func (s *State) applySpecializing(a Assignment, r Result) error {
 	if r.Outcome == "failed" {
-		s.Pause("specialist-failed")
+		s.Pause(OutcomeSpecialistFailed)
 		return nil
 	}
 	if len(s.SpecialistQueue) == 0 || r.Revision != a.Revision {
@@ -456,7 +456,7 @@ func (s *State) applyPlanning(a Assignment, r Result) error {
 		}
 		s.PlanRevision, s.Stage = r.Revision, Implementing
 	case "failed":
-		s.Stage, s.Outcome = Paused, "planner-failed"
+		s.Stage, s.Outcome = Paused, OutcomePlannerFailed
 	default:
 		return fmt.Errorf("adaptive: invalid planning outcome %q", r.Outcome)
 	}
@@ -482,14 +482,14 @@ func (s *State) applyImplementing(a Assignment, r Result) error {
 		}
 		s.RevisionCount++
 		if !s.TreeBudget && s.RevisionCount > s.MaxRevisions {
-			s.Pause("revision-budget-exhausted")
+			s.Pause(OutcomeRevisionBudgetExhausted)
 			return nil
 		}
 		s.DiffRevision, s.Stage = r.Revision, Verifying
 		s.LastImplementerBinding = a.Binding
 		InvalidateOnCandidateChange(s)
 	case "failed":
-		s.Stage, s.Outcome = Paused, "implementer-failed"
+		s.Stage, s.Outcome = Paused, OutcomeImplementerFailed
 	default:
 		return fmt.Errorf("adaptive: invalid implementation outcome %q", r.Outcome)
 	}
@@ -514,7 +514,7 @@ func (s *State) applyAssessing(a Assignment, r Result) error {
 	if r.Outcome == "changes-required" {
 		s.rememberRejection(a, r)
 		if !s.TreeBudget && s.RevisionCount >= s.MaxRevisions {
-			s.Pause("revision-budget-exhausted")
+			s.Pause(OutcomeRevisionBudgetExhausted)
 		} else {
 			s.Stage = Implementing
 		}
@@ -539,7 +539,7 @@ func (s *State) applyAssessing(a Assignment, r Result) error {
 			}
 			s.Stage, s.Outcome = Done, "approved"
 		} else if !s.TreeBudget && s.RevisionCount >= s.MaxRevisions {
-			s.Pause("revision-budget-exhausted")
+			s.Pause(OutcomeRevisionBudgetExhausted)
 		} else {
 			s.Stage = Implementing
 		}
@@ -559,14 +559,14 @@ func (s *State) implementationMadeNoProgress() {
 	s.NoProgressCount++
 	s.PendingReason = "the existing candidate still requires verification or review; inspect the saved findings and check logs, then make a concrete repair or hand off with the blocker and evidence"
 	if s.NoProgressCount >= 2 {
-		s.Pause("implementer-failed")
+		s.Pause(OutcomeImplementerFailed)
 		s.PendingReason = "two implementation attempts produced no new candidate; " + s.PendingReason
 	}
 }
 
 func BudgetPause(reason string) bool {
 	switch reason {
-	case "assignment-budget-exhausted", "revision-budget-exhausted", "cost-budget-exhausted", "run-time-budget-exhausted", "run-time-exhausted", "workflow-child-budget-exhausted", "workflow-budget-exhausted", "stage-step-budget-exhausted", "fanout-budget-exhausted":
+	case OutcomeAssignmentBudgetExhausted, OutcomeRevisionBudgetExhausted, OutcomeCostBudgetExhausted, OutcomeRunTimeBudgetExhausted, "run-time-exhausted", "workflow-child-budget-exhausted", "workflow-budget-exhausted", "stage-step-budget-exhausted", OutcomeFanoutBudgetExhausted:
 		return true
 	}
 	return false
@@ -583,7 +583,7 @@ func (s *State) Pause(reason string) {
 		}
 		return
 	}
-	if reason == "invocation-timeout" || reason == "session-recovery-required" {
+	if reason == OutcomeInvocationTimeout || reason == OutcomeSessionRecoveryRequired {
 		s.RetryPhase = s.Stage
 	}
 	s.Stage, s.Outcome = Paused, reason

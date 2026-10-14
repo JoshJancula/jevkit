@@ -1,12 +1,14 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
+	"github.com/JoshJancula/jevkit/internal/agents"
 	"github.com/JoshJancula/jevkit/internal/breaker"
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/keystore"
@@ -86,7 +88,8 @@ do not change the exit status.`,
 				a.Outf("%s", doc)
 				return nil
 			}
-			changed, err := jevmcp.WriteConfigFile(merge, name, command)
+			changed := false
+			err := agents.InstallMCP(agents.ClaudeName, agents.InstallOptions{MCPPath: merge, MCPName: name, Binary: command, Preview: func(p agents.FilePreview) { changed = !bytes.Equal(p.Before, p.After) }})
 			if err != nil {
 				return app.Failf("merge %s: %v", merge, err)
 			}

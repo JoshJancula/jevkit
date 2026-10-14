@@ -17,12 +17,16 @@ const (
 // InstallMCP merges the jevkit MCP server entry into the agent-specific
 // client config. Idempotent; DryRun only reports a preview.
 func InstallMCP(name string, opts InstallOptions) error {
-	path, err := MCPConfigPath(name, opts)
+	path, err := selectedMCPPath(name, opts)
 	if err != nil {
 		return err
 	}
 	binary := withBinary(opts.Binary, "jevkit")
 	return installFile(opts, path, func(existing []byte) ([]byte, error) {
+		if opts.MCPName != "" && opts.MCPName != jevmcp.DefaultServerName {
+			out, _, err := jevmcp.MergeConfig(existing, opts.MCPName, binary)
+			return out, err
+		}
 		return mergeMCP(name, existing, binary)
 	})
 }
@@ -30,13 +34,34 @@ func InstallMCP(name string, opts InstallOptions) error {
 // UninstallMCP restores the MCP config from its first-install backup, or
 // strips the jevkit entry when no backup exists.
 func UninstallMCP(name string, opts InstallOptions) error {
-	path, err := MCPConfigPath(name, opts)
+	path, err := selectedMCPPath(name, opts)
 	if err != nil {
 		return err
 	}
 	return uninstallFile(opts, path, func(existing []byte) ([]byte, error) {
+		if opts.MCPName != "" && opts.MCPName != jevmcp.DefaultServerName {
+			return stripJSONServer(existing, opts.MCPName)
+		}
 		return stripMCP(name, existing)
 	})
+}
+
+func selectedMCPPath(name string, opts InstallOptions) (string, error) {
+	if opts.MCPPath != "" {
+		return opts.MCPPath, nil
+	}
+	return MCPConfigPath(name, opts)
+}
+
+func stripJSONServer(existing []byte, server string) ([]byte, error) {
+	doc, err := decodeJSONObject(existing, "mcp config")
+	if err != nil {
+		return nil, err
+	}
+	if servers, ok := doc["mcpServers"].(map[string]any); ok {
+		delete(servers, server)
+	}
+	return marshalSettings(doc)
 }
 
 func mergeMCP(name string, existing []byte, binary string) ([]byte, error) {

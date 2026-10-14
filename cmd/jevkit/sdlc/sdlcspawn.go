@@ -86,7 +86,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			return app.Failf("%v", err)
 		}
 		if remaining <= 0 {
-			return a.pauseSpawnLocked(parent, store, "run-time-budget-exhausted")
+			return a.pauseSpawnLocked(parent, store, adaptive.OutcomeRunTimeBudgetExhausted)
 		}
 		if parent.Depth >= sdlcMaxChildDepth {
 			return a.pauseSpawnLocked(parent, store, "workflow-depth-exhausted")
@@ -242,7 +242,7 @@ func (a *App) finishSpawn(runID, childID string, store *ledger.Store, child ledg
 			return store.WriteRun(parent)
 		})
 	}
-	if child.Adaptive.Stage == adaptive.Paused && child.Adaptive.Outcome == "plan-approval-required" {
+	if child.Adaptive.Stage == adaptive.Paused && child.Adaptive.Outcome == adaptive.OutcomePlanApprovalRequired {
 		return store.WithRunLock(func() error {
 			parent, err := store.ReadRun()
 			if err != nil {
@@ -251,7 +251,7 @@ func (a *App) finishSpawn(runID, childID string, store *ledger.Store, child ledg
 			parent.Adaptive.PendingDecision = "child-plan-approval"
 			parent.Adaptive.PendingPhase = "spawn"
 			parent.Adaptive.PendingReason = "Review and approve the plan for child run " + childID + "."
-			parent.Adaptive.Pause("child-plan-approval-required")
+			parent.Adaptive.Pause(adaptive.OutcomeChildPlanApprovalRequired)
 			parent.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
 			return store.WriteRun(parent)
 		})

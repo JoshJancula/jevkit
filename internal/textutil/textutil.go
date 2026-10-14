@@ -103,3 +103,6 @@ func ceilRune(s string, n int) int {
 	}
 	return min(n, len(s))
 }
+
+// ShortHex clips a displayed digest to n characters.
+func ShortHex(value string, n int) string { return Truncate(strings.TrimSpace(value), n) }

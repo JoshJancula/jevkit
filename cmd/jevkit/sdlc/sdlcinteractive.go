@@ -98,9 +98,9 @@ func (a *App) sdlcApprovalTarget(rootID string) (string, ledger.Run, error) {
 		return "", ledger.Run{}, app.Failf("run %s has no adaptive state", rootID)
 	}
 	switch run.Adaptive.Outcome {
-	case "plan-approval-required":
+	case adaptive.OutcomePlanApprovalRequired:
 		return rootID, run, nil
-	case "child-plan-approval-required":
+	case adaptive.OutcomeChildPlanApprovalRequired:
 		if run.StageFlow == nil || run.StageFlow.ChildRunID == "" {
 			return "", ledger.Run{}, app.Failf("run %s has no child plan", rootID)
 		}
@@ -365,7 +365,7 @@ func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
 		if err != nil {
 			return err
 		}
-		if run.Adaptive == nil || run.Adaptive.Stage != adaptive.Paused || run.Adaptive.Outcome != "plan-approval-required" || len(run.Adaptive.Assignments) != 0 {
+		if run.Adaptive == nil || run.Adaptive.Stage != adaptive.Paused || run.Adaptive.Outcome != adaptive.OutcomePlanApprovalRequired || len(run.Adaptive.Assignments) != 0 {
 			return app.Usagef("run %s is not awaiting plan feedback", targetID)
 		}
 		plan, err := store.ReadArtifact("plan.md")
@@ -415,7 +415,7 @@ func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
 		if err != nil {
 			return err
 		}
-		if parent.Adaptive == nil || parent.Adaptive.Outcome != "child-plan-approval-required" || parent.StageFlow == nil || parent.StageFlow.ChildRunID != targetID {
+		if parent.Adaptive == nil || parent.Adaptive.Outcome != adaptive.OutcomeChildPlanApprovalRequired || parent.StageFlow == nil || parent.StageFlow.ChildRunID != targetID {
 			return app.Failf("parent run %s changed while requesting plan changes", rootID)
 		}
 		parent.Adaptive.Stage, parent.Adaptive.Outcome = "spawn", ""

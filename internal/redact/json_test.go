@@ -88,14 +88,14 @@ func TestApplyJSONKeyCollisionFailsClosed(t *testing.T) {
 	in := `{"ghp_aaaaaaaaaaaaaaaaaaaaaaaa":"a","ghp_bbbbbbbbbbbbbbbbbbbbbbbb":"b"}`
 	if _, _, err := r.ApplyJSON([]byte(in)); err == nil {
 		t.Fatal("expected a collision error")
-	} else if jev.CodeOf(err) != jev.CodeRejected {
+	} else if codeOf(err) != jev.CodeRejected {
 		t.Errorf("err = %v, want CodeRejected", err)
 	}
 }
 
 func TestApplyJSONInvalidJSONRejected(t *testing.T) {
 	r := mustNew(t, Options{})
-	if _, _, err := r.ApplyJSON([]byte(`{not json`)); jev.CodeOf(err) != jev.CodeRejected {
+	if _, _, err := r.ApplyJSON([]byte(`{not json`)); codeOf(err) != jev.CodeRejected {
 		t.Errorf("err = %v, want CodeRejected", err)
 	}
 }

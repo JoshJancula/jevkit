@@ -212,10 +212,7 @@ func shortID(id string) string {
 	if id == "" {
 		return "none"
 	}
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
+	return textutil.ShortHex(id, 12)
 }
 
 type boundedOutput struct {

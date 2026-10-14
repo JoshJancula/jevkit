@@ -191,7 +191,7 @@ func TestOptionsFromEnv(t *testing.T) {
 func assertRejected(t *testing.T, err error) {
 	t.Helper()
 	var je *jev.Error
-	if !errors.As(err, &je) || je.Code != jev.CodeRejected || jev.CodeOf(err) != jev.CodeRejected {
+	if !errors.As(err, &je) || je.Code != jev.CodeRejected || codeOf(err) != jev.CodeRejected {
 		t.Fatalf("want code-3 reject error, got %v", err)
 	}
 }
@@ -298,4 +298,11 @@ func TestPropertySeededSecrets(t *testing.T) {
 			}
 		}
 	}
+}
+
+func codeOf(err error) jev.Code {
+	if e, ok := errors.AsType[*jev.Error](err); ok {
+		return e.Code
+	}
+	return 0
 }

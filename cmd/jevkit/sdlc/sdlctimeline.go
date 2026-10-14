@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 )
 
@@ -28,7 +30,7 @@ func (a *App) sdlcShowTimeline(infos map[string]sdlcRunInfo, rootID string) {
 					continue
 				}
 				action := d.Kind
-				if d.Kind == "invocation-outcome" {
+				if d.Kind == ledger.KindInvocationOutcome {
 					action = d.Trigger + ": " + d.Choice
 				} else if d.Choice != "" {
 					action += ": " + d.Choice
@@ -75,9 +77,9 @@ func (a *App) sdlcShowTimeline(infos map[string]sdlcRunInfo, rootID string) {
 
 func sdlcTimelineKind(kind, trigger string) bool {
 	switch kind {
-	case "invocation-outcome", "supervisor-verification", "plan-approval", "command-authorization", "retry", "fanout-integration", "review-followup":
+	case ledger.KindInvocationOutcome, "supervisor-verification", "plan-approval", "command-authorization", ledger.KindRetry, "fanout-integration", "review-followup":
 		return true
-	case "stage-transition":
+	case ledger.KindStageTransition:
 		return trigger == "workflow question"
 	default:
 		return false

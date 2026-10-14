@@ -251,12 +251,12 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			}
 			m.paused = fresh.Adaptive != nil && fresh.Adaptive.Stage == "paused"
 			m.canExtend = m.paused && (adaptive.BudgetPause(fresh.Adaptive.Outcome) || a.budgetRecoveryRun(fresh).RunID != fresh.RunID) && retry != nil
-			m.canRetry = m.paused && (pauseRetryable(fresh.Adaptive.Outcome) || fresh.Adaptive.PendingDecision != "" || fresh.Adaptive.Outcome == "automatic-child-paused")
+			m.canRetry = m.paused && (pauseRetryable(fresh.Adaptive.Outcome) || fresh.Adaptive.PendingDecision != "" || fresh.Adaptive.Outcome == adaptive.OutcomeAutomaticChildPaused)
 			m.retryAction = ""
 			if m.canRetry {
 				m.retryAction = sdlcRetryAction(fresh)
 			}
-			if !m.paused || !tty || fresh.Adaptive.Outcome == "plan-approval-required" || fresh.Adaptive.Outcome == "child-plan-approval-required" {
+			if !m.paused || !tty || fresh.Adaptive.Outcome == adaptive.OutcomePlanApprovalRequired || fresh.Adaptive.Outcome == adaptive.OutcomeChildPlanApprovalRequired {
 				m.finished = true
 			}
 		case b, open := <-inputBytes:
@@ -384,16 +384,16 @@ func (a *App) sdlcPauseCause(root string, driveErr error) string {
 	if decisions, err := a.RunStore(root).ReadDecisions(); err == nil {
 		latestPause := -1
 		for i, decision := range slices.Backward(decisions) {
-			if decision.Kind == "stage-transition" && decision.Choice == "paused" {
+			if decision.Kind == ledger.KindStageTransition && decision.Choice == "paused" {
 				latestPause = i
 				break
 			}
 		}
 		for i := latestPause - 1; i >= 0; i-- {
-			if decisions[i].Kind == "stage-transition" || decisions[i].Kind == "retry" {
+			if decisions[i].Kind == ledger.KindStageTransition || decisions[i].Kind == ledger.KindRetry {
 				break
 			}
-			if decisions[i].Kind == "invocation-outcome" && decisions[i].Outcome == "paused" && decisions[i].Detail != "" {
+			if decisions[i].Kind == ledger.KindInvocationOutcome && decisions[i].Outcome == "paused" && decisions[i].Detail != "" {
 				return decisions[i].Detail
 			}
 		}
@@ -463,9 +463,9 @@ func sdlcRetryAction(run ledger.Run) string {
 	switch st.Outcome {
 	case adaptive.OutcomeVerificationEnvironment:
 		return "re-run verification (no revision is spent)"
-	case "review-workspace-drift", "review-recovery-invalid":
+	case adaptive.OutcomeReviewWorkspaceDrift, adaptive.OutcomeReviewRecoveryInvalid:
 		return "reassess the current workspace"
-	case "automatic-child-paused":
+	case adaptive.OutcomeAutomaticChildPaused:
 		return "resume the parent after the child run"
 	}
 	if st.PendingDecision != "" {

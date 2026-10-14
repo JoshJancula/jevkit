@@ -40,7 +40,7 @@ func (a *App) sdlcReviewFollowup(ctx context.Context, reviewID string) error {
 	var answer, source string
 	for _, d := range slices.Backward(decisions) {
 
-		if d.Kind != "invocation-outcome" || d.Choice != "answer" || !app.RunIDPattern.MatchString(d.Invocation) {
+		if d.Kind != ledger.KindInvocationOutcome || d.Choice != "answer" || !app.RunIDPattern.MatchString(d.Invocation) {
 			continue
 		}
 		artifact := "responses/" + d.Invocation + ".txt"

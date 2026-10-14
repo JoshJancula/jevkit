@@ -114,10 +114,10 @@ func (a *App) historicalActiveTime(root ledger.Run) (float64, bool) {
 			if err != nil {
 				continue
 			}
-			if d.Kind == "agent-selection" && d.Invocation != "" {
+			if d.Kind == ledger.KindAgentSelection && d.Invocation != "" {
 				starts[d.Invocation] = at
 			}
-			if d.Kind == "invocation-outcome" {
+			if d.Kind == ledger.KindInvocationOutcome {
 				if start, ok := starts[d.Invocation]; ok && !at.Before(start) {
 					intervals = append(intervals, interval{start, at})
 					delete(starts, d.Invocation)
@@ -229,14 +229,14 @@ func (a *App) budgetGate(run *ledger.Run, p enrollment.Policy, kind string) erro
 	}
 	run.Adaptive.BudgetBlockers = blocked
 	run.Adaptive.PendingReason = "budget exhausted: " + strings.Join(blocked, ", ")
-	reason := "assignment-budget-exhausted"
+	reason := adaptive.OutcomeAssignmentBudgetExhausted
 	switch blocked[0] {
 	case "time":
-		reason = "run-time-budget-exhausted"
+		reason = adaptive.OutcomeRunTimeBudgetExhausted
 	case "cost-usd":
-		reason = "cost-budget-exhausted"
+		reason = adaptive.OutcomeCostBudgetExhausted
 	case "revisions":
-		reason = "revision-budget-exhausted"
+		reason = adaptive.OutcomeRevisionBudgetExhausted
 	case "children":
 		reason = "workflow-child-budget-exhausted"
 	case "steps":
@@ -444,15 +444,15 @@ func recoveryBudgetKind(run ledger.Run) string {
 	// Legacy records may lack their phase; the known limit still yields a command.
 	if run.Adaptive.BudgetPhase == "" && adaptive.BudgetPause(run.Adaptive.Outcome) {
 		switch run.Adaptive.Outcome {
-		case "assignment-budget-exhausted":
+		case adaptive.OutcomeAssignmentBudgetExhausted:
 			kind = "assignment"
-		case "revision-budget-exhausted":
+		case adaptive.OutcomeRevisionBudgetExhausted:
 			kind = "revision"
 		case "workflow-child-budget-exhausted":
 			kind = "child"
 		case "stage-step-budget-exhausted":
 			kind = "step"
-		case "fanout-budget-exhausted":
+		case adaptive.OutcomeFanoutBudgetExhausted:
 			kind = "fanout"
 		}
 	}

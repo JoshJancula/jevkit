@@ -57,7 +57,7 @@ func (a *App) sdlcDriveQuestion(ctx context.Context, runID string, store *ledger
 		if err := store.WriteRun(run); err != nil {
 			return app.Failf("store question: %v", err)
 		}
-		if err := a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "stage-transition", Stage: stage.ID, Trigger: "workflow question", Choice: answer, Outcome: reason, Next: run.StageFlow.Current}); err != nil {
+		if err := a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindStageTransition, Stage: stage.ID, Trigger: "workflow question", Choice: answer, Outcome: reason, Next: run.StageFlow.Current}); err != nil {
 			return err
 		}
 		if answer == "fallback" {

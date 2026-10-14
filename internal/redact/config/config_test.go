@@ -59,8 +59,8 @@ func wantConfigErr(t *testing.T, err error, file, key string) *Error {
 	if err == nil {
 		t.Fatalf("want error for %s key %q, got nil", file, key)
 	}
-	if jev.CodeOf(err) != jev.CodeRejected {
-		t.Fatalf("code = %d, want %d (rejected): %v", jev.CodeOf(err), jev.CodeRejected, err)
+	if codeOf(err) != jev.CodeRejected {
+		t.Fatalf("code = %d, want %d (rejected): %v", codeOf(err), jev.CodeRejected, err)
 	}
 	var ce *Error
 	if !errors.As(err, &ce) {
@@ -346,7 +346,7 @@ func TestFailClosed(t *testing.T) {
 					_, err = load(t, "", p)
 				}
 				if tc.key == "" {
-					if err == nil || jev.CodeOf(err) != jev.CodeRejected {
+					if err == nil || codeOf(err) != jev.CodeRejected {
 						t.Fatalf("%s: want code-3 reject, got %v", layer.name, err)
 					}
 					var ce *Error
@@ -518,7 +518,7 @@ func TestSaltFile(t *testing.T) {
 	_ = wantConfigErr(t, err, bad, "")
 
 	_, err = LoadSalt("")
-	if jev.CodeOf(err) != jev.CodeRejected {
+	if codeOf(err) != jev.CodeRejected {
 		t.Fatalf("empty salt path should reject: %v", err)
 	}
 }
@@ -527,7 +527,7 @@ func TestStableWithoutSaltFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	user := write(t, dir, "u.yaml", "version: 1\nplaceholder: stable\n", 0o600)
 	_, err := Load(LoadOptions{UserPath: user})
-	if jev.CodeOf(err) != jev.CodeRejected {
+	if codeOf(err) != jev.CodeRejected {
 		t.Fatalf("want code-3 reject, got %v", err)
 	}
 }
@@ -677,4 +677,11 @@ func TestReviewSettings(t *testing.T) {
 		_, err := load(t, "", p)
 		_ = wantConfigErr(t, err, p, strings.Split(k, ":")[0])
 	}
+}
+
+func codeOf(err error) jev.Code {
+	if e, ok := errors.AsType[*jev.Error](err); ok {
+		return e.Code
+	}
+	return 0
 }

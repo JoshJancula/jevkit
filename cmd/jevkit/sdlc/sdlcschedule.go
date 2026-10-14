@@ -191,7 +191,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 			a.Outf("run %s: integration %s — %s\n", runID, run.Integration.Status, run.Integration.Summary)
 			return true, nil
 		}
-		return true, a.pauseFanout(store, runID, "fanout-subtask-failed")
+		return true, a.pauseFanout(store, runID, adaptive.OutcomeFanoutSubtaskFailed)
 	}
 
 	remaining, err := a.treeRemaining(run, policy)
@@ -228,11 +228,11 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 			a.Outf("run %s: fan-out has %d in-flight subtask(s)\n", runID, run.Fanout.InFlight())
 			return true, nil
 		}
-		reason := "fanout-budget-exhausted"
+		reason := adaptive.OutcomeFanoutBudgetExhausted
 		if remaining <= 0 {
 			reason = "run-time-exhausted"
 		} else if !costOK {
-			reason = "cost-budget-exhausted"
+			reason = adaptive.OutcomeCostBudgetExhausted
 		}
 		return true, a.pauseFanout(store, runID, reason)
 	}
@@ -348,7 +348,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 				if len(reserved) > 0 {
 					break
 				}
-				return true, a.pauseFanout(store, runID, "fanout-budget-exhausted")
+				return true, a.pauseFanout(store, runID, adaptive.OutcomeFanoutBudgetExhausted)
 			}
 			if strings.Contains(err.Error(), "is ") {
 				run, _ = store.ReadRun()
@@ -380,7 +380,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 		if run.Integration != nil && (run.Integration.Status == adaptive.IntegrationStatusRepair || run.Integration.Status == adaptive.IntegrationStatusPaused) {
 			return true, nil
 		}
-		return true, a.pauseFanout(store, runID, "fanout-subtask-failed")
+		return true, a.pauseFanout(store, runID, adaptive.OutcomeFanoutSubtaskFailed)
 	}
 	return true, nil
 }
@@ -537,8 +537,8 @@ func (a *App) completeFanout(store *ledger.Store, subtaskID string, assignment a
 			return err
 		}
 		if status == adaptive.SubtaskTimedOut {
-			r.Adaptive.Pause("invocation-timeout")
-			s.PauseReason = "invocation-timeout"
+			r.Adaptive.Pause(adaptive.OutcomeInvocationTimeout)
+			s.PauseReason = adaptive.OutcomeInvocationTimeout
 		}
 		return a.completeBudget(r, assignment.InvocationID, result.Outcome == "changed", result.CostUSD)
 	})

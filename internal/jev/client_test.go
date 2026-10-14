@@ -155,7 +155,7 @@ func TestBreakerOpenDeclines(t *testing.T) {
 	c, _, _ := testClient(srv.URL)
 	_, _ = c.Ask(context.Background(), sampleRequest())
 	_, err := c.Ask(context.Background(), sampleRequest())
-	if CodeOf(err) != CodeDeclined || n.Load() != 1 {
+	if codeOf(err) != CodeDeclined || n.Load() != 1 {
 		t.Fatalf("err = %v calls = %d", err, n.Load())
 	}
 }
@@ -190,7 +190,7 @@ func TestMalformedBody(t *testing.T) {
 			srv, n, _, _ := newServer(t, step{200, body})
 			c, _, _ := testClient(srv.URL)
 			_, err := c.Ask(context.Background(), sampleRequest())
-			if CodeOf(err) != CodeTransport {
+			if codeOf(err) != CodeTransport {
 				t.Fatalf("err = %v", err)
 			}
 			if n.Load() != 1 {
@@ -227,7 +227,7 @@ func TestInputRejectedBeforeNetwork(t *testing.T) {
 			srv, n, _, _ := newServer(t, step{200, okBody})
 			c, _, br := testClient(srv.URL)
 			_, err := c.Ask(context.Background(), req)
-			if CodeOf(err) != CodeRejected {
+			if codeOf(err) != CodeRejected {
 				t.Fatalf("err = %v", err)
 			}
 			if n.Load() != 0 || br.IsOpen() {
@@ -275,7 +275,7 @@ func TestKeyNeverInErrors(t *testing.T) {
 		c, _, _ := testClient("http://127.0.0.1:1")
 		c.Key = func() (string, error) { return "", errors.New("keychain says " + testKey) }
 		_, err := c.Ask(context.Background(), sampleRequest())
-		if CodeOf(err) != CodeTransport || strings.Contains(err.Error(), testKey) {
+		if codeOf(err) != CodeTransport || strings.Contains(err.Error(), testKey) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -287,7 +287,7 @@ func TestConnectionFailureRetries(t *testing.T) {
 	srv.Close()
 	c, sleeps, _ := testClient(url)
 	_, err := c.Ask(context.Background(), sampleRequest())
-	if CodeOf(err) != CodeTransport || len(*sleeps) != 2 {
+	if codeOf(err) != CodeTransport || len(*sleeps) != 2 {
 		t.Fatalf("err = %v sleeps = %v", err, *sleeps)
 	}
 }
@@ -354,21 +354,21 @@ func TestFixtureTransport(t *testing.T) {
 	t.Run("missing fixture is input rejection", func(t *testing.T) {
 		c, _, _ := newFixtureClient()
 		_, err := c.Ask(context.Background(), req("does-not-exist"))
-		if CodeOf(err) != CodeRejected {
+		if codeOf(err) != CodeRejected {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("unsafe set id", func(t *testing.T) {
 		c, _, _ := newFixtureClient()
 		_, err := c.Ask(context.Background(), req("../../etc/passwd"))
-		if CodeOf(err) != CodeRejected {
+		if codeOf(err) != CodeRejected {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("hash lookup without set id", func(t *testing.T) {
 		c, _, _ := newFixtureClient()
 		_, err := c.Ask(context.Background(), req(""))
-		if CodeOf(err) != CodeRejected {
+		if codeOf(err) != CodeRejected {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -402,4 +402,11 @@ func TestQuestionWireFormat(t *testing.T) {
 	if string(b) != `{"type":"noul","instructions":"i"}` {
 		t.Errorf("noul = %s", b)
 	}
+}
+
+func codeOf(err error) Code {
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.Code
+	}
+	return 0
 }

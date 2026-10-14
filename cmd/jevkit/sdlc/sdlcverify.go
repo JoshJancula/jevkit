@@ -87,7 +87,7 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 	}
 
 	if argvChecksNeedAuthorization(file.Checks, run.AuthorizedChecksRevision, checksDigest) {
-		st.Pause("command-authorization-required")
+		st.Pause(adaptive.OutcomeCommandAuthorizationRequired)
 		st.PendingReason = "authorize planner-proposed commands before verification; use jevkit sdlc resume " + run.RunID + " --authorize-checks"
 		run.Adaptive = st
 		run.UpdatedAt = a.Clock().UTC().Format("2006-01-02T15:04:05Z")
@@ -128,7 +128,7 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 		return false, app.Failf("verification: %v", err)
 	}
 	if err != nil && result.Record.Status == adaptive.VerificationStatusUnauthorized {
-		st.Pause("command-authorization-required")
+		st.Pause(adaptive.OutcomeCommandAuthorizationRequired)
 		st.PendingReason = err.Error()
 		run.Adaptive = st
 		run.UpdatedAt = a.Clock().UTC().Format("2006-01-02T15:04:05Z")
@@ -197,10 +197,7 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 }
 
 func shortHex(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > 12 {
-		return s[:12]
-	}
+	s = textutil.ShortHex(s, 12)
 	if s == "" {
 		return "(none)"
 	}

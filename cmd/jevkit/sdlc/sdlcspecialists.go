@@ -215,7 +215,7 @@ func (a *App) retryActiveSpecialistDecision(ctx context.Context, runID string) (
 		return true, err
 	}
 	if remaining <= 0 {
-		run.Adaptive.Pause("run-time-budget-exhausted")
+		run.Adaptive.Pause(adaptive.OutcomeRunTimeBudgetExhausted)
 		_ = store.WriteRun(run)
 		return true, app.Failf("run %s paused: %s", runID, run.Adaptive.Outcome)
 	}

@@ -164,7 +164,7 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 		if err != nil {
 			return nil, err
 		}
-		if run.Adaptive != nil && run.Adaptive.Outcome == "command-authorization-required" {
+		if run.Adaptive != nil && run.Adaptive.Outcome == adaptive.OutcomeCommandAuthorizationRequired {
 			return nil, app.Failf("run %s paused: authorize planner-proposed commands before continuing; use jevkit sdlc resume %s --authorize-checks", runID, runID)
 		}
 		return nil, app.Failf("run %s paused: approve the saved plan before implementation", runID)
@@ -257,7 +257,7 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 		if st.PendingReason != "" {
 			outcome = st.Role() + "-invocations-exhausted"
 		}
-		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "agent-selection", Stage: st.Stage, Trigger: "assignment requested", Candidates: routingCandidates(roster, st, candidates), Outcome: outcome, Next: "pause run; inspect invocation errors", Detail: st.PendingReason})
+		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindAgentSelection, Stage: st.Stage, Trigger: "assignment requested", Candidates: routingCandidates(roster, st, candidates), Outcome: outcome, Next: "pause run; inspect invocation errors", Detail: st.PendingReason})
 		st.Pause(outcome)
 		run.Adaptive = &st
 		run.UpdatedAt = a.Clock().UTC().Format("2006-01-02T15:04:05Z")
@@ -574,7 +574,7 @@ func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artif
 			st.Pause(st.Role() + "-invocations-exhausted")
 		}
 		if st.BudgetExhausted() {
-			st.Pause("assignment-budget-exhausted")
+			st.Pause(adaptive.OutcomeAssignmentBudgetExhausted)
 		}
 	}
 	if run.StageFlow != nil {
@@ -600,16 +600,16 @@ func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artif
 		}
 		st = *run.Adaptive
 	}
-	_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "invocation-outcome", Stage: previousStage, Invocation: result.InvocationID, Runtime: completedAssignment.Runtime, Trigger: result.AgentID, Choice: result.Outcome, Outcome: st.Stage, Next: st.PendingReason, Detail: result.Reason})
+	_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindInvocationOutcome, Stage: previousStage, Invocation: result.InvocationID, Runtime: completedAssignment.Runtime, Trigger: result.AgentID, Choice: result.Outcome, Outcome: st.Stage, Next: st.PendingReason, Detail: result.Reason})
 	if result.Outcome == "handoff" || result.Outcome == "invocation-failed" || result.Outcome == "auth-failed" {
-		kind := "retry"
+		kind := ledger.KindRetry
 		if result.Outcome == "handoff" {
 			kind = "handoff"
 		}
 		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: kind, Stage: previousStage, Invocation: result.InvocationID, Runtime: completedAssignment.Runtime, Trigger: result.AgentID, Choice: result.Outcome, Outcome: st.Stage, Detail: result.Reason, Next: st.PendingReason})
 	}
 	if st.Stage != previousStage {
-		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "stage-transition", Stage: previousStage, Invocation: result.InvocationID, Trigger: result.Outcome, Choice: st.Stage, Outcome: st.Outcome, Next: st.PendingReason})
+		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindStageTransition, Stage: previousStage, Invocation: result.InvocationID, Trigger: result.Outcome, Choice: st.Stage, Outcome: st.Outcome, Next: st.PendingReason})
 	}
 	a.Outf("run %s: %s", runID, st.Stage)
 	if st.Outcome != "" {
@@ -622,7 +622,7 @@ func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artif
 func (a *App) chooseAssignment(ctx context.Context, run ledger.Run, st adaptive.State, store *ledger.Store, roster enrollment.Roster, candidates []enrollment.Candidate) (enrollment.Candidate, ledger.Decision, error) {
 	runID := run.RunID
 	choice := candidates[0]
-	decision := ledger.Decision{RunID: runID, Kind: "agent-selection", Stage: st.Stage, Trigger: "assignment requested", Rubrics: enrollment.Rubrics(candidates, st.Role())}
+	decision := ledger.Decision{RunID: runID, Kind: ledger.KindAgentSelection, Stage: st.Stage, Trigger: "assignment requested", Rubrics: enrollment.Rubrics(candidates, st.Role())}
 	decision.Candidates = routingCandidates(roster, st, candidates)
 	decision.Outcome = "single eligible binding"
 	if len(candidates) > 1 {

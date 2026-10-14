@@ -1,7 +1,6 @@
 package jev
 
 import (
-	"errors"
 	"fmt"
 )
 
@@ -35,11 +34,3 @@ func (e *Error) Error() string {
 }
 
 func (e *Error) Unwrap() error { return e.Err }
-
-// CodeOf returns the taxonomy code of err, or 0 if it is not an *Error.
-func CodeOf(err error) Code {
-	if je, ok := errors.AsType[*Error](err); ok {
-		return je.Code
-	}
-	return 0
-}

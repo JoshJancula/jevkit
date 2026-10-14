@@ -5,10 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-
-	"github.com/JoshJancula/jevkit/internal/fsutil"
 )
 
 // DefaultServerName is the key under mcpServers that jevkit owns.
@@ -66,24 +62,6 @@ func MergeConfig(existing []byte, name, command string) (out []byte, changed boo
 	doc["mcpServers"] = servers
 	out, err = marshal(doc)
 	return out, true, err
-}
-
-// WriteConfigFile merges the entry into path, creating it (and its directory)
-// if needed. The file is rewritten only when it changes, atomically, keeping
-// its mode.
-func WriteConfigFile(path, name, command string) (changed bool, err error) {
-	existing, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	out, changed, err := MergeConfig(existing, name, command)
-	if err != nil || !changed {
-		return false, err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, err
-	}
-	return true, fsutil.WriteFile(path, out, fsutil.Perm(path, 0o644))
 }
 
 func marshal(v any) ([]byte, error) {

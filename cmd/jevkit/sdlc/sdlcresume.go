@@ -51,7 +51,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 		Example: "  jevkit sdlc resume RUN_ID --add-assignments 5 --add-revisions 1 --add-time 90m\n  jevkit sdlc resume RUN_ID --approve-plan\n  jevkit sdlc resume RUN_ID --authorize-checks\n  jevkit sdlc resume RUN_ID --guidance \"the vet failure is pre-existing; only fix the new tests\"\n  jevkit sdlc resume RUN_ID --step",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			for name, value := range map[string]float64{"add-assignments": float64(add.Assignments), "add-revisions": float64(add.Revisions), "add-steps": float64(add.Steps), "add-children": float64(add.Children), "add-cost-usd": add.CostUSD, "add-time": addTime.Seconds(), "invocation-timeout": invocationTimeout.Seconds()} {
+			for name, value := range map[string]float64{"add-assignments": float64(add.Assignments), "add-revisions": float64(add.Revisions), "add-steps": float64(add.Steps), "add-children": float64(add.Children), "add-cost-usd": add.CostUSD, "add-time": addTime.Seconds(), adaptive.OutcomeInvocationTimeout: invocationTimeout.Seconds()} {
 				if cmd.Flags().Changed(name) && (value <= 0 || math.IsNaN(value) || math.IsInf(value, 0)) {
 					return app.Usagef("--%s must be positive and finite", name)
 				}
@@ -161,7 +161,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 	c.Flags().Float64Var(&add.CostUSD, "add-cost-usd", 0, "explicitly add estimated USD allowance; admitted work may exceed it")
 	c.Flags().IntVar(&add.Steps, "add-steps", 0, "add tree transitions and the selected authored workflow's allowance")
 	c.Flags().IntVar(&add.Children, "add-children", 0, "explicitly add child runs; nesting depth stays unchanged")
-	c.Flags().DurationVar(&invocationTimeout, "invocation-timeout", 0, "set timeout for subsequent invocations in this tree (for example 45m)")
+	c.Flags().DurationVar(&invocationTimeout, adaptive.OutcomeInvocationTimeout, 0, "set timeout for subsequent invocations in this tree (for example 45m)")
 	c.Flags().BoolVar(&step, "step", false, "execute one question or agent action, then stop")
 	c.Flags().BoolVar(&silent, "silent", false, "show only final status")
 	c.Flags().BoolVar(&retryFailed, "retry-failed", false, "retry failed agent bindings or a handoff-budget pause")
@@ -203,7 +203,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 	if run.Adaptive == nil {
 		return app.Failf("run %s has an unsupported run format", runID)
 	}
-	if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome == "injection-review-required" {
+	if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome == adaptive.OutcomeInjectionReviewRequired {
 		if run.Adaptive.PendingPhase == "" {
 			return app.Failf("run %s cannot resume: missing prior stage", runID)
 		}
@@ -251,13 +251,13 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 	a.SuppressOutput = true
 	defer func() { a.SuppressOutput = false }()
 	if run.Adaptive.Stage == adaptive.Paused {
-		if run.Adaptive.Outcome == "plan-approval-required" && !approvePlan {
+		if run.Adaptive.Outcome == adaptive.OutcomePlanApprovalRequired && !approvePlan {
 			return app.Failf("run %s is awaiting plan approval; review plan.md, checks.json, and subtasks.json, then use jevkit sdlc resume %s --approve-plan", runID, runID)
 		}
-		if run.Adaptive.Outcome == "child-plan-approval-required" && !approvePlan {
+		if run.Adaptive.Outcome == adaptive.OutcomeChildPlanApprovalRequired && !approvePlan {
 			return app.Failf("run %s is awaiting a child plan approval; review the child plan, then use jevkit sdlc resume %s --approve-plan", runID, runID)
 		}
-		if run.Adaptive.Outcome == "command-authorization-required" && !authorizeChecks && authorizeChecksDigest == "" {
+		if run.Adaptive.Outcome == adaptive.OutcomeCommandAuthorizationRequired && !authorizeChecks && authorizeChecksDigest == "" {
 			return app.Failf("run %s is awaiting command authorization; review checks.json, then use jevkit sdlc resume %s --authorize-checks", runID, runID)
 		}
 		if retryFailed && run.Adaptive.Outcome == adaptive.OutcomeVerificationEnvironment {
@@ -269,14 +269,14 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			if err := store.WriteRun(run); err != nil {
 				return err
 			}
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "retry", Stage: adaptive.Verifying, Choice: "retry verification", Next: "re-run authorized checks"})
+			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindRetry, Stage: adaptive.Verifying, Choice: "retry verification", Next: "re-run authorized checks"})
 		} else if retryFailed {
 			if err := a.resumeFailedBinding(ctx, &run); err != nil {
 				return err
 			}
 
 		} else {
-			if run.Adaptive.Outcome == "automatic-child-paused" && run.AutoChildRunID != "" {
+			if run.Adaptive.Outcome == adaptive.OutcomeAutomaticChildPaused && run.AutoChildRunID != "" {
 				child, err := a.RunStore(run.AutoChildRunID).ReadRun()
 				if err != nil {
 					return app.Failf("read automatic child: %v", err)
@@ -296,7 +296,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 				return a.sdlcDriveUntilDone(ctx, runID)
 			}
 			if run.Adaptive.PendingDecision == "" {
-				if run.Adaptive.Outcome == "review-workspace-drift" || run.Adaptive.Outcome == "review-recovery-invalid" {
+				if run.Adaptive.Outcome == adaptive.OutcomeReviewWorkspaceDrift || run.Adaptive.Outcome == adaptive.OutcomeReviewRecoveryInvalid {
 					return app.Failf("run %s is paused (%s): %s; use jevkit sdlc resume %s --retry-failed to reassess", runID, run.Adaptive.Outcome, run.Adaptive.PendingReason, runID)
 				}
 				return app.Failf("run %s is paused (%s); start a new task after addressing the cause", runID, run.Adaptive.Outcome)
@@ -310,7 +310,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 				return err
 			}
 			if remaining <= 0 {
-				run.Adaptive.Pause("run-time-budget-exhausted")
+				run.Adaptive.Pause(adaptive.OutcomeRunTimeBudgetExhausted)
 				_ = a.RunStore(runID).WriteRun(run)
 				return app.Failf("run %s paused: %s", runID, run.Adaptive.Outcome)
 			}
@@ -380,7 +380,7 @@ func (a *App) sdlcDashboardRetry(ctx context.Context, runID, strategy string) er
 // paused with this outcome.
 func pauseRetryable(outcome string) bool {
 	switch outcome {
-	case "invocation-timeout", "review-workspace-drift", "review-recovery-invalid", "handoff-budget-exhausted", adaptive.OutcomeVerificationEnvironment:
+	case adaptive.OutcomeInvocationTimeout, adaptive.OutcomeReviewWorkspaceDrift, adaptive.OutcomeReviewRecoveryInvalid, adaptive.OutcomeHandoffBudgetExhausted, adaptive.OutcomeVerificationEnvironment:
 		return true
 	}
 	return failedPauseRole(outcome) != ""
@@ -423,7 +423,7 @@ func (a *App) sdlcSetOperatorGuidance(runID, guidance string) error {
 		if run.Adaptive != nil {
 			stage = run.Adaptive.Stage
 		}
-		return a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "operator-guidance", Stage: stage,
+		return a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindOperatorGuidance, Stage: stage,
 			Choice: "guidance recorded", Detail: guidance, Next: "include in the next agent prompt"})
 	})
 }
@@ -431,11 +431,11 @@ func (a *App) sdlcSetOperatorGuidance(runID, guidance string) error {
 func (a *App) resumeInvocation(run *ledger.Run, retryFailed bool) (bool, error) {
 	runID := run.RunID
 	var err error
-	if run.Adaptive.Stage == adaptive.Paused && (run.Adaptive.Outcome == "invocation-timeout" || run.Adaptive.Outcome == "session-recovery-required") {
-		if run.Adaptive.Outcome == "session-recovery-required" && run.SessionStrategy != "fresh" && run.SessionStrategy != "compact" {
+	if run.Adaptive.Stage == adaptive.Paused && (run.Adaptive.Outcome == adaptive.OutcomeInvocationTimeout || run.Adaptive.Outcome == adaptive.OutcomeSessionRecoveryRequired) {
+		if run.Adaptive.Outcome == adaptive.OutcomeSessionRecoveryRequired && run.SessionStrategy != "fresh" && run.SessionStrategy != "compact" {
 			return false, app.Failf("approve artifact context recovery: jevkit sdlc resume %s --session-strategy fresh", runID)
 		}
-		if run.Adaptive.Outcome == "invocation-timeout" && !retryFailed {
+		if run.Adaptive.Outcome == adaptive.OutcomeInvocationTimeout && !retryFailed {
 			return false, app.Failf("invocation timed out; jevkit sdlc resume %s --retry-failed --invocation-timeout 45m", runID)
 		}
 		phase := run.Adaptive.RetryPhase
@@ -445,7 +445,7 @@ func (a *App) resumeInvocation(run *ledger.Run, retryFailed bool) (bool, error) 
 				return false, err
 			}
 		}
-		if run.Adaptive.Outcome == "invocation-timeout" && run.Fanout != nil {
+		if run.Adaptive.Outcome == adaptive.OutcomeInvocationTimeout && run.Fanout != nil {
 			for id, sub := range run.Fanout.Subtasks {
 				if sub.Status == adaptive.SubtaskTimedOut {
 					data, _ := json.MarshalIndent(sub, "", "  ")
@@ -476,17 +476,17 @@ func (a *App) resumeFailedBinding(ctx context.Context, run *ledger.Run) error {
 	runID := run.RunID
 	pauseOutcome := run.Adaptive.Outcome
 	role := failedPauseRole(run.Adaptive.Outcome)
-	if pauseOutcome == "handoff-budget-exhausted" && run.Adaptive.PendingPhase == "" {
+	if pauseOutcome == adaptive.OutcomeHandoffBudgetExhausted && run.Adaptive.PendingPhase == "" {
 		return app.Failf("run %s cannot retry handoff: missing prior stage", runID)
 	}
-	if run.Adaptive.Outcome == "review-workspace-drift" || run.Adaptive.Outcome == "review-recovery-invalid" {
+	if run.Adaptive.Outcome == adaptive.OutcomeReviewWorkspaceDrift || run.Adaptive.Outcome == adaptive.OutcomeReviewRecoveryInvalid {
 		role = "assessor"
 	}
-	if role == "" && pauseOutcome != "handoff-budget-exhausted" {
+	if role == "" && pauseOutcome != adaptive.OutcomeHandoffBudgetExhausted {
 		return app.Usagef("--retry-failed requires a run paused after an agent failure")
 	}
 	store := a.RunStore(runID)
-	if pauseOutcome == "handoff-budget-exhausted" {
+	if pauseOutcome == adaptive.OutcomeHandoffBudgetExhausted {
 		run.Adaptive.Stage = run.Adaptive.PendingPhase
 		run.Adaptive.PendingPhase = ""
 	} else {
@@ -502,7 +502,7 @@ func (a *App) resumeFailedBinding(ctx context.Context, run *ledger.Run) error {
 	run.Adaptive.PendingFocus = ""
 	run.Adaptive.ExcludedRuntimes = map[string]bool{}
 	run.Adaptive.NoProgressCount = 0
-	if pauseOutcome == "review-recovery-invalid" {
+	if pauseOutcome == adaptive.OutcomeReviewRecoveryInvalid {
 		patch, err := a.RunStore(runID).ReadArtifact("patch.diff")
 		if err != nil {
 			return app.Failf("read patch.diff before reassessment: %v", err)
@@ -510,7 +510,7 @@ func (a *App) resumeFailedBinding(ctx context.Context, run *ledger.Run) error {
 		run.Adaptive.DiffRevision = textutil.SHA256Hex(patch)
 		run.Adaptive.Assessments = nil
 	}
-	if run.ReviewRecovery != nil && (pauseOutcome == "review-workspace-drift" || pauseOutcome == "review-recovery-invalid") {
+	if run.ReviewRecovery != nil && (pauseOutcome == adaptive.OutcomeReviewWorkspaceDrift || pauseOutcome == adaptive.OutcomeReviewRecoveryInvalid) {
 		run.ReviewRecovery.Applied = true
 	}
 	if err := store.WriteRun(*run); err != nil {
@@ -526,6 +526,6 @@ func (a *App) resumeFailedBinding(ctx context.Context, run *ledger.Run) error {
 			return err
 		}
 	}
-	_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "retry", Stage: run.Adaptive.Stage, Choice: "retry failed bindings", Next: "reserve next assignment"})
+	_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindRetry, Stage: run.Adaptive.Stage, Choice: "retry failed bindings", Next: "reserve next assignment"})
 	return nil
 }

@@ -70,7 +70,7 @@ func recoverBudgetPhase(run ledger.Run, retry bool) (string, error) {
 			}
 		}
 	}
-	if s.Outcome == "revision-budget-exhausted" && s.RepairFeedback != nil {
+	if s.Outcome == adaptive.OutcomeRevisionBudgetExhausted && s.RepairFeedback != nil {
 		return adaptive.Implementing, nil
 	}
 	if retry {
@@ -176,17 +176,17 @@ func (a *App) budgetDescription(run ledger.Run) string {
 
 func (a *App) sdlcRecoveryNext(run ledger.Run, id string) string {
 	if run.Adaptive != nil {
-		if adaptive.BudgetPause(run.Adaptive.Outcome) || run.Adaptive.Outcome == "automatic-child-paused" {
+		if adaptive.BudgetPause(run.Adaptive.Outcome) || run.Adaptive.Outcome == adaptive.OutcomeAutomaticChildPaused {
 			run = a.budgetRecoveryRun(run)
 			b, err := a.budgetView(run, a.policyOrDefault())
 			if err == nil {
 				return a.budgetDescription(run) + "\n" + a.budgetCommand(run, b)
 			}
 		}
-		if run.Adaptive.Outcome == "session-recovery-required" {
+		if run.Adaptive.Outcome == adaptive.OutcomeSessionRecoveryRequired {
 			return "Approve recovery from saved artifacts: jevkit sdlc resume " + id + " --session-strategy fresh"
 		}
-		if run.Adaptive.Outcome == "invocation-timeout" {
+		if run.Adaptive.Outcome == adaptive.OutcomeInvocationTimeout {
 			return "Retry this run: jevkit sdlc resume " + id + " --retry-failed --invocation-timeout 45m"
 		}
 	}
