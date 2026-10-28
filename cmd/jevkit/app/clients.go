@@ -46,7 +46,9 @@ func (a *App) GuardedJevClient(cfg jev.Config, key func() (string, error), br *b
 		client = a.NewJev(cfg, key)
 	} else {
 		c := jev.New(cfg, key)
-		c.Breaker = br
+		if br != nil {
+			c.Breaker = br
+		}
 		client = c
 	}
 	return a.gateJev(a.RecordJev(client, cfg), key)
