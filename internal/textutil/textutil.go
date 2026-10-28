@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -106,3 +107,14 @@ func ceilRune(s string, n int) int {
 
 // ShortHex clips a displayed digest to n characters.
 func ShortHex(value string, n int) string { return Truncate(strings.TrimSpace(value), n) }
+
+// PositiveInt parses a positive decimal setting, keeping fallback for invalid,
+// nonpositive or overflowing values.
+func PositiveInt[T ~int | ~int64](value string, fallback T) T {
+	n, err := strconv.ParseInt(value, 10, 64)
+	parsed := T(n)
+	if err != nil || n <= 0 || int64(parsed) != n {
+		return fallback
+	}
+	return parsed
+}

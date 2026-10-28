@@ -2,9 +2,10 @@ package util
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
 
@@ -154,13 +155,6 @@ func parseHookEvent(name string) (agents.Event, bool) {
 }
 
 func (a *App) hookTimeout() time.Duration {
-	ms := a.Getenv("JEVKIT_HOOK_TIMEOUT_MS")
-	if ms == "" {
-		return agents.DefaultTimeout
-	}
-	n, err := strconv.Atoi(ms)
-	if err != nil || n <= 0 {
-		return agents.DefaultTimeout
-	}
-	return time.Duration(n) * time.Millisecond
+	ms := textutil.PositiveInt(a.Getenv("JEVKIT_HOOK_TIMEOUT_MS"), int(agents.DefaultTimeout/time.Millisecond))
+	return time.Duration(ms) * time.Millisecond
 }

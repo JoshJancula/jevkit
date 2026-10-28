@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"sync"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
@@ -57,21 +58,11 @@ const defaultSDLCRunTreeQuotaBytes int64 = 256 << 20 // 256 MiB
 // bound (see worker.MaxLogTail's doc comment for the reasoning behind its
 // default), overridable per deployment.
 func (a *App) sdlcLogTailBytes() int {
-	if v := a.Getenv("JEVKIT_SDLC_LOG_TAIL_BYTES"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return n
-		}
-	}
-	return worker.MaxLogTail
+	return textutil.PositiveInt(a.Getenv("JEVKIT_SDLC_LOG_TAIL_BYTES"), worker.MaxLogTail)
 }
 
 func (a *App) sdlcRunTreeQuotaBytes() int64 {
-	if v := a.Getenv("JEVKIT_SDLC_RUN_TREE_QUOTA_BYTES"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
-			return n
-		}
-	}
-	return defaultSDLCRunTreeQuotaBytes
+	return textutil.PositiveInt(a.Getenv("JEVKIT_SDLC_RUN_TREE_QUOTA_BYTES"), defaultSDLCRunTreeQuotaBytes)
 }
 
 // sdlcQuotaCheck refuses to start another invocation once either the run

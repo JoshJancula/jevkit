@@ -52,3 +52,17 @@ func TestParseBoolAndLookupEnv(t *testing.T) {
 		t.Fatal("SHA256Hex mismatch")
 	}
 }
+
+func TestPositiveIntFallback(t *testing.T) {
+	for _, value := range []string{"", "0", "-1", " 5 ", "1.5", "9223372036854775808"} {
+		if got := PositiveInt(value, int64(23)); got != 23 {
+			t.Fatalf("PositiveInt(%q) = %d", value, got)
+		}
+	}
+	if got := PositiveInt("42", 23); got != 42 {
+		t.Fatalf("valid setting = %d", got)
+	}
+	if got := PositiveInt("9223372036854775807", int64(23)); got != 9223372036854775807 {
+		t.Fatalf("int64 limit = %d", got)
+	}
+}

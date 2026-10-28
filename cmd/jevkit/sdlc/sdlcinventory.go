@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -23,12 +25,7 @@ import (
 const defaultSDLCStorageQuotaBytes int64 = 5 << 30 // 5 GiB
 
 func (a *App) sdlcStorageQuotaBytes() int64 {
-	if v := a.Getenv("JEVKIT_SDLC_STORAGE_QUOTA_BYTES"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
-			return n
-		}
-	}
-	return defaultSDLCStorageQuotaBytes
+	return textutil.PositiveInt(a.Getenv("JEVKIT_SDLC_STORAGE_QUOTA_BYTES"), defaultSDLCStorageQuotaBytes)
 }
 
 // sdlcInvocationLogInfo summarizes one invocation's saved output without
