@@ -20,6 +20,7 @@ var budgetLines = [6]int{8, 20, 48, 140, 400, 0}
 var budgetBytes = [6]int{512, 1536, 4096, 12288, 40960, 0}
 
 func compactV2(ctx context.Context, command, stdout, stderr string, exit int, asker jev.Asker, opts JevOptions, base Result) (JevResult, Result) {
+	ctx = audit.WithSubjects(ctx, command)
 	original := joinStreams(stdout, stderr)
 	if opts.Policy != nil {
 		if rule := opts.Policy.Match(command, original); rule != nil {

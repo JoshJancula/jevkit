@@ -324,3 +324,22 @@ func TestGateStoresExactPayloadOnlyWhenReviewOn(t *testing.T) {
 		}
 	}
 }
+
+func TestGateNeverSendBlocksBeforeAuditAndReview(t *testing.T) {
+	for _, subject := range []string{"cat .env.local", "cd app && cat .env", "/project/secrets/private.txt"} {
+		t.Run(subject, func(t *testing.T) {
+			g, inner := newGate(t, t.TempDir(), true)
+			ctx := audit.WithSubjects(context.Background(), "outer command")
+			ctx = audit.WithSubjects(ctx, subject)
+			_, err := g.Ask(ctx, jev.Request{State: "private output"})
+			if err == nil || !strings.Contains(err.Error(), "never_send") || len(inner.sent) != 0 {
+				t.Fatalf("blocked source reached transport: %v, %+v", err, inner.sent)
+			}
+			for _, path := range []string{g.Log.Path, g.ReviewPath} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("blocked send wrote %s: %v", path, err)
+				}
+			}
+		})
+	}
+}

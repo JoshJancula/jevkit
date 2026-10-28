@@ -12,6 +12,16 @@ import (
 	"github.com/JoshJancula/jevkit/internal/redact/config"
 )
 
+type subjectsKey struct{}
+
+// WithSubjects labels the command lines or source paths whose data is being
+// sent. Nested callers retain the subjects supplied by their callers.
+func WithSubjects(ctx context.Context, subjects ...string) context.Context {
+	previous, _ := ctx.Value(subjectsKey{}).([]string)
+	combined := append(append([]string(nil), previous...), subjects...)
+	return context.WithValue(ctx, subjectsKey{}, combined)
+}
+
 // Gate wraps a Jev client so that every request is redacted with the user's
 // config, recorded in the audit log and, in review mode, kept in the review
 // store before it is sent. What cannot be audited is not sent.
@@ -38,6 +48,16 @@ func (g *Gate) Ask(ctx context.Context, req jev.Request) (*jev.Response, error) 
 	if err != nil {
 		return nil, fmt.Errorf("redaction config: %w", err)
 	}
+	subjects, _ := ctx.Value(subjectsKey{}).([]string)
+	for _, subject := range subjects {
+		if subject == "" {
+			continue
+		}
+		if pattern, ok := cfg.NeverSend.Match(subject); ok {
+			return nil, fmt.Errorf("not sent: matches never_send pattern %q", pattern)
+		}
+	}
+
 	hits, saved := take(ctx)
 	before := len(req.State) + saved
 	var gateHits []redact.Hit

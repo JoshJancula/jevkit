@@ -217,6 +217,8 @@ Every request to Jev, from hooks, MCP tools, SDLC runs and `jevkit ask`, passes 
 
 **Audit log.** Every send appends one line to `<state>/jevkit/redaction-audit.jsonl` (mode 0600): timestamp, caller, question set, bytes before and after redaction, and per-rule hit counts. It stores rule ids and counts only, never matched text or the payload. `jevkit redact audit [--since <when>] [--format json]` summarises it; `--since` takes a duration such as `24h`, days such as `7d`, a date, or an RFC 3339 time. The state directory is `$JEVKIT_STATE_DIR`, else `$XDG_STATE_HOME/jevkit`, else `~/.local/state/jevkit`. If the audit line cannot be written, the send is blocked.
 
+The old `confirm` setting and `JEVKIT_REDACT_CONFIRM` environment variable have been removed. Remove `confirm` from existing config files; use review mode to inspect sent payloads.
+
 **Review mode.** Off by default, because a stored payload is itself sensitive text. Turn it on with `review: true` in the user file or `JEVKIT_REDACT_REVIEW=1` (`0` turns it off, overriding the file). It keeps the exact redacted payload of the last `review_max` sends (default 20) for `review_ttl` (default 24h, at most 30 days), in a 0600 file, purging expired entries automatically. `jevkit redact last [n]` prints them. Turning review off deletes what was stored.
 
 **Purging.** `jevkit redact purge` deletes the audit log and the review store. `--audit` or `--review` limits it to one of them, and `--before <when>` keeps everything newer, taking the same forms as `--since`. It asks for confirmation; pass `--yes` in scripts.

@@ -12,6 +12,7 @@ import (
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/keystore"
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
 )
 
 func (a *App) keyCmd() *cobra.Command {
@@ -163,7 +164,7 @@ func (a *App) keyTestCmd() *cobra.Command {
 				return app.Failf("%v", err)
 			}
 			client := app.UsageOrigin(a.JevClient(cfg, func() (string, error) { return key, nil }), "cli", "")
-			_, err = client.Ask(cmd.Context(), jev.Request{
+			_, err = client.Ask(audit.WithSubjects(cmd.Context(), "jevkit key test"), jev.Request{
 				State: "jevkit key test",
 				Questions: map[string]jev.Question{
 					"ok": jev.NoulQuestion{Instructions: "Is this API key valid?"},
