@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/JoshJancula/jevkit/internal/jev"
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
 	"github.com/JoshJancula/jevkit/internal/usage"
 )
 
@@ -17,6 +18,7 @@ func WithUsageRun(ctx context.Context, runID string) context.Context {
 }
 
 func WithUsageOrigin(ctx context.Context, origin, agent string) context.Context {
+	ctx = audit.WithSubjects(ctx, "jevkit "+origin)
 	ctx = context.WithValue(ctx, originContextKey{}, origin)
 	return context.WithValue(ctx, agentContextKey{}, agent)
 }

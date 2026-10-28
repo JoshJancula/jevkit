@@ -147,7 +147,7 @@ func stateArg(args map[string]json.RawMessage) (string, error) {
 }
 
 func (s *Server) handleCurated(ctx context.Context, tool, setID string, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-	ctx = audit.Track(ctx)
+	ctx = audit.Track(audit.WithSubjects(ctx, "jevkit mcp "+tool, tool))
 	set, ok := s.cfg.Decider.Registry.Set(setID)
 	if !ok {
 		return nil, rpcErr(codeServer, "unknown question set: %s", setID)
@@ -437,7 +437,7 @@ func callerID(req *sdk.CallToolRequest) string {
 }
 
 func (s *Server) handleAsk(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-	ctx = audit.Track(ctx)
+	ctx = audit.Track(audit.WithSubjects(ctx, "jevkit mcp jev_ask", "jev_ask"))
 	const tool = "jev_ask"
 	args, err := decodeArgs(req.Params.Arguments)
 	if err != nil {

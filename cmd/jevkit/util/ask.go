@@ -308,6 +308,7 @@ func decodeCriteriaArray(raw, label string) ([]json.RawMessage, error) {
 
 func (a *App) ask(ctx context.Context, kind, state, instructions string, criteria askCriteria, format string) error {
 	ctx = audit.Track(ctx)
+	ctx = audit.WithSubjects(ctx, "jevkit ask "+kind)
 	cfg, ok := a.LoadConfig("ask")
 	if !ok {
 		return app.CodeErr(app.ExitFail)
@@ -375,6 +376,7 @@ func (a *App) ask(ctx context.Context, kind, state, instructions string, criteri
 
 func (a *App) askRequest(ctx context.Context, path, modelOverride, format string) error {
 	ctx = audit.Track(ctx)
+	ctx = audit.WithSubjects(ctx, "jevkit ask request", path)
 	cfg, ok := a.LoadConfig("ask")
 	if !ok {
 		return app.CodeErr(app.ExitFail)

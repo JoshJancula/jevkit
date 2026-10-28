@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -27,6 +28,16 @@ type InjectionVerdict struct {
 // CheckInjection fails open on Jev and redaction errors. The caller stores a
 // review before replacing output; a failed review write must not hide content.
 func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionRequest, decider *registry.Decider) InjectionVerdict {
+	ctx = audit.WithSubjects(ctx, req.ToolInput)
+	var input map[string]json.RawMessage
+	if json.Unmarshal([]byte(req.ToolInput), &input) == nil {
+		for _, key := range []string{"command", "path", "file_path", "filePath"} {
+			var subject string
+			if json.Unmarshal(input[key], &subject) == nil {
+				ctx = audit.WithSubjects(ctx, subject)
+			}
+		}
+	}
 	v := InjectionVerdict{Hash: review.Hash(req.Body)}
 	if cfg == nil || cfg.Injection.Mode == "off" || cfg.Injection.Mode == "" || req.Body == "" || review.Allowed(cfg.StateDir, v.Hash) {
 		return v

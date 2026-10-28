@@ -143,7 +143,7 @@ func decodeDeveloperState(raw json.RawMessage) (map[string]json.RawMessage, erro
 }
 
 func (s *Server) handleDeveloperAssess(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-	ctx = audit.Track(ctx)
+	ctx = audit.Track(audit.WithSubjects(ctx, "jevkit mcp jev_developer_assess", "jev_developer_assess"))
 	const tool = "jev_developer_assess"
 	args, err := decodeArgs(req.Params.Arguments)
 	if err != nil {

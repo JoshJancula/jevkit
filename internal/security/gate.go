@@ -33,6 +33,7 @@ type Decision struct {
 // Evaluate checks deterministic rules before making an optional bounded Jev
 // request. Jev errors have no effect on the deterministic decision.
 func Evaluate(ctx context.Context, cfg *config.Config, req Request, decider *registry.Decider) (Decision, error) {
+	ctx = audit.WithSubjects(ctx, req.Command)
 	if cfg == nil {
 		return Decision{}, fmt.Errorf("security config is nil")
 	}
