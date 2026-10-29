@@ -14,19 +14,19 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
 
-func (a *App) sdlcDelegationAllowed(p enrollment.Policy) (bool, error) {
-	if a.sdlcDelegateChoice != nil {
-		return *a.sdlcDelegateChoice, nil
+func (a *App) delegationAllowed(p enrollment.Policy) (bool, error) {
+	if a.delegateChoice != nil {
+		return *a.delegateChoice, nil
 	}
 	return p.AdaptiveBuiltinDelegation == "on", nil
 }
 
-func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, error) {
+func (a *App) maybeDelegate(ctx context.Context, run ledger.Run) (bool, error) {
 	if !run.DelegateBuiltins || run.StageFlow != nil || run.Adaptive == nil || run.Adaptive.Stage != adaptive.Implementing || run.Adaptive.PlanRevision == "" {
 		return false, nil
 	}
 	store := a.RunStore(run.RunID)
-	p, _, err := a.sdlcEnrollment()
+	p, _, err := a.enrollment()
 	if err != nil {
 		return false, err
 	}
@@ -56,7 +56,7 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 	if run.AutoDecisionDone {
 		return false, nil
 	}
-	if run.Depth >= sdlcMaxChildDepth {
+	if run.Depth >= maxChildDepth {
 		return false, nil
 	}
 	ancestors := map[string]bool{}
@@ -86,7 +86,7 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 		delegation.Candidates = append(delegation.Candidates, ledger.Candidate{ID: name})
 	}
 	if chosen == "" {
-		router, err := a.sdlcRouter()
+		router, err := a.router()
 		if err != nil {
 			return a.continueDelegation(run, store, "router unavailable")
 		}
@@ -195,7 +195,7 @@ func (a *App) driveAutoChild(ctx context.Context, parent ledger.Run) (bool, erro
 		return true, err
 	}
 	if child.Adaptive.Stage != adaptive.Done && child.Adaptive.Stage != adaptive.Paused {
-		if err := a.sdlcDrive(ctx, child.RunID); err != nil {
+		if err := a.drive(ctx, child.RunID); err != nil {
 			if latest, readErr := childStore.ReadRun(); readErr == nil && latest.Adaptive != nil && latest.Adaptive.Stage == adaptive.Paused {
 				parent.Adaptive.Pause(adaptive.OutcomeAutomaticChildPaused)
 				_ = a.RunStore(parent.RunID).WriteRun(parent)

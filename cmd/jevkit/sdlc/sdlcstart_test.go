@@ -43,7 +43,7 @@ func writeWorkflow(t *testing.T, a *App, name, data string) string {
 
 func setupSDLC(t *testing.T, a *App) {
 	t.Helper()
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - id: host-self
     roles: [planner, implementer, assessor]

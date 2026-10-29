@@ -19,7 +19,7 @@ import (
 
 // These are personal, project-specific preferences. Agent hook files remain
 // project-scoped, while the opt-in record stays out of the repository.
-type sdlcRuntimeIntegration struct {
+type runtimeIntegration struct {
 	Version     int  `json:"version"`
 	Hooks       bool `json:"hooks"`
 	Compaction  bool `json:"compaction"`
@@ -27,7 +27,7 @@ type sdlcRuntimeIntegration struct {
 	KeepDefault bool `json:"keepDefault"`
 }
 
-func (a *App) sdlcRuntimeIntegrationPath() (string, error) {
+func (a *App) runtimeIntegrationPath() (string, error) {
 	project, err := filepath.Abs(a.WorkDir)
 	if err != nil {
 		return "", err
@@ -36,21 +36,21 @@ func (a *App) sdlcRuntimeIntegrationPath() (string, error) {
 	return filepath.Join(a.StateHome(), "jevkit", "sdlc", "integrations", fmt.Sprintf("%x.json", digest[:16])), nil
 }
 
-func (a *App) loadSDLCRuntimeIntegration() (sdlcRuntimeIntegration, bool, error) {
-	path, err := a.sdlcRuntimeIntegrationPath()
+func (a *App) loadSDLCRuntimeIntegration() (runtimeIntegration, bool, error) {
+	path, err := a.runtimeIntegrationPath()
 	if err != nil {
-		return sdlcRuntimeIntegration{}, false, err
+		return runtimeIntegration{}, false, err
 	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return sdlcRuntimeIntegration{}, false, nil
+		return runtimeIntegration{}, false, nil
 	}
 	if err != nil {
-		return sdlcRuntimeIntegration{}, false, err
+		return runtimeIntegration{}, false, err
 	}
-	var choice sdlcRuntimeIntegration
+	var choice runtimeIntegration
 	if err := json.Unmarshal(raw, &choice); err != nil || (choice.Version != 1 && choice.Version != 2) || (choice.Compaction && !choice.Hooks) {
-		return sdlcRuntimeIntegration{}, false, fmt.Errorf("invalid SDLC integration preferences at %s", path)
+		return runtimeIntegration{}, false, fmt.Errorf("invalid SDLC integration preferences at %s", path)
 	}
 	if choice.Version == 1 {
 		// The previous prompt saved every answer without asking whether it was
@@ -60,12 +60,12 @@ func (a *App) loadSDLCRuntimeIntegration() (sdlcRuntimeIntegration, bool, error)
 	return choice, true, nil
 }
 
-func (a *App) saveSDLCRuntimeIntegration(choice sdlcRuntimeIntegration) error {
+func (a *App) saveSDLCRuntimeIntegration(choice runtimeIntegration) error {
 	if choice.Compaction && !choice.Hooks {
 		return fmt.Errorf("tool-output compaction requires Jevkit hooks")
 	}
 	choice.Version = 2
-	path, err := a.sdlcRuntimeIntegrationPath()
+	path, err := a.runtimeIntegrationPath()
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func (a *App) saveSDLCRuntimeIntegration(choice sdlcRuntimeIntegration) error {
 	return fsutil.WriteFile(path, append(raw, '\n'), 0o600)
 }
 
-func (a *App) sdlcIntegrationsCmd() *cobra.Command {
+func (a *App) integrationsCmd() *cobra.Command {
 	var hooks, compaction, mcp string
 	var askEveryRun bool
 	c := &cobra.Command{
@@ -97,14 +97,14 @@ use "sdlc agents c" for those configuration examples.`,
 				if cmd.Flags().Changed("hooks") || cmd.Flags().Changed("compaction") || cmd.Flags().Changed("mcp") {
 					return app.Usagef("--ask-every-run cannot be combined with --hooks, --mcp, or --compaction")
 				}
-				path, err := a.sdlcRuntimeIntegrationPath()
+				path, err := a.runtimeIntegrationPath()
 				if err != nil {
 					return err
 				}
 				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 					return err
 				}
-				a.printSDLCIntegrationDefaults(sdlcRuntimeIntegration{}, false)
+				a.printSDLCIntegrationDefaults(runtimeIntegration{}, false)
 				return nil
 			}
 			choice, configured, err := a.loadSDLCRuntimeIntegration()
@@ -153,14 +153,14 @@ use "sdlc agents c" for those configuration examples.`,
 	return c
 }
 
-func (a *App) printSDLCIntegrationDefaults(choice sdlcRuntimeIntegration, saved bool) {
+func (a *App) printSDLCIntegrationDefaults(choice runtimeIntegration, saved bool) {
 	a.Heading("SDLC INTEGRATIONS")
 	a.Outf("  Project: %s\n", a.WorkDir)
 	if saved {
 		a.Outf("  Personal defaults saved for this project.\n")
 	} else {
 		a.Outf("  Defaults: ask at each new interactive run; noninteractive runs use off.\n")
-		choice = sdlcRuntimeIntegration{}
+		choice = runtimeIntegration{}
 	}
 	a.Outf("\n")
 	state := func(enabled bool) string {
@@ -183,7 +183,7 @@ func (a *App) printSDLCIntegrationDefaults(choice sdlcRuntimeIntegration, saved 
 // Codex records trust against each exact hook definition for standalone runs.
 // SDLC invocations with hooks enabled bypass that trust check.
 
-func (a *App) sdlcAskYesNo(ctx context.Context, prompt string) (bool, error) {
+func (a *App) askYesNo(ctx context.Context, prompt string) (bool, error) {
 	if a.Confirm != nil {
 		return a.Confirm(prompt)
 	}
@@ -197,7 +197,7 @@ func (a *App) sdlcAskYesNo(ctx context.Context, prompt string) (bool, error) {
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
-		case b, ok := <-a.sdlcTTYInput():
+		case b, ok := <-a.tTYInput():
 			if !ok {
 				return false, fmt.Errorf("SDLC prompt lost terminal input")
 			}
@@ -223,25 +223,25 @@ func (a *App) chooseSDLCRuntimeIntegration(ctx context.Context, interactive bool
 	if configured && choice.KeepDefault {
 		return &ledger.RuntimeIntegration{Hooks: choice.Hooks, Compaction: choice.Compaction, MCP: choice.MCP}, nil
 	}
-	if !interactive || (a.Confirm == nil && !a.sdlcInteractive()) {
+	if !interactive || (a.Confirm == nil && !a.interactive()) {
 		return &ledger.RuntimeIntegration{}, nil
 	}
-	choice = sdlcRuntimeIntegration{}
-	choice.Hooks, err = a.sdlcAskYesNo(ctx, "Install Jevkit hooks for this SDLC run's CLI agents?")
+	choice = runtimeIntegration{}
+	choice.Hooks, err = a.askYesNo(ctx, "Install Jevkit hooks for this SDLC run's CLI agents?")
 	if err != nil {
 		return nil, err
 	}
 	if choice.Hooks {
-		choice.Compaction, err = a.sdlcAskYesNo(ctx, "Enable Jevkit tool-output compaction for this run?")
+		choice.Compaction, err = a.askYesNo(ctx, "Enable Jevkit tool-output compaction for this run?")
 		if err != nil {
 			return nil, err
 		}
 	}
-	choice.MCP, err = a.sdlcAskYesNo(ctx, "Install Jevkit MCP for this run's CLI agents to ask Jev questions?")
+	choice.MCP, err = a.askYesNo(ctx, "Install Jevkit MCP for this run's CLI agents to ask Jev questions?")
 	if err != nil {
 		return nil, err
 	}
-	choice.KeepDefault, err = a.sdlcAskYesNo(ctx, "Keep these integration choices as my default for this project?")
+	choice.KeepDefault, err = a.askYesNo(ctx, "Keep these integration choices as my default for this project?")
 	if err != nil {
 		return nil, err
 	}

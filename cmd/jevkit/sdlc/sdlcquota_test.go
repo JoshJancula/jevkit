@@ -172,10 +172,10 @@ func TestSdlcQuotaCheckCountsChildRunsInRunTree(t *testing.T) {
 	// tree (root + child) over a quota set between the two.
 	bigArtifact(t, a, childID, "bloat.bin", 800)
 	a.Environ = append(a.Environ, "JEVKIT_SDLC_RUN_TREE_QUOTA_BYTES=500")
-	if err := a.sdlcQuotaCheck(rootID); err == nil {
+	if err := a.quotaCheck(rootID); err == nil {
 		t.Fatalf("expected root's quota check to see child usage")
 	}
-	if err := a.sdlcQuotaCheck(childID); err == nil {
+	if err := a.quotaCheck(childID); err == nil {
 		t.Fatalf("expected child's quota check to walk up to the root tree total")
 	} else if !strings.Contains(err.Error(), rootID) {
 		t.Fatalf("expected the error to name the tree root %s: %v", rootID, err)

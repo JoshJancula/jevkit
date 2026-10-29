@@ -14,10 +14,10 @@ import (
 	"github.com/JoshJancula/jevkit/internal/usage"
 )
 
-// sdlcFinalSummary reads the saved run tree after the driver stops. It is
+// finalSummary reads the saved run tree after the driver stops. It is
 // printed after the alternate screen closes so the outcome stays in scrollback.
-func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
-	runs, err := a.sdlcTree(rootID)
+func (a *App) finalSummary(out io.Writer, rootID string, driveErr error) {
+	runs, err := a.tree(rootID)
 	if err != nil || len(runs) == 0 {
 		cause := "Saved run not found."
 		if err != nil {
@@ -60,7 +60,7 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		}
 	}
 	if stage == adaptive.Paused {
-		cause := a.sdlcPauseCause(rootID, driveErr)
+		cause := a.pauseCause(rootID, driveErr)
 		if cause == "" {
 			cause = outcome
 		}
@@ -148,7 +148,7 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		_, _ = fmt.Fprintf(out, "    %s\n", summaryText(a, line))
 	}
 	if stage == adaptive.Done && outcome == "answer" {
-		a.sdlcSummaryAnswer(out, actions)
+		a.summaryAnswer(out, actions)
 	}
 
 	_, _ = fmt.Fprintln(out, "\n"+a.Styled(out, app.ANSICyan, "  Token usage by runtime and model:"))
@@ -165,18 +165,18 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 			}
 		}
 	}
-	a.sdlcUsageTable(out, runs, linked)
+	a.usageTable(out, runs, linked)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "    Jev usage file unavailable; Jev rows may be missing.")
 	}
-	_, _ = fmt.Fprintf(out, "\n  %s     %s\n", a.Styled(out, app.ANSICyan, "Next:"), summaryText(a, a.sdlcRecoveryNext(root, rootID)))
+	_, _ = fmt.Fprintf(out, "\n  %s     %s\n", a.Styled(out, app.ANSICyan, "Next:"), summaryText(a, a.recoveryNext(root, rootID)))
 	_, _ = fmt.Fprintf(out, "  %s     jevkit sdlc logs %s\n", a.Styled(out, app.ANSICyan, "Logs:"), rootID)
 }
 
 // An answer run's useful result lives in an invocation artifact. Show it in
 // shell scrollback after the live view closes, with the same redaction and
 // terminal-control filtering used for other agent text.
-func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
+func (a *App) summaryAnswer(out io.Writer, actions []ledger.Decision) {
 	const displayLimit = 64 << 10
 	for _, d := range slices.Backward(actions) {
 
@@ -212,7 +212,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 	_, _ = fmt.Fprintln(out, "\n  Answer: Saved agent response unavailable; inspect the run logs and artifacts.")
 }
 
-func (a *App) sdlcUsageTable(out io.Writer, runs []ledger.Run, linked []usage.Record) {
+func (a *App) usageTable(out io.Writer, runs []ledger.Run, linked []usage.Record) {
 	type binding struct{ runtime, model string }
 	groups := map[binding]*usagecmd.RuntimeTotals{}
 	for _, run := range runs {
@@ -302,10 +302,10 @@ func (a *App) sdlcUsageTable(out io.Writer, runs []ledger.Run, linked []usage.Re
 }
 
 func summaryText(a *App, value string) string {
-	return shortProgressText(ttyClean(a.sdlcRedactedDisplay(value)), 150)
+	return shortProgressText(ttyClean(a.redactedDisplay(value)), 150)
 }
 
-func sdlcSummaryNext(run ledger.Run, rootID string) string {
+func summaryNext(run ledger.Run, rootID string) string {
 	if run.Adaptive == nil {
 		return "Inspect the saved run and logs."
 	}

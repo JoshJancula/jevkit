@@ -52,11 +52,11 @@ type watchHistory struct {
 	detail      []string
 }
 
-// sdlcTTYView produces one bounded frame. Every visible line is clipped before
+// tTYView produces one bounded frame. Every visible line is clipped before
 // the terminal enters raw mode's CR/LF behavior, so a long log cannot move the
 // cursor into the next pane or push the controls off screen.
 
-func (a *App) sdlcTTYView(runs []ledger.Run, decisions []ledger.Decision, state watchTTYState, width, height int) string {
+func (a *App) tTYView(runs []ledger.Run, decisions []ledger.Decision, state watchTTYState, width, height int) string {
 	if width < 32 {
 		width = 32
 	}
@@ -194,7 +194,7 @@ func (a *App) watchHeader(runs []ledger.Run, state watchTTYState, width int) []s
 		lines = append(lines, "AGENT VIEW  "+shownID+"  ·  "+status)
 	} else {
 		lines = append(lines, "SDLC  "+shownID+"  ·  "+status)
-		lines = append(lines, ttyWrapLabel("Task  ", a.sdlcRedactedDisplay(root.Task), width, 2)...)
+		lines = append(lines, ttyWrapLabel("Task  ", a.redactedDisplay(root.Task), width, 2)...)
 	}
 	if !focused && root.Adaptive != nil {
 		budget := "Budget unavailable"
@@ -237,7 +237,7 @@ func (a *App) watchBottom(root ledger.Run, decisions []ledger.Decision, state wa
 			if state.details && decision.Detail != "" {
 				line += " — " + decision.Detail
 			}
-			bottom = append(bottom, "  "+a.sdlcRedactedDisplay(strings.TrimSpace(line)))
+			bottom = append(bottom, "  "+a.redactedDisplay(strings.TrimSpace(line)))
 		}
 	}
 	decisionRows := len(bottom)
@@ -249,7 +249,7 @@ func (a *App) watchBottom(root ledger.Run, decisions []ledger.Decision, state wa
 		bottom = append(bottom, usage)
 	}
 	if state.paused {
-		bottom = append(bottom, "PAUSED  "+a.sdlcRedactedDisplay(state.cause))
+		bottom = append(bottom, "PAUSED  "+a.redactedDisplay(state.cause))
 		if outcome == adaptive.OutcomeVerificationEnvironment {
 			bottom = append(bottom, "FIX  Correct the supervisor toolchain/PATH named above; verify the tool version in this terminal")
 			bottom = append(bottom, "NEXT  r: re-run verification (no revision spent) · CLI: jevkit sdlc resume "+root.RunID+" --retry-failed")

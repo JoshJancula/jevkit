@@ -55,7 +55,7 @@ func TestAutomaticBuiltInChildRefreshesParentDiff(t *testing.T) {
 func TestDelegationFalseOverridesPolicyOn(t *testing.T) {
 	a := newApp(t)
 	stageTestRoster(t, a)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nadaptiveBuiltinDelegation: on\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nadaptiveBuiltinDelegation: on\n")
 	a.SdlcExecutor = &fakeSDLCExecutor{replies: []worker.Reply{{Outcome: "planned", Content: "Plan"}, {Outcome: "changed", Content: "diff --git a/a b/a\n+new\n"}, {Outcome: "approved"}}}
 	code, out, errs := run(a, "", "sdlc", "run", "feature", "--task", "add behavior", "--delegate-builtins=false", "--auto")
 	if code != app.ExitOK {
@@ -74,7 +74,7 @@ func TestDelegationFalseOverridesPolicyOn(t *testing.T) {
 func TestUnavailableDelegationContinuesInParent(t *testing.T) {
 	a := newApp(t)
 	stageTestRoster(t, a)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nadaptiveBuiltinDelegation: on\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nadaptiveBuiltinDelegation: on\n")
 	a.SdlcExecutor = &fakeSDLCExecutor{replies: []worker.Reply{{Outcome: "planned", Content: "Plan"}, {Outcome: "changed", Content: "diff --git a/a b/a\n+new\n"}, {Outcome: "approved"}}}
 	code, out, errs := run(a, "", "sdlc", "run", "feature", "--task", "add behavior", "--auto")
 	if code != app.ExitOK {

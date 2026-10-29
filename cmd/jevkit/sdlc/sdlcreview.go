@@ -85,7 +85,7 @@ func (a *App) finishReviewRecovery(runID string, assignment adaptive.Assignment,
 	if reply.Content != "" {
 		artifact = "responses/" + assignment.InvocationID + ".txt"
 	}
-	if err := a.sdlcRecordResult(runID, result, artifact, []byte(reply.Content)); err != nil {
+	if err := a.recordResult(runID, result, artifact, []byte(reply.Content)); err != nil {
 		return err
 	}
 	return store.WithRunLock(func() error {
@@ -245,7 +245,7 @@ func (a *App) recoverLegacyReview(ctx context.Context, store *ledger.Store, run 
 	if err != nil || json.Unmarshal(raw, &meta) != nil || meta.Invocation != invocation || meta.Agent != agentID || meta.Runtime != runtime {
 		return app.Failf("saved review invocation metadata does not match; reassess with --retry-failed")
 	}
-	_, roster, err := a.sdlcEnrollment()
+	_, roster, err := a.enrollment()
 	if err != nil {
 		return err
 	}

@@ -12,7 +12,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
-type sdlcProgress struct {
+type progress struct {
 	root         string
 	out          io.Writer
 	seen         map[string]int
@@ -23,7 +23,7 @@ type sdlcProgress struct {
 // progressFlush renders new ledger events as short, append-only lines. The
 // same layout works in a terminal and a pipe; styled() adds optional color.
 func (a *App) progressFlush() {
-	p := a.sdlcProgress
+	p := a.progress
 	if p == nil {
 		return
 	}
@@ -40,7 +40,7 @@ func (a *App) progressFlush() {
 	if p.last == nil {
 		p.last = map[string]string{}
 	}
-	runs, err := a.sdlcTree(p.root)
+	runs, err := a.tree(p.root)
 	if err != nil || len(runs) == 0 {
 		return
 	}
@@ -97,7 +97,7 @@ func (a *App) progressFlush() {
 	}
 }
 
-func (a *App) progressEvent(p *sdlcProgress, root, run ledger.Run, event ledger.Event) {
+func (a *App) progressEvent(p *progress, root, run ledger.Run, event ledger.Event) {
 	key := run.RunID + "/"
 	indent := strings.Repeat("  ", run.Depth)
 	stage := event.Stage

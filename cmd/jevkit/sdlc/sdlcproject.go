@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// sdlcProjectInputs lets a task file inside a repository identify the project
+// projectInputs lets a task file inside a repository identify the project
 // when the command was launched from a non-repository parent directory.
-func (a *App) sdlcProjectInputs(name, taskFile string, files []string) (string, string, []string, func(), error) {
+func (a *App) projectInputs(name, taskFile string, files []string) (string, string, []string, func(), error) {
 	old := a.WorkDir
 	if _, err := gitWorktreeRoot(old); err == nil {
 		return name, taskFile, files, func() {}, nil

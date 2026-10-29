@@ -10,12 +10,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func (a *App) sdlcUsageCmd() *cobra.Command {
+func (a *App) usageCmd() *cobra.Command {
 	return &cobra.Command{Use: "usage [run-id]", Short: "show measured agent usage for a run tree or all saved runs", Args: cobra.MaximumNArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		var runs []ledger.Run
 		if len(args) == 1 {
 			var err error
-			runs, err = a.sdlcTree(args[0])
+			runs, err = a.tree(args[0])
 			if err != nil {
 				return err
 			}

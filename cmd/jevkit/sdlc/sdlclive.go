@@ -8,9 +8,9 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
-// sdlcLiveOutput presents bounded runtime activity while the saved log keeps
+// liveOutput presents bounded runtime activity while the saved log keeps
 // the complete stream. Redaction happens before a byte reaches the terminal.
-func (a *App) sdlcLiveOutput(agent string) (func(string, string), error) {
+func (a *App) liveOutput(agent string) (func(string, string), error) {
 	_, r, err := a.Redaction(nil)
 	if err != nil {
 		return nil, err

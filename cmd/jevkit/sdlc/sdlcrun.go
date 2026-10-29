@@ -14,7 +14,7 @@ import (
 
 // run is the ordinary one-command path. Lower-level commands remain for host
 // integrations.
-func (a *App) sdlcRunCmd() *cobra.Command {
+func (a *App) runCmd() *cobra.Command {
 	var task, taskFile, planFile, profile, sessionStrategy string
 	var files []string
 	var step, silent, delegate, auto bool
@@ -46,14 +46,14 @@ want to author project-specific questions and routes.`,
   jevkit sdlc run feature --task "implement this plan" --file ./plan.md=plan.md`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a.sdlcAutoChoice = auto
-			defer func() { a.sdlcAutoChoice = false }()
+			a.autoChoice = auto
+			defer func() { a.autoChoice = false }()
 			if sessionStrategy != "" {
 				if err := validateSessionStrategy(sessionStrategy); err != nil {
 					return err
 				}
-				a.sdlcSessionChoice = sessionStrategy
-				defer func() { a.sdlcSessionChoice = "" }()
+				a.sessionChoice = sessionStrategy
+				defer func() { a.sessionChoice = "" }()
 			}
 			if planFile != "" {
 				files = append([]string{planFile + "=plan.md"}, files...)
@@ -62,17 +62,17 @@ want to author project-specific questions and routes.`,
 				}
 			}
 			if cmd.Flags().Changed("delegate-builtins") {
-				a.sdlcDelegateChoice = &delegate
-				defer func() { a.sdlcDelegateChoice = nil }()
+				a.delegateChoice = &delegate
+				defer func() { a.delegateChoice = nil }()
 			}
 			name := ""
 			if len(args) == 1 {
 				name = args[0]
 			}
 			if silent {
-				return a.sdlcRunSilent(cmd.Context(), name, task, taskFile, files, profile, step)
+				return a.runSilent(cmd.Context(), name, task, taskFile, files, profile, step)
 			}
-			return a.sdlcRun(cmd.Context(), name, task, taskFile, files, profile, step)
+			return a.run(cmd.Context(), name, task, taskFile, files, profile, step)
 		},
 	}
 	c.Flags().StringVar(&task, "task", "", "the task statement, inline")
@@ -88,8 +88,8 @@ want to author project-specific questions and routes.`,
 	return c
 }
 
-func (a *App) sdlcRunSilent(ctx context.Context, name, task, taskFile string, files []string, profile string, step bool) error {
-	name, taskFile, files, restore, err := a.sdlcProjectInputs(name, taskFile, files)
+func (a *App) runSilent(ctx context.Context, name, task, taskFile string, files []string, profile string, step bool) error {
+	name, taskFile, files, restore, err := a.projectInputs(name, taskFile, files)
 	if err != nil {
 		return app.Failf("%v", err)
 	}
@@ -98,7 +98,7 @@ func (a *App) sdlcRunSilent(ctx context.Context, name, task, taskFile string, fi
 	a.Stdout = io.Discard
 	defer func() { a.Stdout = out }()
 	var id string
-	if err := a.sdlcStartWithRunID(ctx, name, task, taskFile, files, false, "text", profile, &id, true); err != nil {
+	if err := a.startWithRunID(ctx, name, task, taskFile, files, false, "text", profile, &id, true); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "%s\n", id)
@@ -107,15 +107,15 @@ func (a *App) sdlcRunSilent(ctx context.Context, name, task, taskFile string, fi
 		completed = initial.Adaptive.Stage
 	}
 	if step {
-		err = a.sdlcDrive(ctx, id)
+		err = a.drive(ctx, id)
 	} else {
-		err = a.sdlcDriveUntilDone(ctx, id)
+		err = a.driveUntilDone(ctx, id)
 	}
-	a.sdlcSilentStatus(out, id, step, completed)
+	a.silentStatus(out, id, step, completed)
 	return err
 }
 
-func (a *App) sdlcSilentStatus(out io.Writer, id string, step bool, completed string) {
+func (a *App) silentStatus(out io.Writer, id string, step bool, completed string) {
 	r, err := a.RunStore(id).ReadRun()
 	if err != nil {
 		return
@@ -135,72 +135,72 @@ func (a *App) sdlcSilentStatus(out io.Writer, id string, step bool, completed st
 		}
 		_, _ = fmt.Fprintln(out)
 		if adaptive.BudgetPause(r.Adaptive.Outcome) {
-			_, _ = fmt.Fprintln(out, a.sdlcRecoveryNext(r, id))
+			_, _ = fmt.Fprintln(out, a.recoveryNext(r, id))
 		}
 	}
 }
 
-func (a *App) sdlcRun(ctx context.Context, name, task, taskFile string, files []string, profile string, step bool) error {
-	return a.sdlcRunCreated(ctx, name, task, taskFile, files, profile, step, nil)
+func (a *App) run(ctx context.Context, name, task, taskFile string, files []string, profile string, step bool) error {
+	return a.runCreated(ctx, name, task, taskFile, files, profile, step, nil)
 }
 
-func (a *App) sdlcRunCreated(ctx context.Context, name, task, taskFile string, files []string, profile string, step bool, created *string) error {
-	name, taskFile, files, restore, err := a.sdlcProjectInputs(name, taskFile, files)
+func (a *App) runCreated(ctx context.Context, name, task, taskFile string, files []string, profile string, step bool, created *string) error {
+	name, taskFile, files, restore, err := a.projectInputs(name, taskFile, files)
 	if err != nil {
 		return app.Failf("%v", err)
 	}
 	defer restore()
 	var runID string
-	if err := a.sdlcStartWithRunID(ctx, name, task, taskFile, files, false, "text", profile, &runID, true); err != nil {
+	if err := a.startWithRunID(ctx, name, task, taskFile, files, false, "text", profile, &runID, true); err != nil {
 		return err
 	}
 	if created != nil {
 		*created = runID
 	}
-	if a.sdlcInteractive() {
+	if a.interactive() {
 		// The live view reads Ctrl-C as a byte in raw mode. Give its worker
 		// a context we can cancel when the view exits, including on Ctrl-C.
 		driveCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		drive := func() error {
-			worker := a.sdlcDashboardWorker()
+			worker := a.dashboardWorker()
 			if step {
-				return worker.sdlcDrive(driveCtx, runID)
+				return worker.drive(driveCtx, runID)
 			}
-			return worker.sdlcDriveUntilDone(driveCtx, runID)
+			return worker.driveUntilDone(driveCtx, runID)
 		}
 		if !step {
-			return a.sdlcInteractiveDrive(driveCtx, runID, drive, false)
+			return a.interactiveDrive(driveCtx, runID, drive, false)
 		}
-		return a.sdlcWatchDrive(driveCtx, runID, drive, func(strategy string) error {
-			return a.sdlcDashboardRetry(driveCtx, runID, strategy)
+		return a.watchDrive(driveCtx, runID, drive, func(strategy string) error {
+			return a.dashboardRetry(driveCtx, runID, strategy)
 		})
 	}
-	a.sdlcProgress = &sdlcProgress{root: runID, out: a.Stdout, seen: map[string]int{}, last: map[string]string{}}
-	defer func() { a.sdlcProgress = nil }()
+	a.progress = &progress{root: runID, out: a.Stdout, seen: map[string]int{}, last: map[string]string{}}
+	defer func() { a.progress = nil }()
 	a.progressFlush()
 	a.SuppressOutput = true
 	defer func() { a.SuppressOutput = false }()
 	var driveErr error
 	if step {
-		driveErr = a.sdlcDrive(ctx, runID)
+		driveErr = a.drive(ctx, runID)
 	} else {
-		driveErr = a.sdlcDriveUntilDone(ctx, runID)
+		driveErr = a.driveUntilDone(ctx, runID)
 	}
-	a.sdlcFinalSummary(a.Stdout, runID, driveErr)
+	a.finalSummary(a.Stdout, runID, driveErr)
 	return driveErr
 }
 
-func (a *App) sdlcInteractive() bool {
+func (a *App) interactive() bool {
 	input, inputOK := a.Stdin.(*os.File)
 	output, outputOK := a.Stdout.(*os.File)
 	return inputOK && outputOK && app.IsTerminal(input) && app.IsTerminal(output)
 }
 
-func (a *App) sdlcDashboardWorker() *App {
+func (a *App) dashboardWorker() *App {
 	worker := a.clone()
 	worker.Stdout = io.Discard
-	worker.sdlcProgress = nil
+	worker.progress = nil
 	worker.SuppressOutput = true
 	return worker
 }

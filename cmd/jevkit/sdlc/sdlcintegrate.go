@@ -18,11 +18,11 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
-// sdlcIntegrateFanout is the supervisor-owned step that collects subtask patches,
+// integrateFanout is the supervisor-owned step that collects subtask patches,
 // validates scopes/overlaps/stale bases, applies in merge order (preserving
 // user dirty files), and advances the aggregate candidate. Subtasks never mark
 // the run complete.
-func (a *App) sdlcIntegrateFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) error {
+func (a *App) integrateFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) error {
 	if run.Fanout == nil {
 		return app.Failf("fan-out schedule missing for integration")
 	}

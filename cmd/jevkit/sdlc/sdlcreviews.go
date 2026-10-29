@@ -13,16 +13,16 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
-// sdlcDriveParallelReviews reserves eligible read-only assessor/specialist
+// driveParallelReviews reserves eligible read-only assessor/specialist
 // slots up to the shared run-tree concurrency cap, launches them together
 // against the same candidate revision and verification receipts, and cancels
 // excess work when a decisive rejection or quorum result lands.
-func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error {
+func (a *App) driveParallelReviews(ctx context.Context, runID string) error {
 	if a.outputMu == nil {
 		a.outputMu = &sync.Mutex{}
 	}
 	store := a.RunStore(runID)
-	policy, _, err := a.sdlcEnrollment()
+	policy, _, err := a.enrollment()
 	if err != nil {
 		return app.Failf("%v", err)
 	}
@@ -57,7 +57,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 			}
 			break
 		}
-		assignment, err := a.sdlcAssignNext(ctx, runID)
+		assignment, err := a.assignNext(ctx, runID)
 		if err != nil {
 			return err
 		}
@@ -94,7 +94,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 	var wg sync.WaitGroup
 	for _, assignment := range pending {
 		wg.Go(func() {
-			err := a.sdlcExecuteAssignment(reviewCtx, runID, assignment)
+			err := a.executeAssignment(reviewCtx, runID, assignment)
 			fresh, readErr := store.ReadRun()
 			siblingDecision := readErr == nil && fresh.Adaptive != nil && !fresh.Adaptive.ParallelReviews()
 			if siblingDecision {
@@ -108,7 +108,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 			// invocation failures must still fail the drive.
 			if siblingDecision && reviewCtx.Err() != nil && ctx.Err() == nil &&
 				(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-				_ = a.sdlcNoteCancelledReview(runID, assignment, "cancelled after decisive review decision")
+				_ = a.noteCancelledReview(runID, assignment, "cancelled after decisive review decision")
 				a.progressFlush()
 				return
 			}
@@ -198,7 +198,7 @@ func (a *App) reviewAdmitCap(run ledger.Run, policy enrollment.Policy) (int, err
 	return capN, nil
 }
 
-func (a *App) sdlcNoteCancelledReview(runID string, assignment adaptive.Assignment, reason string) error {
+func (a *App) noteCancelledReview(runID string, assignment adaptive.Assignment, reason string) error {
 	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
@@ -232,7 +232,7 @@ func (a *App) sdlcNoteCancelledReview(runID string, assignment adaptive.Assignme
 	})
 }
 
-func (a *App) sdlcIgnoreStaleReview(store *ledger.Store, runID string, run *ledger.Run, result adaptive.Result, reason string) error {
+func (a *App) ignoreStaleReview(store *ledger.Store, runID string, run *ledger.Run, result adaptive.Result, reason string) error {
 	if err := a.completeBudget(run, result.InvocationID, false, result.CostUSD); err != nil {
 		return err
 	}

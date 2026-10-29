@@ -28,9 +28,9 @@ type displayedLogLine struct {
 	text  string
 }
 
-func (a *App) sdlcLogsCmd() *cobra.Command {
+func (a *App) logsCmd() *cobra.Command {
 	var f logFilters
-	c := &cobra.Command{Use: "logs <run-id>", Short: "read saved agent output", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return a.sdlcLogs(cmd.Context(), args[0], f) }}
+	c := &cobra.Command{Use: "logs <run-id>", Short: "read saved agent output", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return a.logs(cmd.Context(), args[0], f) }}
 	c.Flags().BoolVar(&f.follow, "follow", false, "follow output while the run is active")
 	c.Flags().StringVar(&f.agent, "agent", "", "filter agent ID")
 	c.Flags().StringVar(&f.runtime, "runtime", "", "filter runtime")
@@ -40,7 +40,7 @@ func (a *App) sdlcLogsCmd() *cobra.Command {
 	return c
 }
 
-func (a *App) sdlcTree(root string) ([]ledger.Run, error) {
+func (a *App) tree(root string) ([]ledger.Run, error) {
 	if !app.RunIDPattern.MatchString(root) {
 		return nil, app.Usagef("invalid run ID")
 	}
@@ -75,9 +75,9 @@ func (a *App) sdlcTree(root string) ([]ledger.Run, error) {
 	return out, nil
 }
 
-// sdlcTreeWatcher incrementally maintains the run tree rooted at a run ID
+// treeWatcher incrementally maintains the run tree rooted at a run ID
 // across repeated refreshes (`sdlc watch`'s once-a-second redraw, `sdlc logs
-// --follow`'s 250ms poll). A bare sdlcTree call re-lists every run directory
+// --follow`'s 250ms poll). A bare tree call re-lists every run directory
 // under sdlcRunsDir() and re-opens+parses every run.json it finds, even
 // those far outside this tree — cost that scales with the total number of
 // runs ever created in this state dir, not with this tree's size, and pays
@@ -87,18 +87,18 @@ func (a *App) sdlcTree(root string) ([]ledger.Run, error) {
 // only directories new since the last refresh (which might be a new child)
 // and runs already confirmed to be members (whose mutable fields, like
 // Adaptive.Stage, do need to stay live) are re-read.
-type sdlcTreeWatcher struct {
+type treeWatcher struct {
 	root   string
 	known  map[string]ledger.Run
 	parent map[string]string
 	member map[string]bool
 }
 
-func newSdlcTreeWatcher(root string) *sdlcTreeWatcher {
-	return &sdlcTreeWatcher{root: root, known: map[string]ledger.Run{}, parent: map[string]string{}, member: map[string]bool{}}
+func newTreeWatcher(root string) *treeWatcher {
+	return &treeWatcher{root: root, known: map[string]ledger.Run{}, parent: map[string]string{}, member: map[string]bool{}}
 }
 
-func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
+func (w *treeWatcher) refresh(a *App) ([]ledger.Run, error) {
 	if !app.RunIDPattern.MatchString(w.root) {
 		return nil, app.Usagef("invalid run ID")
 	}
@@ -113,7 +113,7 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 		}
 	}
 	// A run gone from the listing (pruned) must disappear immediately, the
-	// same as a fresh sdlcTree call would show; a stale cached member could
+	// same as a fresh tree call would show; a stale cached member could
 	// otherwise linger in the tree walk below.
 	for name := range w.parent {
 		if !current[name] {
@@ -162,7 +162,7 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 	return out, nil
 }
 
-func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
+func (a *App) logs(ctx context.Context, root string, f logFilters) error {
 	if f.stream != "" && f.stream != "stdout" && f.stream != "stderr" && f.stream != "decisions" {
 		return app.Usagef("--stream must be stdout, stderr or decisions")
 	}
@@ -183,7 +183,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 	seen := map[string]string{}
 	lineSeen := map[string]int64{}
 	decisionSeen := map[string]int{}
-	tree := newSdlcTreeWatcher(root)
+	tree := newTreeWatcher(root)
 	for {
 		var combined []displayedLogLine
 		runs, err := tree.refresh(a)

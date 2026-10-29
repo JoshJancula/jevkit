@@ -20,7 +20,7 @@ import (
 
 // A question is one drive step. The run lock ensures two drivers cannot ask
 // the same question and record conflicting answers.
-func (a *App) sdlcDriveQuestion(ctx context.Context, runID string, store *ledger.Store) error {
+func (a *App) driveQuestion(ctx context.Context, runID string, store *ledger.Store) error {
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -33,7 +33,7 @@ func (a *App) sdlcDriveQuestion(ctx context.Context, runID string, store *ledger
 		if !ok || stage.Question == nil {
 			return app.Failf("run %s has invalid question stage", runID)
 		}
-		policy, _, err := a.sdlcEnrollment()
+		policy, _, err := a.enrollment()
 		if err != nil {
 			return app.Failf("%v", err)
 		}

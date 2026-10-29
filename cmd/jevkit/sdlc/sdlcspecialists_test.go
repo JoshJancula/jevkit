@@ -19,14 +19,14 @@ import (
 
 func TestSpecialistAdviceIsRequiredBeforeImplementation(t *testing.T) {
 	a, _, fj := cliApp(t)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.SdlcReach = func() enrollment.Reach {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}, "cursor": {Write: true}, "opencode": {Write: true}}}
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -61,14 +61,14 @@ agents:
 
 func TestAdvisorySpecialistFallsBackToCoreRole(t *testing.T) {
 	a, _, fj := cliApp(t)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.SdlcReach = func() enrollment.Reach {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}}}
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), "version: 1\nagents:\n  - {id: researcher, roles: [research], rubric: Research compatibility., via: runtime, runtime: codex, model: r, readOnly: true}\n")
+	testkit.WriteFile(t, a.rosterPath(), "version: 1\nagents:\n  - {id: researcher, roles: [research], rubric: Research compatibility., via: runtime, runtime: codex, model: r, readOnly: true}\n")
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"need": jev.ChoiceAnswer{Choice: "skip", Confidence: 0.03}}}
 	st, err := adaptive.New("feature", "lean", 1, 1, 3)
 	if err != nil {
@@ -83,7 +83,7 @@ func TestAdvisorySpecialistFallsBackToCoreRole(t *testing.T) {
 
 func TestAdvisorySkipsAbsentSpecialistWithoutAskingJev(t *testing.T) {
 	a, _, fj := cliApp(t)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
@@ -100,7 +100,7 @@ func TestAdvisorySkipsAbsentSpecialistWithoutAskingJev(t *testing.T) {
 
 func TestBuiltInPausesPendingDecisionAndResumeSkipsCompletedPlan(t *testing.T) {
 	a := newApp(t)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: required\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nspecialistMode: required\n")
 	a.SdlcSpecialistNeed = nil
 	stageTestRoster(t, a)
 	fake := &fakeSDLCExecutor{replies: []worker.Reply{{Outcome: "planned", Content: "Plan"}, {Outcome: "changed", Content: "diff --git a/a b/a\n+new\n"}, {Outcome: "approved"}}}
@@ -173,7 +173,7 @@ func TestResumeLegacySpecialistPauseWithAdvisoryPolicy(t *testing.T) {
 
 func TestMissingNeededExpertStaysPendingUntilEnrolled(t *testing.T) {
 	a, _, fj := cliApp(t)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: required\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nspecialistMode: required\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
@@ -181,7 +181,7 @@ func TestMissingNeededExpertStaysPendingUntilEnrolled(t *testing.T) {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}}}
 	}
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"need": jev.ChoiceAnswer{Choice: "needed", Confidence: 0.99}}}
-	testkit.WriteFile(t, a.sdlcRosterPath(), "version: 1\nagents:\n  - {id: qa, roles: [qa], rubric: Test behavior., via: runtime, runtime: codex, model: q, readOnly: true}\n")
+	testkit.WriteFile(t, a.rosterPath(), "version: 1\nagents:\n  - {id: qa, roles: [qa], rubric: Test behavior., via: runtime, runtime: codex, model: q, readOnly: true}\n")
 	st, err := adaptive.New("feature", "lean", 1, 1, 3)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestMissingNeededExpertStaysPendingUntilEnrolled(t *testing.T) {
 	if st.Stage != adaptive.Paused || st.Outcome != "unmet-specialist-research" || st.PendingDecision != "plan" {
 		t.Fatalf("missing expert: %+v", st)
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), "version: 1\nagents:\n  - {id: researcher, roles: [research], rubric: Research schema., via: runtime, runtime: codex, model: r, readOnly: true}\n")
+	testkit.WriteFile(t, a.rosterPath(), "version: 1\nagents:\n  - {id: researcher, roles: [research], rubric: Research schema., via: runtime, runtime: codex, model: r, readOnly: true}\n")
 	st.Stage = st.PendingPhase
 	st.Outcome = ""
 	a.scheduleSpecialists(context.Background(), run, &st, "plan")
@@ -204,7 +204,7 @@ func TestMissingNeededExpertStaysPendingUntilEnrolled(t *testing.T) {
 
 func TestPendingSpecialistDecisionRetriesWithoutRepeatingWorker(t *testing.T) {
 	a, _, fj := cliApp(t)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nspecialistMode: advisory\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nspecialistMode: advisory\n")
 	a.SdlcSpecialistNeed = nil
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
@@ -212,7 +212,7 @@ func TestPendingSpecialistDecisionRetriesWithoutRepeatingWorker(t *testing.T) {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"codex": {Write: true, ReadOnly: true}}}
 	}
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"need": jev.ChoiceAnswer{Choice: "needed", Confidence: 0.99}}}
-	testkit.WriteFile(t, a.sdlcRosterPath(), "version: 1\nagents:\n  - {id: researcher, roles: [research], rubric: Research schema., via: runtime, runtime: codex, model: r, readOnly: true}\n")
+	testkit.WriteFile(t, a.rosterPath(), "version: 1\nagents:\n  - {id: researcher, roles: [research], rubric: Research schema., via: runtime, runtime: codex, model: r, readOnly: true}\n")
 	st, err := adaptive.New("feature", "lean", 1, 1, 3)
 	if err != nil {
 		t.Fatal(err)

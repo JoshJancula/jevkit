@@ -73,7 +73,7 @@ func (f *fakeSDLCExecutor) Execute(_ context.Context, req worker.Request) (worke
 func TestResumeRetryFailedAssessorPreservesCompletedWork(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: builder, roles: [implementer], rubric: Build., via: runtime, runtime: codex, model: b}
@@ -201,7 +201,7 @@ func TestUnsafeReviewArtifactPausesWithCause(t *testing.T) {
 	if err := store.WriteRun(ledger.Run{RunID: id, Workflow: "feature", WorkDir: a.WorkDir, Adaptive: &st}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcPauseUnsafeReview(id, assignment, fmt.Errorf("legacy binary patch")); err == nil {
+	if err := a.pauseUnsafeReview(id, assignment, fmt.Errorf("legacy binary patch")); err == nil {
 		t.Fatal("expected pause error")
 	}
 	stored, err := store.ReadRun()
@@ -213,7 +213,7 @@ func TestUnsafeReviewArtifactPausesWithCause(t *testing.T) {
 func TestReviewHandoffIncludesEarlierImplementationReports(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: builder, roles: [implementer], rubric: Build., via: runtime, runtime: codex, model: b}
@@ -246,7 +246,7 @@ agents:
 func TestSDLCDriveReroutesInvocationFailuresForEveryRole(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: a-planner, roles: [planner], rubric: Plan A., via: runtime, runtime: codex, model: pa}
   - {id: b-planner, roles: [planner], rubric: Plan B., via: runtime, runtime: cursor, model: pb}
@@ -294,7 +294,7 @@ agents:
 func TestSDLCDriveUsesEnrolledWorkersAndExactRevisions(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -335,7 +335,7 @@ agents:
 func TestSDLCDriveAuthFailurePausesWhenNoReplacement(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -363,8 +363,8 @@ agents:
 func TestSDLCDrivePausesTimedOutInvocation(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxInvocationSeconds: 1\n")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxInvocationSeconds: 1\n")
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -394,8 +394,8 @@ func TestSDLCNextExcludesOperatorWait(t *testing.T) {
 	fakeSDLCReach(a)
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	a.Now = func() time.Time { return base }
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxRunSeconds: 1\n")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxRunSeconds: 1\n")
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -425,8 +425,8 @@ func TestSDLCReportCompletesAdmittedWorkAfterRunLimit(t *testing.T) {
 	fakeSDLCReach(a)
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	a.Now = func() time.Time { return base }
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxRunSeconds: 1\n")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxRunSeconds: 1\n")
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -504,7 +504,7 @@ func TestSDLCConcurrentAssessmentsDoNotOverwriteEachOther(t *testing.T) {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			errs <- a.sdlcRecordResult("concurrent", adaptive.Result{InvocationID: id, AgentID: id, Outcome: "approved", Revision: "diff"}, "", nil)
+			errs <- a.recordResult("concurrent", adaptive.Result{InvocationID: id, AgentID: id, Outcome: "approved", Revision: "diff"}, "", nil)
 		}(id)
 	}
 	wg.Wait()
@@ -526,7 +526,7 @@ func TestSDLCConcurrentAssessmentsDoNotOverwriteEachOther(t *testing.T) {
 func TestDrivePersistsPlannerContractArtifacts(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: builder, roles: [implementer], rubric: Build., via: runtime, runtime: codex, model: b}

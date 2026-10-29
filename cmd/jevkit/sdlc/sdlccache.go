@@ -13,9 +13,9 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
-// sdlcPromptCacheDecision controls only Claude Code's invocation-wide cache.
+// promptCacheDecision controls only Claude Code's invocation-wide cache.
 // Jev sees counts and a fingerprint, never prompt or tool-result content.
-func (a *App) sdlcPromptCacheDecision(ctx context.Context, store *ledger.Store, run ledger.Run, req *worker.Request) {
+func (a *App) promptCacheDecision(ctx context.Context, store *ledger.Store, run ledger.Run, req *worker.Request) {
 	if req.Agent.Via != "runtime" {
 		return
 	}

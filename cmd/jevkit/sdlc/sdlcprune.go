@@ -17,56 +17,56 @@ import (
 	"github.com/JoshJancula/jevkit/internal/usage"
 )
 
-// sdlcPrunedSuffix marks a saved invocation whose diagnostic streams were
+// prunedSuffix marks a saved invocation whose diagnostic streams were
 // removed by `sdlc prune --logs-only`. The invocation's <id>.json metadata is
 // kept, so it still shows up in `sdlc show`/`sdlc runs` — as pruned, never as
 // an invocation that was never captured.
-const sdlcPrunedSuffix = ".pruned"
+const prunedSuffix = ".pruned"
 
-// sdlcRunActive reports whether r is still in progress: a run with no
+// runActive reports whether r is still in progress: a run with no
 // adaptive state yet has not reached a resting point, and a run whose stage
 // is neither Done nor Paused is mid-work. Only Done and Paused runs are safe
 // to delete or prune.
-func sdlcRunActive(r ledger.Run) bool {
+func runActive(r ledger.Run) bool {
 	if r.Adaptive == nil {
 		return true
 	}
 	return r.Adaptive.Stage != adaptive.Done && r.Adaptive.Stage != adaptive.Paused
 }
 
-// sdlcDeleteRunSummary is one run's row in a delete/prune preview or report.
-type sdlcDeleteRunSummary struct {
+// deleteRunSummary is one run's row in a delete/prune preview or report.
+type deleteRunSummary struct {
 	RunID  string `json:"runId"`
 	Status string `json:"status"`
 	Bytes  int64  `json:"bytes"`
 	Active bool   `json:"active"`
 }
 
-// sdlcDeletePlan describes what deleting the run tree rooted at scope[0]
+// deletePlan describes what deleting the run tree rooted at scope[0]
 // would do: which runs it covers, their sizes, and which ones (if any) block
 // the deletion because they are still active.
-func (a *App) sdlcDeletePlan(scope []ledger.Run) (rows []sdlcDeleteRunSummary, activeIDs []string, totalBytes int64) {
+func (a *App) deletePlan(scope []ledger.Run) (rows []deleteRunSummary, activeIDs []string, totalBytes int64) {
 	for _, r := range scope {
 		dir := filepath.Join(a.SDLCRunsDir(), r.RunID)
 		size, _ := dirSize(dir)
 		totalBytes += size
-		active := sdlcRunActive(r)
+		active := runActive(r)
 		if active {
 			activeIDs = append(activeIDs, r.RunID)
 		}
-		rows = append(rows, sdlcDeleteRunSummary{RunID: r.RunID, Status: sdlcStatusText(r), Bytes: size, Active: active})
+		rows = append(rows, deleteRunSummary{RunID: r.RunID, Status: statusText(r), Bytes: size, Active: active})
 	}
 	return rows, activeIDs, totalBytes
 }
 
-// sdlcDeleteApply removes every run directory in scope (children first, then
+// deleteApply removes every run directory in scope (children first, then
 // their parent) and then drops the attributable usage records those runs
 // owned. Each run is re-checked, under its own update lock, immediately
 // before removal: a run that started running again since the plan was built,
 // or whose directory turned out to be a symlink, aborts the whole operation
 // without deleting anything further. Runs already removed by a prior call
 // (idempotence) are treated as already done, not an error.
-func (a *App) sdlcDeleteApply(scope []ledger.Run) (deleted []string, usageRemoved int, err error) {
+func (a *App) deleteApply(scope []ledger.Run) (deleted []string, usageRemoved int, err error) {
 	ordered := append([]ledger.Run(nil), scope...)
 	for i, j := 0, len(ordered)-1; i < j; i, j = i+1, j-1 {
 		ordered[i], ordered[j] = ordered[j], ordered[i]
@@ -81,7 +81,7 @@ func (a *App) sdlcDeleteApply(scope []ledger.Run) (deleted []string, usageRemove
 			if readErr != nil {
 				return readErr
 			}
-			if sdlcRunActive(fresh) {
+			if runActive(fresh) {
 				return fmt.Errorf("run %s is active, refusing to delete", fresh.RunID)
 			}
 			if fi, statErr := os.Lstat(store.Dir); statErr == nil && fi.Mode()&os.ModeSymlink != 0 {
@@ -105,7 +105,7 @@ func (a *App) sdlcDeleteApply(scope []ledger.Run) (deleted []string, usageRemove
 	return deleted, removed, nil
 }
 
-func (a *App) sdlcRenderDeletePlan(rows []sdlcDeleteRunSummary, activeIDs []string, totalBytes int64, usageCount int, applied bool, usageRemoved int) {
+func (a *App) renderDeletePlan(rows []deleteRunSummary, activeIDs []string, totalBytes int64, usageCount int, applied bool, usageRemoved int) {
 	if applied {
 		a.Heading("DELETED")
 	} else {
@@ -139,10 +139,10 @@ func (a *App) sdlcRenderDeletePlan(rows []sdlcDeleteRunSummary, activeIDs []stri
 	a.Outf("jevkit cannot erase any session state the agent runtime itself keeps (e.g. a Claude/Codex session store); it only removes what it saved locally.\n")
 }
 
-// sdlcDeleteCmd deletes one run and its full descendant tree: preview by
+// deleteCmd deletes one run and its full descendant tree: preview by
 // default, --apply to actually remove. Active runs anywhere in the tree
 // refuse the whole operation.
-func (a *App) sdlcDeleteCmd() *cobra.Command {
+func (a *App) deleteCmd() *cobra.Command {
 	var apply bool
 	var format string
 	c := &cobra.Command{
@@ -154,11 +154,11 @@ func (a *App) sdlcDeleteCmd() *cobra.Command {
 			if format != "text" && format != "json" {
 				return app.Usagef("unknown --format %q (want text or json)", format)
 			}
-			scope, err := a.sdlcTree(args[0])
+			scope, err := a.tree(args[0])
 			if err != nil {
 				return app.Failf("%v", err)
 			}
-			rows, activeIDs, totalBytes := a.sdlcDeletePlan(scope)
+			rows, activeIDs, totalBytes := a.deletePlan(scope)
 			ids := make(map[string]bool, len(scope))
 			for _, r := range scope {
 				ids[r.RunID] = true
@@ -170,22 +170,22 @@ func (a *App) sdlcDeleteCmd() *cobra.Command {
 
 			if !apply {
 				if format == "json" {
-					return a.sdlcEncodeDeleteReport(rows, activeIDs, totalBytes, usageCount, false, nil, 0)
+					return a.encodeDeleteReport(rows, activeIDs, totalBytes, usageCount, false, nil, 0)
 				}
-				a.sdlcRenderDeletePlan(rows, activeIDs, totalBytes, usageCount, false, 0)
+				a.renderDeletePlan(rows, activeIDs, totalBytes, usageCount, false, 0)
 				return nil
 			}
 			if len(activeIDs) > 0 {
 				return app.Failf("refusing to delete: %d active run(s) in scope: %s", len(activeIDs), strings.Join(activeIDs, ", "))
 			}
-			deletedIDs, usageRemoved, err := a.sdlcDeleteApply(scope)
+			deletedIDs, usageRemoved, err := a.deleteApply(scope)
 			if err != nil {
 				return app.Failf("%v", err)
 			}
 			if format == "json" {
-				return a.sdlcEncodeDeleteReport(rows, activeIDs, totalBytes, usageCount, true, deletedIDs, usageRemoved)
+				return a.encodeDeleteReport(rows, activeIDs, totalBytes, usageCount, true, deletedIDs, usageRemoved)
 			}
-			a.sdlcRenderDeletePlan(rows, activeIDs, totalBytes, usageCount, true, usageRemoved)
+			a.renderDeletePlan(rows, activeIDs, totalBytes, usageCount, true, usageRemoved)
 			return nil
 		},
 	}
@@ -194,16 +194,16 @@ func (a *App) sdlcDeleteCmd() *cobra.Command {
 	return c
 }
 
-func (a *App) sdlcEncodeDeleteReport(rows []sdlcDeleteRunSummary, activeIDs []string, totalBytes int64, usageCount int, applied bool, deletedIDs []string, usageRemoved int) error {
+func (a *App) encodeDeleteReport(rows []deleteRunSummary, activeIDs []string, totalBytes int64, usageCount int, applied bool, deletedIDs []string, usageRemoved int) error {
 	out := struct {
-		Runs                []sdlcDeleteRunSummary `json:"runs"`
-		ActiveRunIDs        []string               `json:"activeRunIds,omitempty"`
-		TotalBytes          int64                  `json:"totalBytes"`
-		AttributableUsage   int                    `json:"attributableUsageRecords"`
-		Applied             bool                   `json:"applied"`
-		DeletedRunIDs       []string               `json:"deletedRunIds,omitempty"`
-		UsageRecordsRemoved int                    `json:"usageRecordsRemoved,omitempty"`
-		Note                string                 `json:"note"`
+		Runs                []deleteRunSummary `json:"runs"`
+		ActiveRunIDs        []string           `json:"activeRunIds,omitempty"`
+		TotalBytes          int64              `json:"totalBytes"`
+		AttributableUsage   int                `json:"attributableUsageRecords"`
+		Applied             bool               `json:"applied"`
+		DeletedRunIDs       []string           `json:"deletedRunIds,omitempty"`
+		UsageRecordsRemoved int                `json:"usageRecordsRemoved,omitempty"`
+		Note                string             `json:"note"`
 	}{
 		Runs: rows, ActiveRunIDs: activeIDs, TotalBytes: totalBytes, AttributableUsage: usageCount,
 		Applied: applied, DeletedRunIDs: deletedIDs, UsageRecordsRemoved: usageRemoved,
@@ -212,12 +212,12 @@ func (a *App) sdlcEncodeDeleteReport(rows []sdlcDeleteRunSummary, activeIDs []st
 	return a.PrintJSON(out)
 }
 
-// sdlcPruneLogs removes saved diagnostic streams (stdout/stderr/lines.jsonl,
+// pruneLogs removes saved diagnostic streams (stdout/stderr/lines.jsonl,
 // plus any truncation marker) for every invocation under runDir/logs that
 // isn't already pruned, leaving the invocation's <id>.json metadata and the
 // rest of the run (run.json, artifacts) untouched. It marks each invocation
 // pruned so run inventory reports it accurately, and returns the bytes freed.
-func sdlcPruneLogs(runDir string) (freedBytes int64, prunedInvocations []string, err error) {
+func pruneLogs(runDir string) (freedBytes int64, prunedInvocations []string, err error) {
 	base := filepath.Join(runDir, "logs")
 	entries, readErr := os.ReadDir(base)
 	if os.IsNotExist(readErr) {
@@ -240,7 +240,7 @@ func sdlcPruneLogs(runDir string) (freedBytes int64, prunedInvocations []string,
 		if json.Unmarshal(data, &meta) != nil || !app.RunIDPattern.MatchString(meta.Invocation) {
 			continue
 		}
-		markerPath := filepath.Join(base, meta.Invocation+sdlcPrunedSuffix)
+		markerPath := filepath.Join(base, meta.Invocation+prunedSuffix)
 		if _, statErr := os.Stat(markerPath); statErr == nil {
 			continue // already pruned
 		}
@@ -262,7 +262,7 @@ func sdlcPruneLogs(runDir string) (freedBytes int64, prunedInvocations []string,
 			prunedInvocations = append(prunedInvocations, meta.Invocation)
 		}
 	}
-	vFreed, vPruned, vErr := sdlcPruneVerificationLogs(runDir)
+	vFreed, vPruned, vErr := pruneVerificationLogs(runDir)
 	freedBytes += vFreed
 	prunedInvocations = append(prunedInvocations, vPruned...)
 	if vErr != nil {
@@ -272,9 +272,9 @@ func sdlcPruneLogs(runDir string) (freedBytes int64, prunedInvocations []string,
 	return freedBytes, prunedInvocations, err
 }
 
-// sdlcPruneVerificationLogs removes diagnostic check output under
+// pruneVerificationLogs removes diagnostic check output under
 // logs/verification while keeping artifacts/verification receipts.
-func sdlcPruneVerificationLogs(runDir string) (freedBytes int64, pruned []string, err error) {
+func pruneVerificationLogs(runDir string) (freedBytes int64, pruned []string, err error) {
 	base := filepath.Join(runDir, "logs", "verification")
 	entries, readErr := os.ReadDir(base)
 	if os.IsNotExist(readErr) {
@@ -283,7 +283,7 @@ func sdlcPruneVerificationLogs(runDir string) (freedBytes int64, pruned []string
 	if readErr != nil {
 		return 0, nil, readErr
 	}
-	markerPath := filepath.Join(base, "verification"+sdlcPrunedSuffix)
+	markerPath := filepath.Join(base, "verification"+prunedSuffix)
 	if _, statErr := os.Stat(markerPath); statErr == nil {
 		return 0, nil, nil
 	}
@@ -293,7 +293,7 @@ func sdlcPruneVerificationLogs(runDir string) (freedBytes int64, pruned []string
 			continue
 		}
 		name := e.Name()
-		if strings.HasSuffix(name, sdlcPrunedSuffix) || strings.HasSuffix(name, ".json") {
+		if strings.HasSuffix(name, prunedSuffix) || strings.HasSuffix(name, ".json") {
 			continue // keep meta JSON; strip .log streams only
 		}
 		if !strings.HasSuffix(name, ".log") && !strings.HasSuffix(name, ".stdout") && !strings.HasSuffix(name, ".stderr") {
@@ -315,20 +315,20 @@ func sdlcPruneVerificationLogs(runDir string) (freedBytes int64, pruned []string
 	return freedBytes, pruned, nil
 }
 
-// sdlcPruneSelection is one root run (and its descendant tree) that matched
+// pruneSelection is one root run (and its descendant tree) that matched
 // a prune selector.
-type sdlcPruneSelection struct {
+type pruneSelection struct {
 	Root  ledger.Run
 	Scope []ledger.Run
 }
 
-// sdlcSelectPruneCandidates walks every root-level saved run (ParentRunID ==
+// selectPruneCandidates walks every root-level saved run (ParentRunID ==
 // "") and keeps the ones whose whole descendant tree is inactive and old
 // enough / matching the requested status. A tree with any active member is
 // skipped entirely: deleting or log-pruning a parent while a child (or vice
 // versa) is still running would leave the run tree inconsistent.
-func (a *App) sdlcSelectPruneCandidates(olderThan time.Duration, status string, now time.Time) ([]sdlcPruneSelection, error) {
-	infos, _, err := a.sdlcInventory()
+func (a *App) selectPruneCandidates(olderThan time.Duration, status string, now time.Time) ([]pruneSelection, error) {
+	infos, _, err := a.inventory()
 	if err != nil {
 		return nil, err
 	}
@@ -340,10 +340,10 @@ func (a *App) sdlcSelectPruneCandidates(olderThan time.Duration, status string, 
 	}
 	sort.Strings(roots)
 
-	var out []sdlcPruneSelection
+	var out []pruneSelection
 	for _, id := range roots {
 		root := infos[id].Run
-		if status != "" && sdlcStatusStage(root) != status {
+		if status != "" && statusStage(root) != status {
 			continue
 		}
 		if olderThan > 0 {
@@ -352,31 +352,31 @@ func (a *App) sdlcSelectPruneCandidates(olderThan time.Duration, status string, 
 				continue
 			}
 		}
-		scope, treeErr := a.sdlcTree(id)
+		scope, treeErr := a.tree(id)
 		if treeErr != nil {
 			continue
 		}
-		if _, activeIDs, _ := a.sdlcDeletePlan(scope); len(activeIDs) > 0 {
+		if _, activeIDs, _ := a.deletePlan(scope); len(activeIDs) > 0 {
 			continue
 		}
-		out = append(out, sdlcPruneSelection{Root: root, Scope: scope})
+		out = append(out, pruneSelection{Root: root, Scope: scope})
 	}
 	return out, nil
 }
 
-func sdlcStatusStage(r ledger.Run) string {
+func statusStage(r ledger.Run) string {
 	if r.Adaptive == nil {
 		return ""
 	}
 	return r.Adaptive.Stage
 }
 
-// sdlcPruneCmd previews or applies pruning of inactive run trees by age and
+// pruneCmd previews or applies pruning of inactive run trees by age and
 // status, and (with --logs-only) can instead strip only saved diagnostic
 // streams from selected runs while keeping plans, receipts, status, and
 // usage. Nothing is ever removed unless --apply is passed, and this command
 // is never invoked automatically by jevkit itself.
-func (a *App) sdlcPruneCmd() *cobra.Command {
+func (a *App) pruneCmd() *cobra.Command {
 	var apply, logsOnly bool
 	var olderThanStr, status, format string
 	c := &cobra.Command{
@@ -401,15 +401,15 @@ func (a *App) sdlcPruneCmd() *cobra.Command {
 					return app.Usagef("invalid --older-than %q: %v", olderThanStr, parseErr)
 				}
 			}
-			selections, err := a.sdlcSelectPruneCandidates(olderThan, status, a.Clock())
+			selections, err := a.selectPruneCandidates(olderThan, status, a.Clock())
 			if err != nil {
 				return app.Failf("select prune candidates: %v", err)
 			}
 
 			if logsOnly {
-				return a.sdlcRunPruneLogsOnly(selections, apply, format)
+				return a.runPruneLogsOnly(selections, apply, format)
 			}
-			return a.sdlcRunPruneDelete(selections, apply, format)
+			return a.runPruneDelete(selections, apply, format)
 		},
 	}
 	c.Flags().BoolVar(&apply, "apply", false, "actually prune (default is preview only)")
@@ -420,11 +420,11 @@ func (a *App) sdlcPruneCmd() *cobra.Command {
 	return c
 }
 
-func (a *App) sdlcRunPruneDelete(selections []sdlcPruneSelection, apply bool, format string) error {
-	var allRows []sdlcDeleteRunSummary
+func (a *App) runPruneDelete(selections []pruneSelection, apply bool, format string) error {
+	var allRows []deleteRunSummary
 	var allScope []ledger.Run
 	for _, sel := range selections {
-		rows, _, _ := a.sdlcDeletePlan(sel.Scope)
+		rows, _, _ := a.deletePlan(sel.Scope)
 		allRows = append(allRows, rows...)
 		allScope = append(allScope, sel.Scope...)
 	}
@@ -443,15 +443,15 @@ func (a *App) sdlcRunPruneDelete(selections []sdlcPruneSelection, apply bool, fo
 
 	if !apply {
 		if format == "json" {
-			return a.sdlcEncodeDeleteReport(allRows, nil, totalBytes, usageCount, false, nil, 0)
+			return a.encodeDeleteReport(allRows, nil, totalBytes, usageCount, false, nil, 0)
 		}
-		a.sdlcRenderDeletePlan(allRows, nil, totalBytes, usageCount, false, 0)
+		a.renderDeletePlan(allRows, nil, totalBytes, usageCount, false, 0)
 		return nil
 	}
 	var deletedIDs []string
 	var usageRemoved int
 	for _, sel := range selections {
-		ids, removed, delErr := a.sdlcDeleteApply(sel.Scope)
+		ids, removed, delErr := a.deleteApply(sel.Scope)
 		deletedIDs = append(deletedIDs, ids...)
 		usageRemoved += removed
 		if delErr != nil {
@@ -459,13 +459,13 @@ func (a *App) sdlcRunPruneDelete(selections []sdlcPruneSelection, apply bool, fo
 		}
 	}
 	if format == "json" {
-		return a.sdlcEncodeDeleteReport(allRows, nil, totalBytes, usageCount, true, deletedIDs, usageRemoved)
+		return a.encodeDeleteReport(allRows, nil, totalBytes, usageCount, true, deletedIDs, usageRemoved)
 	}
-	a.sdlcRenderDeletePlan(allRows, nil, totalBytes, usageCount, true, usageRemoved)
+	a.renderDeletePlan(allRows, nil, totalBytes, usageCount, true, usageRemoved)
 	return nil
 }
 
-func (a *App) sdlcRunPruneLogsOnly(selections []sdlcPruneSelection, apply bool, format string) error {
+func (a *App) runPruneLogsOnly(selections []pruneSelection, apply bool, format string) error {
 	type row struct {
 		RunID             string
 		EstimatedLogBytes int64
@@ -513,7 +513,7 @@ func (a *App) sdlcRunPruneLogsOnly(selections []sdlcPruneSelection, apply bool, 
 	for _, sel := range selections {
 		for _, r := range sel.Scope {
 			dir := filepath.Join(a.SDLCRunsDir(), r.RunID)
-			freed, invocations, err := sdlcPruneLogs(dir)
+			freed, invocations, err := pruneLogs(dir)
 			if err != nil {
 				return app.Failf("pruning logs for run %s: %v", r.RunID, err)
 			}

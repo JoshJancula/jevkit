@@ -82,8 +82,8 @@ func (f *concurrentReviewExecutor) Execute(ctx context.Context, req worker.Reque
 func collaborativeReviewRoster(t *testing.T, a *App) {
 	t.Helper()
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxConcurrent: 3\n")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxConcurrent: 3\n")
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: builder, roles: [implementer], rubric: Build., via: runtime, runtime: codex, model: b}
@@ -160,7 +160,7 @@ func TestParallelAssessorsLaunchConcurrently(t *testing.T) {
 	a.SdlcExecutor = exec
 
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(context.Background(), id) }()
+	go func() { done <- a.drive(context.Background(), id) }()
 
 	for range 2 {
 		select {
@@ -201,7 +201,7 @@ func TestParallelAssessorEarlyCancellationChargesUsage(t *testing.T) {
 	a.SdlcExecutor = exec
 
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(context.Background(), id) }()
+	go func() { done <- a.drive(context.Background(), id) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -289,7 +289,7 @@ func TestParallelAssessorRestartLaunchesPending(t *testing.T) {
 		defaultR: worker.Reply{Outcome: "approved"},
 	}
 	a.SdlcExecutor = exec
-	if err := a.sdlcDrive(context.Background(), id); err != nil {
+	if err := a.drive(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	if exec.started.Load() != 2 {
@@ -324,7 +324,7 @@ func TestParallelAssessorCandidateInvalidationDropsStaleReviews(t *testing.T) {
 	if err := ledger.Open(a.SDLCRunsDir(), id).WriteArtifact("patch.diff", []byte("diff --git a/a b/a\n+new\n")); err != nil {
 		t.Fatal(err)
 	}
-	err := a.sdlcRecordResult(id, adaptive.Result{
+	err := a.recordResult(id, adaptive.Result{
 		InvocationID: "ra", AgentID: "reviewer-a", Outcome: "approved", Revision: "diff", CostUSD: 0.05,
 	}, "", nil)
 	if err != nil {
@@ -360,8 +360,8 @@ func TestParallelSpecialistsLaunchTogether(t *testing.T) {
 			"codex": {Write: true, ReadOnly: true}, "cursor": {Write: true}, "opencode": {Write: true, ReadOnly: true},
 		}}
 	}
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxConcurrent: 3\nspecialistMode: advisory\n")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxConcurrent: 3\nspecialistMode: advisory\n")
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: builder, roles: [implementer], rubric: Build., via: runtime, runtime: cursor, model: b}
@@ -405,7 +405,7 @@ agents:
 	}
 	a.SdlcExecutor = exec
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(context.Background(), id) }()
+	go func() { done <- a.drive(context.Background(), id) }()
 	for range 2 {
 		select {
 		case <-gate:
@@ -462,7 +462,7 @@ func TestParallelReviewsDoNotAdvanceWhilePending(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(ctx, id) }()
+	go func() { done <- a.drive(ctx, id) }()
 	// Wait for both reviews to be running rather than for a fixed time:
 	// slow CI runners under -race can take longer than any guess.
 	for deadline := time.Now().Add(5 * time.Second); exec.started.Load() < 2; time.Sleep(5 * time.Millisecond) {

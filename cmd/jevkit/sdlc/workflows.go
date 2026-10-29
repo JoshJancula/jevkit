@@ -21,7 +21,7 @@ type availableWorkflow struct {
 	W       *spec.Workflow
 }
 
-// sdlcAvailableWorkflows lists every workflow sdlc start can select among:
+// availableWorkflows lists every workflow sdlc start can select among:
 // workflow YAML files under the project's SDLC directory, plus every embedded
 // built-in the project hasn't already defined under the same name (a
 // project's own file always wins — a built-in is usable as-is, but a project
@@ -29,8 +29,8 @@ type availableWorkflow struct {
 // built-in, no `sdlc create` required first). A project file that fails to
 // load is a hard error naming it: unlike native agent discovery, an authored
 // workflow the project checked in is expected to be valid, not best-effort.
-func (a *App) sdlcAvailableWorkflows() ([]availableWorkflow, error) {
-	dir := a.sdlcWorkflowDir()
+func (a *App) availableWorkflows() ([]availableWorkflow, error) {
+	dir := a.workflowDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -95,7 +95,7 @@ func (a *App) resolveWorkflowByName(name string) (availableWorkflow, error) {
 	}
 	if name != "agents" && name != "policy" && name != "roster" {
 		for _, ext := range []string{".yaml", ".yml"} {
-			path := filepath.Join(a.sdlcWorkflowDir(), name+ext)
+			path := filepath.Join(a.workflowDir(), name+ext)
 			if st, err := os.Stat(path); err == nil && !st.IsDir() {
 				w, err := a.loadWorkflowFile(path)
 				if err != nil {
@@ -112,7 +112,7 @@ func (a *App) resolveWorkflowByName(name string) (availableWorkflow, error) {
 		return availableWorkflow{Name: name, Builtin: true, W: w}, nil
 	}
 	return availableWorkflow{}, fmt.Errorf("workflow %q: not a file, not found at %s, and not a built-in (%s)",
-		name, filepath.Join(a.sdlcWorkflowDir(), name+".yaml"), strings.Join(spec.BuiltinNames(), ", "))
+		name, filepath.Join(a.workflowDir(), name+".yaml"), strings.Join(spec.BuiltinNames(), ", "))
 }
 
 // resolveWorkflow resolves the workflow to start: a named one skips
@@ -124,12 +124,12 @@ func (a *App) resolveWorkflow(ctx context.Context, name, task string) (available
 		wf, err := a.resolveWorkflowByName(name)
 		return wf, nil, err
 	}
-	all, err := a.sdlcAvailableWorkflows()
+	all, err := a.availableWorkflows()
 	if err != nil {
 		return availableWorkflow{}, nil, app.Failf("%v", err)
 	}
 	if len(all) == 0 {
-		return availableWorkflow{}, nil, app.Failf("no workflows available: define one under %s, or name one explicitly", a.sdlcWorkflowDir())
+		return availableWorkflow{}, nil, app.Failf("no workflows available: define one under %s, or name one explicitly", a.workflowDir())
 	}
 	if len(all) == 1 {
 		return all[0], nil, nil
@@ -141,7 +141,7 @@ func (a *App) resolveWorkflow(ctx context.Context, name, task string) (available
 		criteria[wf.Name] = wf.W.Description
 		byName[wf.Name] = wf
 	}
-	r, err := a.sdlcRouter()
+	r, err := a.router()
 	if err != nil {
 		return availableWorkflow{}, nil, app.Failf("%v", err)
 	}

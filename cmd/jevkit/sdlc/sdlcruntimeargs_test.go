@@ -39,7 +39,7 @@ agents:
 			if code != app.ExitOK {
 				t.Fatalf("add: %d %s %s", code, out, errs)
 			}
-			roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+			roster, err := enrollment.LoadRoster(a.rosterPath())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,7 +68,7 @@ func TestSDLCDispatchRuntimeArgsAndSessionIdentity(t *testing.T) {
 	a.SdlcReach = func() enrollment.Reach {
 		return enrollment.Reach{Driver: "cli", Runtimes: map[string]enrollment.RuntimeCapability{"claude": {Write: true}}}
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - id: custom-claude
     via: runtime

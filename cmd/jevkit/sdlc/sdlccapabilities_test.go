@@ -62,7 +62,7 @@ func TestCapabilityShortcutsShowValidPerAgentConfiguration(t *testing.T) {
 			if code != app.ExitOK || errs != "" {
 				t.Fatalf("shortcut: %d %s %s", code, out, errs)
 			}
-			for _, want := range []string{sdlcFileURL(a.sdlcRosterPath()), "TOOLS", "CONFIGURE ONE AGENT", "web: false", "delegate: false", "tools: auto", "agent: security-reviewer", "runtimeArgs:", "true or an omitted field", "mappings are rejected"} {
+			for _, want := range []string{fileURL(a.rosterPath()), "TOOLS", "CONFIGURE ONE AGENT", "web: false", "delegate: false", "tools: auto", "agent: security-reviewer", "runtimeArgs:", "true or an omitted field", "mappings are rejected"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("missing configuration guidance %q: %s", want, out)
 				}
@@ -70,7 +70,7 @@ func TestCapabilityShortcutsShowValidPerAgentConfiguration(t *testing.T) {
 			if strings.Contains(out, "Shell hook coverage:") || strings.Contains(out, "Cancellation / child cleanup:") {
 				t.Fatal("detailed diagnostics cluttered the default view")
 			}
-			if _, err := os.Stat(a.sdlcRosterPath()); !os.IsNotExist(err) {
+			if _, err := os.Stat(a.rosterPath()); !os.IsNotExist(err) {
 				t.Fatalf("read-only configuration guide created a roster: %v", err)
 			}
 		})
@@ -84,7 +84,7 @@ func TestCapabilityShortcutsShowValidPerAgentConfiguration(t *testing.T) {
 				return "", errors.New("not installed")
 			}
 			code, out, errs := run(a, "", "sdlc", "agents", "c", "-r", runtime)
-			if code != app.ExitOK || len(probed) != 1 || probed[0] != sdlcRuntimeBinaries[runtime] {
+			if code != app.ExitOK || len(probed) != 1 || probed[0] != runtimeBinaries[runtime] {
 				t.Fatalf("runtime filter: %d %s %s probes=%v", code, out, errs, probed)
 			}
 			if strings.Count(out, "│ missing") > 1 {

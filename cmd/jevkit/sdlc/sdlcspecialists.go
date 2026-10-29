@@ -18,7 +18,7 @@ import (
 // Specialist decisions are made only against enrolled, eligible bindings.
 // The queue is persisted before another assignment can be reserved.
 func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adaptive.State, kind string) {
-	p, roster, err := a.sdlcEnrollment()
+	p, roster, err := a.enrollment()
 	if err == nil && p.SpecialistMode == "off" {
 		st.PendingDecision, st.PendingPhase = "", ""
 		st.PendingFocus, st.PendingReason = "", ""
@@ -114,7 +114,7 @@ func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adapt
 		if a.SdlcSpecialistNeed != nil {
 			needed, decisionErr = a.SdlcSpecialistNeed(ctx, role, run.Task, state)
 		} else {
-			router, routeErr := a.sdlcRouter()
+			router, routeErr := a.router()
 			if routeErr != nil {
 				decisionErr = routeErr
 				decisionFailure = "router-setup-error"
@@ -206,7 +206,7 @@ func (a *App) retryActiveSpecialistDecision(ctx context.Context, runID string) (
 	if run.Adaptive == nil || run.Adaptive.Stage == adaptive.Paused || run.Adaptive.PendingDecision != "plan" && run.Adaptive.PendingDecision != "diff" {
 		return false, nil
 	}
-	policy, _, err := a.sdlcEnrollment()
+	policy, _, err := a.enrollment()
 	if err != nil {
 		return true, err
 	}

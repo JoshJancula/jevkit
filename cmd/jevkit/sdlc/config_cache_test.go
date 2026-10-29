@@ -17,7 +17,7 @@ func TestPolicyCacheReloadsAndDoesNotShareMutableValues(t *testing.T) {
 	if err != nil || fresh.Roles["planner"].Via[0] == "edited" {
 		t.Fatalf("mutable cache: %+v, %v", fresh, err)
 	}
-	path := a.sdlcPolicyPath()
+	path := a.policyPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}

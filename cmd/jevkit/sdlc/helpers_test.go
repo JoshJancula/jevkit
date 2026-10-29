@@ -23,7 +23,7 @@ func cliApp(t *testing.T) (*App, *testkit.FakeKeyring, *testkit.FakeJev) {
 // on the same App the test inspects.
 func testCommands(a *App) func() []*cobra.Command {
 	return func() []*cobra.Command {
-		return append([]*cobra.Command{a.sdlcCmd(), usagecmd.Command(a.App), securitycmd.Command(a.App), redactcmd.Command(a.App)}, util.Commands(a.App)...)
+		return append([]*cobra.Command{a.cmd(), usagecmd.Command(a.App), securitycmd.Command(a.App), redactcmd.Command(a.App)}, util.Commands(a.App)...)
 	}
 }
 

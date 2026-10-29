@@ -58,7 +58,7 @@ func TestSDLCIntegrationAsksEachRunUntilDefaultIsSelected(t *testing.T) {
 	if _, err := a.chooseSDLCRuntimeIntegration(context.Background(), true); err != nil || prompts != 12 {
 		t.Fatalf("saved default should skip prompting: prompts=%d, err=%v", prompts, err)
 	}
-	path, err := a.sdlcRuntimeIntegrationPath()
+	path, err := a.runtimeIntegrationPath()
 	if err != nil {
 		t.Fatal(err)
 	}

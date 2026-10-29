@@ -13,17 +13,17 @@ import (
 // per-invocation choices and dashboard state the sdlc flows share.
 type App struct {
 	*app.App
-	sdlcDelegateChoice *bool
-	sdlcSessionChoice  string
-	sdlcRuntimeChoice  *ledger.RuntimeIntegration
-	sdlcAutoChoice     bool
-	sdlcProgress       *sdlcProgress
-	sdlcAllowRead      []string
-	sdlcInputBytes     chan byte
-	sdlcPendingByte    byte
-	sdlcHasPending     bool
-	watchCache         map[string]watchAgentCache
-	outputMu           *sync.Mutex
+	delegateChoice *bool
+	sessionChoice  string
+	runtimeChoice  *ledger.RuntimeIntegration
+	autoChoice     bool
+	progress       *progress
+	allowRead      []string
+	inputBytes     chan byte
+	pendingByte    byte
+	hasPending     bool
+	watchCache     map[string]watchAgentCache
+	outputMu       *sync.Mutex
 }
 
 // Outf serializes output while concurrent reviews share the same CLI writer.
@@ -38,7 +38,7 @@ func (a *App) Outf(format string, args ...any) {
 
 // Command returns the sdlc command.
 func Command(a *app.App) *cobra.Command {
-	return (&App{App: a}).sdlcCmd()
+	return (&App{App: a}).cmd()
 }
 
 // clone copies the sdlc state and the shared App, so changing the copy's

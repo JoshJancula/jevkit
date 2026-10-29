@@ -8,7 +8,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
 
-func (a *App) sdlcExplainAdaptive(kind string) {
+func (a *App) explainAdaptive(kind string) {
 	a.Outf("%s  adaptive task kind\n", kind)
 	a.Outf("%s\n\n", adaptive.TaskKindDescription(kind))
 	a.Heading("FLOW")
@@ -26,7 +26,7 @@ func (a *App) sdlcExplainAdaptive(kind string) {
 	a.Outf("Run: jevkit sdlc run %s --task \"...\"\n", kind)
 }
 
-func (a *App) sdlcExplainStages(w *spec.Workflow) {
+func (a *App) explainStages(w *spec.Workflow) {
 	a.Outf("%s  custom stage workflow\n", w.Name)
 	a.Outf("%s\n", w.Description)
 	a.Outf("Entry: %s  |  Max transitions: %d\n\n", w.Entry, w.MaxSteps)

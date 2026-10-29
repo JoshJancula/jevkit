@@ -8,7 +8,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 )
 
-func (a *App) sdlcPauseInjectionReview(runID, id string) error {
+func (a *App) pauseInjectionReview(runID, id string) error {
 	store := a.RunStore(runID)
 	err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()

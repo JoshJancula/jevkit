@@ -9,9 +9,9 @@ import (
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 )
 
-// sdlcShowTimeline turns durable decisions into a short account of a run.
+// showTimeline turns durable decisions into a short account of a run.
 // The full decision stream remains available through sdlc logs.
-func (a *App) sdlcShowTimeline(infos map[string]sdlcRunInfo, rootID string) {
+func (a *App) showTimeline(infos map[string]runInfo, rootID string) {
 	a.Heading("WHAT HAPPENED")
 	type entry struct {
 		at, runID, stage, action, detail, invocation string
@@ -26,7 +26,7 @@ func (a *App) sdlcShowTimeline(infos map[string]sdlcRunInfo, rootID string) {
 		decisions, err := a.RunStore(id).ReadDecisions()
 		if err == nil {
 			for _, d := range decisions {
-				if !sdlcTimelineKind(d.Kind, d.Trigger) {
+				if !timelineKind(d.Kind, d.Trigger) {
 					continue
 				}
 				action := d.Kind
@@ -75,7 +75,7 @@ func (a *App) sdlcShowTimeline(infos map[string]sdlcRunInfo, rootID string) {
 	}
 }
 
-func sdlcTimelineKind(kind, trigger string) bool {
+func timelineKind(kind, trigger string) bool {
 	switch kind {
 	case ledger.KindInvocationOutcome, "supervisor-verification", "plan-approval", "command-authorization", ledger.KindRetry, "fanout-integration", "review-followup":
 		return true

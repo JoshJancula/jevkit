@@ -17,7 +17,7 @@ import (
 func stageTestRoster(t *testing.T, a *App) {
 	t.Helper()
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -169,7 +169,7 @@ func TestCustomStageAssessmentUsesQuorumDecision(t *testing.T) {
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}

@@ -20,14 +20,14 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
 
-// sdlcCmd groups the SDLC workflow commands.
-func (a *App) sdlcCmd() *cobra.Command {
+// cmd groups the SDLC workflow commands.
+func (a *App) cmd() *cobra.Command {
 	c := a.Group("sdlc", "run work with enrolled agents and optional decision workflows",
-		a.sdlcValidateCmd(), a.sdlcExplainCmd(), a.sdlcListCmd(), a.sdlcCreateCmd(),
-		a.sdlcAgentsCmd(), a.sdlcDoctorCmd(), a.sdlcIntegrationsCmd(), a.sdlcRunCmd(), a.sdlcResumeCmd(),
-		a.sdlcLogsCmd(), a.sdlcWatchCmd(), a.sdlcUsageCmd(), a.sdlcRunsCmd(), a.sdlcShowCmd(),
-		a.sdlcDeleteCmd(), a.sdlcPruneCmd(),
-		a.sdlcInitCmd(), a.sdlcStartCmd(), a.sdlcNextCmd(), a.sdlcReportCmd(), a.sdlcDriveCmd())
+		a.validateCmd(), a.explainCmd(), a.listCmd(), a.createCmd(),
+		a.agentsCmd(), a.doctorCmd(), a.integrationsCmd(), a.runCmd(), a.resumeCmd(),
+		a.logsCmd(), a.watchCmd(), a.usageCmd(), a.runsCmd(), a.showCmd(),
+		a.deleteCmd(), a.pruneCmd(),
+		a.initCmd(), a.startCmd(), a.nextCmd(), a.reportCmd(), a.driveCmd())
 	c.Long = `Run an SDLC task with enrolled agents.
 
 Normal CLI flow:
@@ -45,10 +45,10 @@ optional Jevkit hooks and tool-output compaction for SDLC CLI agents.`
 	return c
 }
 
-// sdlcCatalogPaths returns the paths sdlcAgentsCmd loads from: the project's
+// catalogPaths returns the paths agentsCmd loads from: the project's
 // and user's native Claude Code agent directories, the project runtime
 // ledger, and the user-level ledger override.
-func (a *App) sdlcCatalogPaths() (projectAgents, userAgents, projectLedger, userLedger string) {
+func (a *App) catalogPaths() (projectAgents, userAgents, projectLedger, userLedger string) {
 	if a.WorkDir != "" {
 		projectAgents = filepath.Join(a.WorkDir, ".claude", "agents")
 		projectLedger = filepath.Join(a.WorkDir, ".jevkit", "sdlc", "agents.yaml")
@@ -64,7 +64,7 @@ func (a *App) sdlcCatalogPaths() (projectAgents, userAgents, projectLedger, user
 
 // loadCatalog builds the merged agent catalog from every configured source.
 func (a *App) loadCatalog() (*catalog.Catalog, error) {
-	projectAgents, userAgents, projectLedgerPath, userLedgerPath := a.sdlcCatalogPaths()
+	projectAgents, userAgents, projectLedgerPath, userLedgerPath := a.catalogPaths()
 	native := catalog.DiscoverNative(projectAgents, userAgents)
 	for _, runtime := range []string{"claude", "codex", "cursor", "opencode", "antigravity"} {
 		var projectDir, globalDir string
@@ -113,18 +113,18 @@ func (a *App) loadCatalog() (*catalog.Catalog, error) {
 	return c, nil
 }
 
-func (a *App) sdlcListCmd() *cobra.Command {
+func (a *App) listCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "list",
 		Short:   "show task kinds, optional workflows, and setup status",
 		Example: "  jevkit sdlc list",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			all, err := a.sdlcAvailableWorkflows()
+			all, err := a.availableWorkflows()
 			if err != nil {
 				return app.Failf("%v", err)
 			}
-			lean, leanErr := a.sdlcPreflight("lean", a.cliReach())
+			lean, leanErr := a.preflight("lean", a.cliReach())
 			leanIssue := ""
 			if leanErr != nil {
 				leanIssue = leanErr.Error()
@@ -140,7 +140,7 @@ func (a *App) sdlcListCmd() *cobra.Command {
 				}
 				startName := strings.TrimSuffix(filepath.Base(wf.Path), filepath.Ext(wf.Path))
 				projectByName[startName] = wf.Path
-				entry := projectItem{name: startName, path: sdlcDisplayPath(a.WorkDir, wf.Path), status: "ready"}
+				entry := projectItem{name: startName, path: displayPath(a.WorkDir, wf.Path), status: "ready"}
 				if err := a.validateSpawnTargets(wf); err != nil {
 					entry.status, entry.detail = "blocked", err.Error()
 				} else if leanErr != nil {
@@ -194,7 +194,7 @@ func (a *App) sdlcListCmd() *cobra.Command {
 				a.Outf("\n")
 				a.Heading("SETUP")
 				if strings.Contains(leanIssue, "no active agents") {
-					a.Outf("  Edit the planner, implementer, and assessor entries in: %s\n", sdlcFileURL(a.sdlcRosterPath()))
+					a.Outf("  Edit the planner, implementer, and assessor entries in: %s\n", fileURL(a.rosterPath()))
 					a.Outf("  Set each model and disabled: false, then run: jevkit sdlc doctor --policy lean\n")
 				} else if strings.Contains(leanIssue, "no agents enrolled") {
 					a.Outf("  Default lean needs a planner, implementer, and assessor.\n")
@@ -236,14 +236,14 @@ func (a *App) sdlcListCmd() *cobra.Command {
 	}
 }
 
-func sdlcDisplayPath(root, path string) string {
+func displayPath(root, path string) string {
 	if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.ToSlash(path)
 }
 
-func (a *App) sdlcCreateCmd() *cobra.Command {
+func (a *App) createCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "create <name>",
 		Short: "write a custom workflow YAML you can edit and run",
@@ -311,7 +311,7 @@ stages:
   - id: done
     finish: succeeded
 `, name)
-			path := filepath.Join(a.sdlcWorkflowDir(), name+".yaml")
+			path := filepath.Join(a.workflowDir(), name+".yaml")
 			if _, err := os.Stat(path); err == nil {
 				return app.Failf("%s already exists", path)
 			}
@@ -328,8 +328,8 @@ stages:
 }
 
 // Keep old scripts working without showing two names for the same action.
-func (a *App) sdlcInitCmd() *cobra.Command {
-	c := a.sdlcCreateCmd()
+func (a *App) initCmd() *cobra.Command {
+	c := a.createCmd()
 	c.Use = "init <name>"
 	c.Hidden = true
 	return c
@@ -365,7 +365,7 @@ func (a *App) loadWorkflowFile(path string) (*spec.Workflow, error) {
 	return w, nil
 }
 
-func (a *App) sdlcValidateCmd() *cobra.Command {
+func (a *App) validateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "validate <workflow.yaml|name>",
 		Short:   "check a workflow file and its decision routes",
@@ -390,7 +390,7 @@ func (a *App) sdlcValidateCmd() *cobra.Command {
 	}
 }
 
-func (a *App) sdlcExplainCmd() *cobra.Command {
+func (a *App) explainCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "explain <workflow.yaml|name>",
 		Short: "show a compact flow chart for a task kind or project workflow",
@@ -405,10 +405,10 @@ answer route, SDLC work role, and child workflow.`,
 				return app.Failf("%v", err)
 			}
 			if wf.Builtin {
-				a.sdlcExplainAdaptive(wf.Name)
+				a.explainAdaptive(wf.Name)
 				return nil
 			}
-			a.sdlcExplainStages(wf.W)
+			a.explainStages(wf.W)
 			return nil
 		},
 	}

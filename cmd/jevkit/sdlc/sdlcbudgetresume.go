@@ -96,7 +96,7 @@ func (a *App) continueBudgetTree(id string, retry bool) error {
 	if err != nil {
 		return err
 	}
-	runs, err := a.sdlcTree(root.RunID)
+	runs, err := a.tree(root.RunID)
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ func (a *App) budgetDescription(run ledger.Run) string {
 	return text
 }
 
-func (a *App) sdlcRecoveryNext(run ledger.Run, id string) string {
+func (a *App) recoveryNext(run ledger.Run, id string) string {
 	if run.Adaptive != nil {
 		if adaptive.BudgetPause(run.Adaptive.Outcome) || run.Adaptive.Outcome == adaptive.OutcomeAutomaticChildPaused {
 			run = a.budgetRecoveryRun(run)
@@ -190,7 +190,7 @@ func (a *App) sdlcRecoveryNext(run ledger.Run, id string) string {
 			return "Retry this run: jevkit sdlc resume " + id + " --retry-failed --invocation-timeout 45m"
 		}
 	}
-	return sdlcSummaryNext(run, id)
+	return summaryNext(run, id)
 }
 
 // This prompt uses the existing shared input pump, including from the dashboard.
@@ -213,12 +213,12 @@ func (a *App) askBudgetExtension(ctx context.Context, id string) (bool, error) {
 		a.Outf("%s [%s]: ", prompt, def)
 		var buf []byte
 		for {
-			k, err := a.sdlcReadKey(ctx)
+			k, err := a.readKey(ctx)
 			if err != nil {
 				return "", err
 			}
 			switch k {
-			case 3, 4, sdlcKeyEscape:
+			case 3, 4, keyEscape:
 				return "", io.EOF
 			case '\r', '\n':
 				a.Outf("\r\n")

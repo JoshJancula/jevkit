@@ -20,8 +20,8 @@ import (
 
 // A root run and up to three child levels may compose SDLC workflows. Child
 // assignments, revisions, and reported cost count against the parent's budget.
-const sdlcMaxChildDepth = 3
-const sdlcMaxChildRuns = 8
+const maxChildDepth = 3
+const maxChildRuns = 8
 
 func (a *App) validateSpawnTargets(wf availableWorkflow) error {
 	if wf.Builtin {
@@ -46,7 +46,7 @@ func (a *App) validateSpawnTargets(wf availableWorkflow) error {
 	return nil
 }
 
-func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.Store) error {
+func (a *App) driveSpawn(ctx context.Context, runID string, store *ledger.Store) error {
 	var childID string
 	var remaining time.Duration
 	err := store.WithRunLock(func() error {
@@ -77,7 +77,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 				return a.pauseSpawnLocked(parent, store, "workflow-target-repeated")
 			}
 		}
-		policy, _, err := a.sdlcEnrollment()
+		policy, _, err := a.enrollment()
 		if err != nil {
 			return app.Failf("%v", err)
 		}
@@ -88,7 +88,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 		if remaining <= 0 {
 			return a.pauseSpawnLocked(parent, store, adaptive.OutcomeRunTimeBudgetExhausted)
 		}
-		if parent.Depth >= sdlcMaxChildDepth {
+		if parent.Depth >= maxChildDepth {
 			return a.pauseSpawnLocked(parent, store, "workflow-depth-exhausted")
 		}
 		if err := a.budgetGate(&parent, policy, "child"); err != nil {
@@ -135,7 +135,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 	var driveErr error
 	if child.Adaptive != nil && (child.Adaptive.Role() != "" || child.Adaptive.Stage == "question" || child.Adaptive.Stage == "spawn" || child.Adaptive.Stage == adaptive.Verifying) {
 		stepCtx, cancel := context.WithTimeout(ctx, remaining)
-		driveErr = a.sdlcDrive(stepCtx, childID)
+		driveErr = a.drive(stepCtx, childID)
 		cancel()
 		child, err = childStore.ReadRun()
 		if err != nil {
@@ -183,7 +183,7 @@ func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID strin
 			return err
 		}
 	}
-	pf, err := a.sdlcPreflight(parent.Adaptive.Profile, a.cliReach())
+	pf, err := a.preflight(parent.Adaptive.Profile, a.cliReach())
 	if err != nil {
 		return fmt.Errorf("child workflow cannot start under policy %s: %w", parent.Adaptive.Profile, err)
 	}
@@ -194,7 +194,7 @@ func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID strin
 	if enrollment.DistinctBindings(pf.Roles["assessor"]) < quorum {
 		return fmt.Errorf("child workflow needs %d independent eligible assessors", quorum)
 	}
-	policy, _, err := a.sdlcEnrollment()
+	policy, _, err := a.enrollment()
 	if err != nil {
 		return err
 	}

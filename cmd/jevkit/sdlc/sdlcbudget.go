@@ -17,7 +17,7 @@ import (
 
 func budgetDefaults(run ledger.Run, p enrollment.Policy) ledger.Allowances {
 	l := ledger.Allowances{Assignments: p.MaxAssignments, Revisions: p.MaxRevisions,
-		Children: sdlcMaxChildRuns, Seconds: float64(p.MaxRunSeconds), CostUSD: p.MaxEstimatedCostUSD}
+		Children: maxChildRuns, Seconds: float64(p.MaxRunSeconds), CostUSD: p.MaxEstimatedCostUSD}
 	if run.Adaptive != nil {
 		if run.Adaptive.MaxAssignments > 0 {
 			l.Assignments = run.Adaptive.MaxAssignments
@@ -73,7 +73,7 @@ func (a *App) initialBudget(root ledger.Run, p enrollment.Policy) (ledger.Budget
 	}
 	// Existing host assignments retain their admission and get an expiry based
 	// on the last durable update, never a fresh full timeout on each restart.
-	runs, _ := a.sdlcTree(root.RunID)
+	runs, _ := a.tree(root.RunID)
 	for _, run := range runs {
 		if run.Adaptive == nil {
 			continue
@@ -96,7 +96,7 @@ func (a *App) initialBudget(root ledger.Run, p enrollment.Policy) (ledger.Budget
 // Older invocation decisions sometimes provide complete start/end evidence.
 // Merge their intervals rather than counting simultaneous workers twice.
 func (a *App) historicalActiveTime(root ledger.Run) (float64, bool) {
-	runs, err := a.sdlcTree(root.RunID)
+	runs, err := a.tree(root.RunID)
 	if err != nil {
 		return 0, false
 	}
@@ -416,7 +416,7 @@ func extensionFlags(add ledger.Allowances) string {
 }
 
 func (a *App) budgetRecoveryRun(run ledger.Run) ledger.Run {
-	for depth := 0; depth <= sdlcMaxChildDepth; depth++ {
+	for depth := 0; depth <= maxChildDepth; depth++ {
 		id := run.AutoChildRunID
 		if run.StageFlow != nil && run.StageFlow.ChildRunID != "" {
 			id = run.StageFlow.ChildRunID

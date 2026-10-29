@@ -3,11 +3,11 @@ package sdlc
 import "unicode/utf8"
 
 const (
-	sdlcKeyUp = 256 + iota
-	sdlcKeyDown
-	sdlcKeyLeft
-	sdlcKeyRight
-	sdlcKeyEscape
+	keyUp = 256 + iota
+	keyDown
+	keyLeft
+	keyRight
+	keyEscape
 	keyPageUp
 	keyPageDown
 )
@@ -37,7 +37,7 @@ func (p *keyDecoder) feed(b byte) (int, bool) {
 			return 0, false
 		}
 		p.pending, p.hasPending = b, true
-		return sdlcKeyEscape, true
+		return keyEscape, true
 	case 2:
 		if len(p.sequence) >= 32 {
 			p.state = 0
@@ -50,13 +50,13 @@ func (p *keyDecoder) feed(b byte) (int, bool) {
 		p.state = 0
 		switch b {
 		case 'A':
-			return sdlcKeyUp, true
+			return keyUp, true
 		case 'B':
-			return sdlcKeyDown, true
+			return keyDown, true
 		case 'C':
-			return sdlcKeyRight, true
+			return keyRight, true
 		case 'D':
-			return sdlcKeyLeft, true
+			return keyLeft, true
 		}
 		switch string(p.sequence) {
 		case "5~":

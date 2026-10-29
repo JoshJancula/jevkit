@@ -16,7 +16,7 @@ import (
 func TestSDLCDispatchCarriesToolPolicyAndSessionFingerprint(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - id: coder
     roles: [planner, implementer, assessor]
@@ -75,7 +75,7 @@ agents:
 	if code != app.ExitOK {
 		t.Fatalf("add: %d %s %s", code, out, errs)
 	}
-	roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	roster, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ agents:
 	if code != app.ExitOK {
 		t.Fatalf("add: %d %s %s", code, out, errs)
 	}
-	roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	roster, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil {
 		t.Fatal(err)
 	}

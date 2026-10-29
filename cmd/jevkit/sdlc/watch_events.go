@@ -203,7 +203,7 @@ func (a *App) loadWatchAgent(agent watchAgent) watchAgent {
 	var finalDetail []string
 	for _, stream := range []string{"stdout", "stderr"} {
 		for line := range strings.SplitSeq(string(watchTail(filepath.Join(agent.dir, agent.meta.Invocation+"."+stream), 64<<10)), "\n") {
-			if summary := sdlcStreamSummary(stream, line); summary != "" {
+			if summary := streamSummary(stream, line); summary != "" {
 				agent.output = append(agent.output, redact(stream+": "+summary))
 			}
 			if stream == "stdout" {

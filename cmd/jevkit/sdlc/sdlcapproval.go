@@ -13,7 +13,7 @@ import (
 
 // A run only needs a gate when it is about to assign implementation work.
 // Approval is bound to plan.md, checks.json, and subtasks.json digests.
-func (a *App) sdlcPlanApprovalGate(runID string) (bool, error) {
+func (a *App) planApprovalGate(runID string) (bool, error) {
 	store := a.RunStore(runID)
 	var paused bool
 	err := store.WithRunLock(func() error {
@@ -21,13 +21,13 @@ func (a *App) sdlcPlanApprovalGate(runID string) (bool, error) {
 		if err != nil {
 			return err
 		}
-		paused, err = a.sdlcPlanApprovalGateLocked(run, store)
+		paused, err = a.planApprovalGateLocked(run, store)
 		return err
 	})
 	return paused, err
 }
 
-func (a *App) sdlcPlanApprovalGateLocked(run ledger.Run, store *ledger.Store) (bool, error) {
+func (a *App) planApprovalGateLocked(run ledger.Run, store *ledger.Store) (bool, error) {
 	if run.Adaptive == nil || run.Adaptive.Stage != adaptive.Implementing {
 		return false, nil
 	}
@@ -48,7 +48,7 @@ func (a *App) sdlcPlanApprovalGateLocked(run ledger.Run, store *ledger.Store) (b
 			if err := store.WriteRun(run); err != nil {
 				return false, err
 			}
-			if paused, err := a.sdlcCommandAuthorizationGateLocked(run, store, b); err != nil || paused {
+			if paused, err := a.commandAuthorizationGateLocked(run, store, b); err != nil || paused {
 				return paused, err
 			}
 			return false, nil
@@ -89,7 +89,7 @@ func (a *App) sdlcPlanApprovalGateLocked(run ledger.Run, store *ledger.Store) (b
 	return true, nil
 }
 
-func (a *App) sdlcCommandAuthorizationGateLocked(run ledger.Run, store *ledger.Store, b planArtifactBundle) (bool, error) {
+func (a *App) commandAuthorizationGateLocked(run ledger.Run, store *ledger.Store, b planArtifactBundle) (bool, error) {
 	st := run.Adaptive
 	if st == nil {
 		return false, nil
@@ -112,7 +112,7 @@ func (a *App) sdlcCommandAuthorizationGateLocked(run ledger.Run, store *ledger.S
 	return true, nil
 }
 
-func (a *App) sdlcApprovePlan(runID string) error {
+func (a *App) approvePlan(runID string) error {
 	store := a.RunStore(runID)
 	initial, err := store.ReadRun()
 	if err != nil {
@@ -128,7 +128,7 @@ func (a *App) sdlcApprovePlan(runID string) error {
 			return app.Failf("child run %s has no plan approval state", childID)
 		}
 		if child.Adaptive.Stage != adaptive.Done && !planApprovalComplete(child) {
-			if err := a.sdlcApprovePlan(childID); err != nil {
+			if err := a.approvePlan(childID); err != nil {
 				return err
 			}
 		}
@@ -190,7 +190,7 @@ func (a *App) sdlcApprovePlan(runID string) error {
 	})
 }
 
-func (a *App) sdlcAuthorizeChecks(runID string, expectedDigest string) error {
+func (a *App) authorizeChecks(runID string, expectedDigest string) error {
 	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()

@@ -197,7 +197,7 @@ func TestSdlcDeleteApplyRechecksStatusUnderLockBeforeDeleting(t *testing.T) {
 	a := newApp(t)
 	seedRunWithStage(t, a, "run-a", "", adaptive.Paused, time.Now())
 
-	scope, err := a.sdlcTree("run-a")
+	scope, err := a.tree("run-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestSdlcDeleteApplyRechecksStatusUnderLockBeforeDeleting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := a.sdlcDeleteApply(scope); err == nil {
+	if _, _, err := a.deleteApply(scope); err == nil {
 		t.Fatal("expected the recheck under lock to refuse a now-active run")
 	}
 	if !dirExists(filepath.Join(a.SDLCRunsDir(), "run-a")) {

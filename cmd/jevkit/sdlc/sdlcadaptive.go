@@ -23,7 +23,7 @@ import (
 )
 
 func (a *App) adaptiveCandidates(st adaptive.State, reach enrollment.Reach) ([]enrollment.Candidate, error) {
-	p, r, err := a.sdlcEnrollment()
+	p, r, err := a.enrollment()
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (a *App) adaptiveCandidates(st adaptive.State, reach enrollment.Reach) ([]e
 	return candidates, nil
 }
 
-func (a *App) sdlcNextCmd() *cobra.Command {
+func (a *App) nextCmd() *cobra.Command {
 	return &cobra.Command{Use: "next <run-id>", Hidden: true, Short: "host integration: reserve the next agent assignment as JSON", Args: cobra.ExactArgs(1),
 		Long: `Use next when building a host integration that executes agents itself.
 It reads the run's current work stage (plan, implement, or assess), chooses an
@@ -99,11 +99,11 @@ After the host finishes that invocation, call sdlc report with the returned
 invocation ID and outcome. Ordinary CLI users use sdlc run and resume;
 those commands handle both assignment and execution.`,
 		Example: "  jevkit sdlc next RUN_ID\n  jevkit sdlc report RUN_ID --invocation INVOCATION_ID --agent AGENT_ID --outcome planned --file plan.md",
-		RunE:    func(cmd *cobra.Command, args []string) error { return a.sdlcNext(cmd.Context(), args[0]) }}
+		RunE:    func(cmd *cobra.Command, args []string) error { return a.next(cmd.Context(), args[0]) }}
 }
 
-func (a *App) sdlcNext(ctx context.Context, runID string) error {
-	assignment, err := a.sdlcAssignNext(ctx, runID)
+func (a *App) next(ctx context.Context, runID string) error {
+	assignment, err := a.assignNext(ctx, runID)
 	if err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func (a *App) sdlcNext(ctx context.Context, runID string) error {
 	return nil
 }
 
-func (a *App) sdlcAssignNext(ctx context.Context, runID string) (*adaptive.Assignment, error) {
+func (a *App) assignNext(ctx context.Context, runID string) (*adaptive.Assignment, error) {
 	if !app.RunIDPattern.MatchString(runID) {
 		return nil, app.Usagef("invalid run ID")
 	}
@@ -122,13 +122,13 @@ func (a *App) sdlcAssignNext(ctx context.Context, runID string) (*adaptive.Assig
 	var assignment *adaptive.Assignment
 	err := store.WithRunLock(func() error {
 		var innerErr error
-		assignment, innerErr = a.sdlcAssignNextLocked(ctx, runID, store)
+		assignment, innerErr = a.assignNextLocked(ctx, runID, store)
 		return innerErr
 	})
 	return assignment, err
 }
 
-func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *ledger.Store) (*adaptive.Assignment, error) {
+func (a *App) assignNextLocked(ctx context.Context, runID string, store *ledger.Store) (*adaptive.Assignment, error) {
 	run, err := store.ReadRun()
 	if err != nil {
 		return nil, app.Failf("read run: %v", err)
@@ -157,7 +157,7 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 			return nil, app.Failf("run %s has an approved fan-out graph; use sdlc drive/resume so the supervisor scheduler and integrator own subtask work", runID)
 		}
 	}
-	if paused, err := a.sdlcPlanApprovalGateLocked(run, store); err != nil {
+	if paused, err := a.planApprovalGateLocked(run, store); err != nil {
 		return nil, err
 	} else if paused {
 		run, err = store.ReadRun()
@@ -171,7 +171,7 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 	}
 	// Supervisor-owned verification after implementation, before assessor assignment.
 	if st.Stage == adaptive.Verifying {
-		ran, verr := a.sdlcEnsureVerification(ctx, store, &run)
+		ran, verr := a.ensureVerification(ctx, store, &run)
 		if verr != nil {
 			return nil, verr
 		}
@@ -199,7 +199,7 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 			if err := store.WriteRun(run); err != nil {
 				return nil, app.Failf("%v", err)
 			}
-			if err := a.sdlcAdvanceStageFlowAfterVerification(store, &run, &st); err != nil {
+			if err := a.advanceStageFlowAfterVerification(store, &run, &st); err != nil {
 				return nil, err
 			}
 			st = *run.Adaptive
@@ -213,7 +213,7 @@ func (a *App) sdlcAssignNextLocked(ctx context.Context, runID string, store *led
 		a.Outf("run %s: %s after verification (%s)\n", runID, st.Stage, st.PendingReason)
 		return nil, nil
 	}
-	p, roster, err := a.sdlcEnrollment()
+	p, roster, err := a.enrollment()
 	if err != nil {
 		return nil, app.Failf("%v", err)
 	}
@@ -376,7 +376,7 @@ func routingCandidates(roster enrollment.Roster, st adaptive.State, eligible []e
 	return out
 }
 
-func (a *App) sdlcReportCmd() *cobra.Command {
+func (a *App) reportCmd() *cobra.Command {
 	var invocation, agent, outcome, revision, artifactFile, focus, reason string
 	var cost float64
 	c := &cobra.Command{Use: "report <run-id>", Hidden: true, Short: "host integration: record the outcome of a next assignment", Args: cobra.ExactArgs(1),
@@ -429,7 +429,7 @@ workers' outcomes automatically.`,
 					artifactName = "patch.diff"
 				}
 			}
-			return a.sdlcRecordResult(args[0], adaptive.Result{InvocationID: invocation, AgentID: agent, Outcome: outcome, Revision: revision, CostUSD: cost, Focus: focus, Reason: reason}, artifactName, artifact)
+			return a.recordResult(args[0], adaptive.Result{InvocationID: invocation, AgentID: agent, Outcome: outcome, Revision: revision, CostUSD: cost, Focus: focus, Reason: reason}, artifactName, artifact)
 		}}
 	c.Flags().StringVar(&invocation, "invocation", "", "independent invocation ID from sdlc next")
 	c.Flags().StringVar(&agent, "agent", "", "enrolled agent ID from sdlc next")
@@ -445,18 +445,18 @@ workers' outcomes automatically.`,
 	return c
 }
 
-func (a *App) sdlcRecordResult(runID string, result adaptive.Result, artifactName string, artifact []byte) error {
-	return a.sdlcRecordResultExtras(runID, result, artifactName, artifact, nil)
+func (a *App) recordResult(runID string, result adaptive.Result, artifactName string, artifact []byte) error {
+	return a.recordResultExtras(runID, result, artifactName, artifact, nil)
 }
 
-func (a *App) sdlcRecordResultExtras(runID string, result adaptive.Result, artifactName string, artifact []byte, extras map[string][]byte) error {
+func (a *App) recordResultExtras(runID string, result adaptive.Result, artifactName string, artifact []byte, extras map[string][]byte) error {
 	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
-		return a.sdlcRecordResultLocked(runID, result, artifactName, artifact, extras, store)
+		return a.recordResultLocked(runID, result, artifactName, artifact, extras, store)
 	})
 }
 
-func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artifactName string, artifact []byte, extras map[string][]byte, store *ledger.Store) error {
+func (a *App) recordResultLocked(runID string, result adaptive.Result, artifactName string, artifact []byte, extras map[string][]byte, store *ledger.Store) error {
 	run, err := store.ReadRun()
 	if err != nil {
 		return app.Failf("read run: %v", err)
@@ -482,7 +482,7 @@ func (a *App) sdlcRecordResultLocked(runID string, result adaptive.Result, artif
 		}
 		staleCandidate := result.Revision != "" && result.Revision != st.DiffRevision && result.Revision != st.PlanRevision
 		if !st.ParallelReviews() || staleCandidate {
-			return a.sdlcIgnoreStaleReview(store, runID, &run, result, "review no longer pending for this candidate")
+			return a.ignoreStaleReview(store, runID, &run, result, "review no longer pending for this candidate")
 		}
 		return app.Usagef("adaptive: result does not match a pending independent invocation")
 	}
@@ -631,13 +631,13 @@ func (a *App) chooseAssignment(ctx context.Context, run ledger.Run, st adaptive.
 			return enrollment.Candidate{}, ledger.Decision{}, err
 		}
 		defer stop()
-		router, err := a.sdlcRouter()
+		router, err := a.router()
 		if err != nil {
 			return enrollment.Candidate{}, ledger.Decision{}, app.Failf("%v", err)
 		}
 		state := fmt.Sprintf("task kind: %s\ntask: %s\nrole: %s\nplan revision: %s\ndiff revision: %s\nhandoff focus: %s\nhandoff reason: %s", st.TaskKind, run.Task, st.Role(), st.PlanRevision, st.DiffRevision, st.PendingFocus, st.PendingReason)
 		if st.Role() == "implementer" {
-			state += "\n" + sdlcRepairContext(store, st)
+			state += "\n" + repairContext(store, st)
 		}
 		rubrics := enrollment.Rubrics(candidates, st.Role())
 		if run.StageFlow != nil {

@@ -60,7 +60,7 @@ func TestSDLCAgentsAddCreatesOwnRuntimeAgentWithoutDiscovery(t *testing.T) {
 	if code != app.ExitOK || !strings.Contains(out, "added my-reviewer") || !strings.Contains(out, "Application%20Support/sdlc/roster.yaml") {
 		t.Fatalf("add: %d %q %q", code, out, errs)
 	}
-	roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	roster, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil || len(roster.Agents) != 1 {
 		t.Fatalf("roster: %+v, %v", roster, err)
 	}
@@ -76,7 +76,7 @@ func TestSDLCAgentsAddAllRolesWithoutDiscovery(t *testing.T) {
 	if code != app.ExitOK {
 		t.Fatalf("add: %d %q", code, errs)
 	}
-	roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	roster, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil || len(roster.Agents) != 1 || !slices.Equal(roster.Agents[0].Roles, []string{"planner", "implementer", "assessor"}) {
 		t.Fatalf("roster: %+v, %v", roster, err)
 	}
@@ -89,11 +89,11 @@ func TestSDLCAgentEnrollWritesOnlyUserRoster(t *testing.T) {
 	if code != app.ExitOK || !strings.Contains(out, "added worker") {
 		t.Fatalf("enroll: %d %q %q", code, out, errs)
 	}
-	r, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	r, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil || len(r.Agents) != 1 || r.Agents[0].ID != "worker" {
 		t.Fatalf("roster=%+v %v", r, err)
 	}
-	if _, err := enrollment.LoadPolicy(a.sdlcPolicyPath()); err != nil {
+	if _, err := enrollment.LoadPolicy(a.policyPath()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -103,7 +103,7 @@ func TestSDLCJevSeesOnlyEligibleIDsAndRubrics(t *testing.T) {
 	fakeSDLCReach(a)
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: codex-planner, roles: [planner], rubric: Plan with codex., via: runtime, runtime: codex, model: a}
   - {id: cursor-planner, roles: [planner], rubric: Plan with cursor., via: runtime, runtime: cursor, model: b}
@@ -111,7 +111,7 @@ agents:
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
   - {id: assessor, roles: [assessor], rubric: Assess., via: runtime, runtime: cursor, model: r}
 `)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), `version: 1
 minimumProfile: lean
 maxConcurrent: 2
 maxAssignments: 20
@@ -156,7 +156,7 @@ func TestSDLCUnnamedAdaptiveStartUsesTaskKindDecision(t *testing.T) {
 	fakeSDLCReach(a)
 	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -172,7 +172,7 @@ agents:
 func TestSDLCAssuredPreflightNeedsThreeIndependentAssessors(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -193,7 +193,7 @@ agents:
 func TestSDLCCLIDriverFiltersNativeAndHostSelf(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: self, roles: [planner, implementer, assessor], rubric: Self., via: host-self}
   - {id: native, roles: [planner, implementer, assessor], rubric: Native., via: native, subagent: native}
@@ -212,7 +212,7 @@ func TestSDLCHostDriverUsesOnlyExposedEnrolledNative(t *testing.T) {
 			"writer": {Write: true}, "reviewer": {Write: true},
 		}}
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: self, roles: [planner], rubric: Plan., via: host-self}
   - {id: writer, roles: [implementer], rubric: Implement., via: native, subagent: writer}
@@ -239,7 +239,7 @@ agents:
 func TestSDLCAuthFailureReroutesThenPausesWithoutReplacement(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: a-planner, roles: [planner], rubric: Plan A., via: runtime, runtime: codex, model: a}
   - {id: b-planner, roles: [planner], rubric: Plan B., via: runtime, runtime: cursor, model: b}
@@ -293,7 +293,7 @@ agents:
 func TestHandoffRetriesCoreAgentWhenNoAlternateExists(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -332,7 +332,7 @@ agents:
 func TestSDLCReportedInvocationFailureReroutesSameRole(t *testing.T) {
 	a := newApp(t)
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: a-planner, roles: [planner], rubric: Plan A., via: runtime, runtime: codex, model: a}
   - {id: b-planner, roles: [planner], rubric: Plan B., via: runtime, runtime: cursor, model: b}

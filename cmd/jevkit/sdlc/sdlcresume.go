@@ -19,7 +19,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/security/review"
 )
 
-func (a *App) sdlcResumeCmd() *cobra.Command {
+func (a *App) resumeCmd() *cobra.Command {
 	var step, silent, retryFailed, approvePlan, authorizeChecks bool
 	var authorizeChecksDigest, sessionStrategy, guidance string
 	var add ledger.Allowances
@@ -73,7 +73,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 				if err := a.extendBudget(args[0], add, invocationTimeout, "operator resume flags: "+extensionFlags(add)); err != nil {
 					return err
 				}
-			} else if a.sdlcInteractive() && !silent {
+			} else if a.interactive() && !silent {
 				run, err := a.RunStore(args[0]).ReadRun()
 				if err != nil {
 					return err
@@ -89,7 +89,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 				}
 			}
 			if strings.TrimSpace(guidance) != "" {
-				if err := a.sdlcSetOperatorGuidance(args[0], guidance); err != nil {
+				if err := a.setOperatorGuidance(args[0], guidance); err != nil {
 					return err
 				}
 				// Guidance on a failure pause is an instruction to try again.
@@ -107,40 +107,40 @@ context from saved artifacts when a prior session cannot be reused.`,
 				}
 			}
 			if !silent {
-				if a.sdlcInteractive() {
+				if a.interactive() {
 					driveCtx, cancel := context.WithCancel(cmd.Context())
 					defer cancel()
 					if approvePlan {
-						if err := a.sdlcApprovePlan(args[0]); err != nil {
+						if err := a.approvePlan(args[0]); err != nil {
 							return err
 						}
 						approvePlan = false
 					}
 					if authorizeChecks || authorizeChecksDigest != "" {
-						if err := a.sdlcAuthorizeChecks(args[0], authorizeChecksDigest); err != nil {
+						if err := a.authorizeChecks(args[0], authorizeChecksDigest); err != nil {
 							return err
 						}
 						authorizeChecks = false
 						authorizeChecksDigest = ""
 					}
 					drive := func() error {
-						worker := a.sdlcDashboardWorker()
-						return worker.sdlcResume(driveCtx, args[0], step, retryFailed, approvePlan, false, "")
+						worker := a.dashboardWorker()
+						return worker.resume(driveCtx, args[0], step, retryFailed, approvePlan, false, "")
 					}
 					if !step {
-						return a.sdlcInteractiveDrive(driveCtx, args[0], drive, false)
+						return a.interactiveDrive(driveCtx, args[0], drive, false)
 					}
-					if targetID, _, err := a.sdlcApprovalTarget(args[0]); err != nil {
+					if targetID, _, err := a.approvalTarget(args[0]); err != nil {
 						return err
 					} else if targetID != "" {
-						return a.sdlcInteractiveDrive(driveCtx, args[0], drive, true)
+						return a.interactiveDrive(driveCtx, args[0], drive, true)
 					}
-					return a.sdlcWatchDrive(driveCtx, args[0], drive, func(strategy string) error {
-						return a.sdlcDashboardRetry(driveCtx, args[0], strategy)
+					return a.watchDrive(driveCtx, args[0], drive, func(strategy string) error {
+						return a.dashboardRetry(driveCtx, args[0], strategy)
 					})
 				}
-				err := a.sdlcResume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
-				a.sdlcFinalSummary(a.Stdout, args[0], err)
+				err := a.resume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
+				a.finalSummary(a.Stdout, args[0], err)
 				return err
 			}
 			out := a.Stdout
@@ -150,8 +150,8 @@ context from saved artifacts when a prior session cannot be reused.`,
 			if initial, err := a.RunStore(args[0]).ReadRun(); err == nil && initial.Adaptive != nil {
 				completed = initial.Adaptive.Stage
 			}
-			err := a.sdlcResume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
-			a.sdlcSilentStatus(out, args[0], step, completed)
+			err := a.resume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
+			a.silentStatus(out, args[0], step, completed)
 			return err
 		},
 	}
@@ -173,7 +173,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 	return c
 }
 
-func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, approvePlan bool, authorizeChecks bool, authorizeChecksDigest string) error {
+func (a *App) resume(ctx context.Context, runID string, step, retryFailed, approvePlan bool, authorizeChecks bool, authorizeChecksDigest string) error {
 	if !app.RunIDPattern.MatchString(runID) {
 		return app.Usagef("invalid run ID")
 	}
@@ -184,7 +184,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		if retryFailed {
 			return app.Usagef("--approve-plan and --retry-failed cannot be combined")
 		}
-		if err := a.sdlcApprovePlan(runID); err != nil {
+		if err := a.approvePlan(runID); err != nil {
 			return err
 		}
 	}
@@ -192,7 +192,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		if retryFailed {
 			return app.Usagef("--authorize-checks and --retry-failed cannot be combined")
 		}
-		if err := a.sdlcAuthorizeChecks(runID, authorizeChecksDigest); err != nil {
+		if err := a.authorizeChecks(runID, authorizeChecksDigest); err != nil {
 			return err
 		}
 	}
@@ -245,8 +245,8 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 	if err != nil {
 		return err
 	}
-	a.sdlcProgress = &sdlcProgress{root: runID, out: a.Stdout, seen: map[string]int{}, last: map[string]string{}}
-	defer func() { a.sdlcProgress = nil }()
+	a.progress = &progress{root: runID, out: a.Stdout, seen: map[string]int{}, last: map[string]string{}}
+	defer func() { a.progress = nil }()
 	a.progressFlush()
 	a.SuppressOutput = true
 	defer func() { a.SuppressOutput = false }()
@@ -291,9 +291,9 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 			}
 			if run.Adaptive.Stage != adaptive.Paused {
 				if step {
-					return a.sdlcDrive(ctx, runID)
+					return a.drive(ctx, runID)
 				}
-				return a.sdlcDriveUntilDone(ctx, runID)
+				return a.driveUntilDone(ctx, runID)
 			}
 			if run.Adaptive.PendingDecision == "" {
 				if run.Adaptive.Outcome == adaptive.OutcomeReviewWorkspaceDrift || run.Adaptive.Outcome == adaptive.OutcomeReviewRecoveryInvalid {
@@ -301,7 +301,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 				}
 				return app.Failf("run %s is paused (%s); start a new task after addressing the cause", runID, run.Adaptive.Outcome)
 			}
-			policy, _, err := a.sdlcEnrollment()
+			policy, _, err := a.enrollment()
 			if err != nil {
 				return err
 			}
@@ -350,9 +350,9 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		return nil
 	}
 	if step {
-		return a.sdlcDrive(ctx, runID)
+		return a.drive(ctx, runID)
 	}
-	return a.sdlcDriveUntilDone(ctx, runID)
+	return a.driveUntilDone(ctx, runID)
 }
 
 func failedPauseRole(outcome string) string {
@@ -364,7 +364,7 @@ func failedPauseRole(outcome string) string {
 	return ""
 }
 
-func (a *App) sdlcDashboardRetry(ctx context.Context, runID, strategy string) error {
+func (a *App) dashboardRetry(ctx context.Context, runID, strategy string) error {
 	if err := a.setRunSessionStrategy(runID, strategy); err != nil {
 		return err
 	}
@@ -372,8 +372,8 @@ func (a *App) sdlcDashboardRetry(ctx context.Context, runID, strategy string) er
 	if err != nil {
 		return err
 	}
-	worker := a.sdlcDashboardWorker()
-	return worker.sdlcResume(ctx, runID, false, run.Adaptive != nil && pauseRetryable(run.Adaptive.Outcome), false, false, "")
+	worker := a.dashboardWorker()
+	return worker.resume(ctx, runID, false, run.Adaptive != nil && pauseRetryable(run.Adaptive.Outcome), false, false, "")
 }
 
 // pauseRetryable reports whether resume --retry-failed can continue a run
@@ -396,9 +396,9 @@ func operatorGuidanceConsumed(outcome string) bool {
 	return true
 }
 
-// sdlcSetOperatorGuidance stores guidance for the next agent on a run and
+// setOperatorGuidance stores guidance for the next agent on a run and
 // records it in the decision log.
-func (a *App) sdlcSetOperatorGuidance(runID, guidance string) error {
+func (a *App) setOperatorGuidance(runID, guidance string) error {
 	guidance = strings.TrimSpace(guidance)
 	if guidance == "" {
 		return nil

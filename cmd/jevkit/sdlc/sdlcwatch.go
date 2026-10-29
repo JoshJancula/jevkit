@@ -19,26 +19,26 @@ import (
 	"golang.org/x/term"
 )
 
-func (a *App) sdlcWatchCmd() *cobra.Command {
-	return &cobra.Command{Use: "watch <run-id>", Short: "attach to a read-only run view", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return a.sdlcWatch(cmd.Context(), args[0]) }}
+func (a *App) watchCmd() *cobra.Command {
+	return &cobra.Command{Use: "watch <run-id>", Short: "attach to a read-only run view", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return a.watch(cmd.Context(), args[0]) }}
 }
 
-func (a *App) sdlcWatch(ctx context.Context, root string) error {
-	return a.sdlcWatchLoop(ctx, root, nil, nil)
+func (a *App) watch(ctx context.Context, root string) error {
+	return a.watchLoop(ctx, root, nil, nil)
 }
 
-// sdlcWatchDrive keeps the saved, read-only view in front of an active drive.
+// watchDrive keeps the saved, read-only view in front of an active drive.
 // Recovery is an explicit user action after the drive has paused.
-func (a *App) sdlcWatchDrive(ctx context.Context, root string, drive func() error, retry func(string) error) error {
-	err := a.sdlcWatchLoop(ctx, root, drive, retry)
-	a.sdlcFinalSummary(a.Stdout, root, err)
+func (a *App) watchDrive(ctx context.Context, root string, drive func() error, retry func(string) error) error {
+	err := a.watchLoop(ctx, root, drive, retry)
+	a.finalSummary(a.Stdout, root, err)
 	if err == nil {
-		return a.sdlcReviewFollowup(ctx, root)
+		return a.reviewFollowup(ctx, root)
 	}
 	return err
 }
 
-func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error, retry func(string) error) error {
+func (a *App) watchLoop(ctx context.Context, root string, drive func() error, retry func(string) error) error {
 	stdout, ok := a.Stdout.(*os.File)
 	tty := false
 	if ok {
@@ -52,7 +52,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 				restore = func() { _ = term.Restore(int(input.Fd()), old) }
 			}
 		}
-		inputBytes = a.sdlcTTYInput()
+		inputBytes = a.tTYInput()
 		// Leave mouse selection to the terminal so users can copy visible text.
 		_, _ = fmt.Fprint(stdout, watchTTYEnter())
 		defer func() {
@@ -66,7 +66,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 	if drive != nil {
 		m.startDrive(drive)
 	}
-	tree := newSdlcTreeWatcher(root)
+	tree := newTreeWatcher(root)
 	for {
 		runs, err := tree.refresh(a)
 		if err != nil {
@@ -88,7 +88,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 		}
 		cause := ""
 		if m.paused {
-			cause = a.sdlcPauseCause(root, m.driveErr)
+			cause = a.pauseCause(root, m.driveErr)
 		}
 		if !tty {
 			if drive != nil {
@@ -198,7 +198,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 					fmt.Fprintln(&b, "Paused. Review the cause and logs; press q to leave this run paused.")
 				}
 				if cause != "" {
-					fmt.Fprintf(&b, "Cause: %s\n", a.sdlcRedactedDisplay(cause))
+					fmt.Fprintf(&b, "Cause: %s\n", a.redactedDisplay(cause))
 				}
 			}
 
@@ -212,7 +212,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			if err != nil || height < 8 {
 				height = 24
 			}
-			view = a.sdlcTTYView(runs, decisions, watchTTYState{
+			view = a.tTYView(runs, decisions, watchTTYState{
 				selected: m.selected, scroll: m.logScroll, detailScroll: m.detailScroll, details: m.details, logs: m.showLogs, all: m.allActivity, toolView: m.toolView, help: m.help,
 				focusInvocation: invocation,
 				paused:          m.paused, canRetry: m.canRetry, canExtend: m.canExtend, driving: m.driveDone != nil, frozen: m.frozen,
@@ -254,7 +254,7 @@ func (a *App) sdlcWatchLoop(ctx context.Context, root string, drive func() error
 			m.canRetry = m.paused && (pauseRetryable(fresh.Adaptive.Outcome) || fresh.Adaptive.PendingDecision != "" || fresh.Adaptive.Outcome == adaptive.OutcomeAutomaticChildPaused)
 			m.retryAction = ""
 			if m.canRetry {
-				m.retryAction = sdlcRetryAction(fresh)
+				m.retryAction = retryAction(fresh)
 			}
 			if !m.paused || !tty || fresh.Adaptive.Outcome == adaptive.OutcomePlanApprovalRequired || fresh.Adaptive.Outcome == adaptive.OutcomeChildPlanApprovalRequired {
 				m.finished = true
@@ -346,12 +346,12 @@ func (p *watchInputParser) feed(b byte) (watchInputEvent, bool) {
 		return watchInputEvent{}, false
 	}
 	switch key {
-	case sdlcKeyUp:
+	case keyUp:
 		if string(p.decoder.sequence) != "A" {
 			return watchInputEvent{}, false
 		}
 		return watchInputEvent{watchKeyHistoryOlder}, true
-	case sdlcKeyDown:
+	case keyDown:
 		if string(p.decoder.sequence) != "B" {
 			return watchInputEvent{}, false
 		}
@@ -360,7 +360,7 @@ func (p *watchInputParser) feed(b byte) (watchInputEvent, bool) {
 		return watchInputEvent{watchKeyHistoryPageOlder}, true
 	case keyPageDown:
 		return watchInputEvent{watchKeyHistoryPageNewer}, true
-	case sdlcKeyLeft, sdlcKeyRight, sdlcKeyEscape:
+	case keyLeft, keyRight, keyEscape:
 		return watchInputEvent{}, false
 	}
 	if key > 255 {
@@ -377,7 +377,7 @@ func watchTTYLeave() string {
 	return "\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l"
 }
 
-func (a *App) sdlcPauseCause(root string, driveErr error) string {
+func (a *App) pauseCause(root string, driveErr error) string {
 	if run, err := a.RunStore(root).ReadRun(); err == nil && run.Adaptive != nil && run.Adaptive.Stage == "paused" && run.Adaptive.PendingReason != "" {
 		return run.Adaptive.PendingReason
 	}
@@ -404,7 +404,7 @@ func (a *App) sdlcPauseCause(root string, driveErr error) string {
 	return ""
 }
 
-func (a *App) sdlcRedactedDisplay(value string) string {
+func (a *App) redactedDisplay(value string) string {
 	_, redactor, err := a.Redaction(nil)
 	if err != nil {
 		return "saved error unavailable; inspect the run logs"
@@ -416,7 +416,7 @@ func (a *App) sdlcRedactedDisplay(value string) string {
 	return shortProgressText(clean.Text, 300)
 }
 
-func sdlcStreamSummary(stream, raw string) string {
+func streamSummary(stream, raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
@@ -453,9 +453,9 @@ func sdlcStreamSummary(stream, raw string) string {
 	return ""
 }
 
-// sdlcRetryAction describes what resuming a paused run does, so the operator
+// retryAction describes what resuming a paused run does, so the operator
 // is not guessing what "retry" means for this particular pause.
-func sdlcRetryAction(run ledger.Run) string {
+func retryAction(run ledger.Run) string {
 	st := run.Adaptive
 	if st == nil {
 		return "resume the run"
@@ -520,7 +520,7 @@ func (m *watchModel) handleInput(b byte) (bool, error) {
 			if text == "" || !m.paused || !m.canRetry || m.retry == nil {
 				return false, nil
 			}
-			if err := m.app.sdlcSetOperatorGuidance(m.root, text); err != nil {
+			if err := m.app.setOperatorGuidance(m.root, text); err != nil {
 				m.driveErr = err
 				return false, nil
 			}

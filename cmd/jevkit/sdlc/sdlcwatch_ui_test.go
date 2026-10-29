@@ -41,7 +41,7 @@ func TestTTYFrameUsesCarriageReturnsAndKeepsLinesInsideTerminal(t *testing.T) {
 func TestFrozenWatchShowsHowToResumeAndStop(t *testing.T) {
 	a := newApp(t)
 	run := ledger.Run{RunID: "run-20260928T183517Z-03827b88"}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{frozen: true, driving: true}, 80, 24)
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{frozen: true, driving: true}, 80, 24)
 	if !strings.Contains(view, "DISPLAY FROZEN") || !strings.Contains(view, "p resume display") || !strings.Contains(view, "Ctrl-C stop") {
 		t.Fatalf("frozen watch has no recovery controls: %q", view)
 	}
@@ -223,7 +223,7 @@ func TestTTYViewShowsCurrentAgentActionWithinRunSummary(t *testing.T) {
 	}
 	st := adaptive.State{Stage: adaptive.Planning, MaxAssignments: 20, MaxRevisions: 3, Assignments: map[string]adaptive.Assignment{invocation: {InvocationID: invocation, Role: "planner", AgentID: "cursor-architect"}}}
 	run := ledger.Run{RunID: runID, Task: "Explain scoring", Adaptive: &st}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, driving: true}, 80, 24)
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, driving: true}, 80, 24)
 	if !strings.Contains(view, "Task  Explain scoring") || !strings.Contains(view, "Now  Reading docs/SDLC.md") || strings.Contains(view, "startedAtMs") {
 		t.Fatalf("current work missing or noisy: %q", view)
 	}
@@ -272,12 +272,12 @@ func TestTTYViewSwitchesBetweenAgentAndToolResults(t *testing.T) {
 	}
 	run := ledger.Run{RunID: runID, Task: "Write docs", Adaptive: &adaptive.State{Stage: adaptive.Paused}}
 	state := watchTTYState{selected: -1, logs: true}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, state, 100, 28)
+	view := a.tTYView([]ledger.Run{run}, nil, state, 100, 28)
 	if !strings.Contains(view, "Agent result · planned") || !strings.Contains(view, "## Plan") {
 		t.Fatalf("missing agent result: %q", view)
 	}
 	state.toolView = true
-	view = a.sdlcTTYView([]ledger.Run{run}, nil, state, 100, 28)
+	view = a.tTYView([]ledger.Run{run}, nil, state, 100, 28)
 	if !strings.Contains(view, "Tool result · Reading main.go") || !strings.Contains(view, "┃ func main() {}") {
 		t.Fatalf("missing formatted tool result: %q", view)
 	}
@@ -297,7 +297,7 @@ func TestTTYViewKeepsPauseAndControlsVisibleAtNarrowSize(t *testing.T) {
 	}
 	run := ledger.Run{RunID: runID, Task: strings.Repeat("Improve the contributor workflow ", 8), Adaptive: &adaptive.State{Stage: adaptive.Paused, Outcome: "planner-failed"}}
 	decisions := []ledger.Decision{{Kind: "invocation-outcome", Choice: "failed", Outcome: "paused"}, {Kind: "stage-transition", Choice: "paused", Outcome: "planner-failed"}}
-	view := a.sdlcTTYView([]ledger.Run{run}, decisions, watchTTYState{selected: -1, logs: true, help: true, paused: true, canRetry: true, cause: "invalid planning outcome"}, 80, 16)
+	view := a.tTYView([]ledger.Run{run}, decisions, watchTTYState{selected: -1, logs: true, help: true, paused: true, canRetry: true, cause: "invalid planning outcome"}, 80, 16)
 	if !strings.Contains(view, "AGENT 1/1") || !strings.Contains(view, "PAUSED  invalid planning outcome") || !strings.Contains(view, "r retry") || !strings.Contains(view, "q leave") {
 		t.Fatalf("lost core run information: %q", view)
 	}
@@ -317,7 +317,7 @@ func TestTTYViewStylesAfterFitting(t *testing.T) {
 	a.Stdout = &bytes.Buffer{}
 	a.Environ = append(a.Environ, "CLICOLOR_FORCE=1")
 	run := ledger.Run{RunID: "run-20260924T230044Z-ac3257e1", Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Paused, Outcome: "planner-failed"}}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{paused: true, cause: "invalid planning outcome"}, 60, 16)
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{paused: true, cause: "invalid planning outcome"}, 60, 16)
 	if !strings.Contains(view, app.ANSIYellow+"paused · planner-failed"+app.ANSIReset) || !strings.Contains(view, app.ANSIYellow+"PAUSED  "+app.ANSIReset) {
 		t.Fatalf("status colors missing: %q", view)
 	}
@@ -331,7 +331,7 @@ func TestTTYViewStylesAfterFitting(t *testing.T) {
 func TestWatchNarrowControlsKeepDetachVisible(t *testing.T) {
 	a := newApp(t)
 	run := ledger.Run{RunID: "run-20260924T230044Z-ac3257e1", Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Implementing}}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{}, 80, 16)
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{}, 80, 16)
 	if !strings.Contains(view, "q detach") || !strings.Contains(view, "p copy") {
 		t.Fatalf("navigation clipped at 80 columns: %q", view)
 	}
@@ -340,7 +340,7 @@ func TestWatchNarrowControlsKeepDetachVisible(t *testing.T) {
 func TestTTYViewFormatsTokenUsage(t *testing.T) {
 	a := newApp(t)
 	run := ledger.Run{RunID: "run-20260924T230044Z-ac3257e1", Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Implementing}}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{
 		inputTokens:  86389,
 		outputTokens: 22254425,
 	}, 100, 24)
@@ -352,7 +352,7 @@ func TestTTYViewFormatsTokenUsage(t *testing.T) {
 func TestVerificationEnvironmentPauseKeepsRecoveryVisible(t *testing.T) {
 	a := newApp(t)
 	run := ledger.Run{RunID: "run-20260929T160856Z-e02a7dfb", Task: "verify", Adaptive: &adaptive.State{Stage: adaptive.Paused, Outcome: adaptive.OutcomeVerificationEnvironment}}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{paused: true, canRetry: true, cause: "Go 1.18 found first on PATH", retryAction: "re-run verification"}, 180, 8)
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{paused: true, canRetry: true, cause: "Go 1.18 found first on PATH", retryAction: "re-run verification"}, 180, 8)
 	for _, want := range []string{"PAUSED  Go 1.18", "FIX  Correct the supervisor toolchain/PATH", "NEXT  r: re-run verification", "--retry-failed"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in %q", want, view)
@@ -364,14 +364,14 @@ func TestTTYHelpExplainsNavigationAndCanBeHidden(t *testing.T) {
 	a := newApp(t)
 	run := ledger.Run{RunID: "run-20260924T230044Z-ac3257e1", Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Implementing}}
 	state := watchTTYState{help: true, logs: true, driving: true}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, state, 100, 26)
+	view := a.tTYView([]ledger.Run{run}, nil, state, 100, 26)
 	for _, want := range []string{"HELP  Press ? to hide", "PgUp/PgDn: jump five", "j/k (either case): scroll message text", "n: next agent", "p: pause redraw to copy", "l: show/hide logs"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("help missing %q: %s", want, view)
 		}
 	}
 	state.help = false
-	if view := a.sdlcTTYView([]ledger.Run{run}, nil, state, 100, 26); strings.Contains(view, "HELP  ") || !strings.Contains(view, "? help") {
+	if view := a.tTYView([]ledger.Run{run}, nil, state, 100, 26); strings.Contains(view, "HELP  ") || !strings.Contains(view, "? help") {
 		t.Fatalf("help did not collapse to footer: %s", view)
 	}
 }
@@ -381,7 +381,7 @@ func TestTTYHelpKeepsPauseAndRetryVisibleOnSmallTerminal(t *testing.T) {
 	run := ledger.Run{RunID: "run-20260924T230044Z-ac3257e1", Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Paused, Outcome: "assessor-failed"}}
 	state := watchTTYState{help: true, paused: true, canRetry: true, cause: "assessor reply invalid"}
 	for _, size := range []struct{ width, height int }{{80, 16}, {40, 16}, {32, 16}} {
-		view := a.sdlcTTYView([]ledger.Run{run}, []ledger.Decision{{Kind: "invocation-outcome", Choice: "failed"}}, state, size.width, size.height)
+		view := a.tTYView([]ledger.Run{run}, []ledger.Decision{{Kind: "invocation-outcome", Choice: "failed"}}, state, size.width, size.height)
 		for _, want := range []string{"PAUSED  assessor reply invalid", "HELP  ?", "r retry", "q leave"} {
 			if !strings.Contains(view, want) {
 				t.Fatalf("%dx%d help lost %q: %s", size.width, size.height, want, view)
@@ -425,12 +425,12 @@ func TestTTYViewStartsAtLatestResultAndScrollsBack(t *testing.T) {
 	}
 	run := ledger.Run{RunID: runID, Task: "Write docs", Adaptive: &adaptive.State{Stage: adaptive.Paused}}
 	state := watchTTYState{selected: -1, logs: true}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, state, 80, 16)
+	view := a.tTYView([]ledger.Run{run}, nil, state, 80, 16)
 	if !strings.Contains(view, "step 19") || strings.Contains(view, "step 00") {
 		t.Fatalf("did not open at the latest result: %q", view)
 	}
 	state.detailScroll = 20
-	view = a.sdlcTTYView([]ledger.Run{run}, nil, state, 80, 16)
+	view = a.tTYView([]ledger.Run{run}, nil, state, 80, 16)
 	if !strings.Contains(view, "step 00") || strings.Contains(view, "step 19") {
 		t.Fatalf("scroll did not move to older result: %q", view)
 	}
@@ -465,12 +465,12 @@ func TestTTYViewNavigatesEarlierCodexToolCalls(t *testing.T) {
 	}
 	run := ledger.Run{RunID: runID, Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Implementing}}
 	state := watchTTYState{selected: -1, logs: true}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, state, 100, 24)
+	view := a.tTYView([]ledger.Run{run}, nil, state, 100, 24)
 	if !strings.Contains(view, "History  2/2") || !strings.Contains(view, "git diff --check") || !strings.Contains(view, "new result") {
 		t.Fatalf("latest Codex activity missing: %q", view)
 	}
 	state.scroll = 1
-	view = a.sdlcTTYView([]ledger.Run{run}, nil, state, 100, 24)
+	view = a.tTYView([]ledger.Run{run}, nil, state, 100, 24)
 	if !strings.Contains(view, "History  1/2") || !strings.Contains(view, "old instructions") || strings.Contains(view, "new result") {
 		t.Fatalf("older Codex result unavailable: %q", view)
 	}
@@ -512,7 +512,7 @@ func TestTTYViewShowsEditedFileInHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Implementing}}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, logs: true}, 100, 24)
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, logs: true}, 100, 24)
 	if !strings.Contains(view, "Editing docs/AGENT-INTEGRATIONS.md done") || !strings.Contains(view, "update  docs/AGENT-INTEGRATIONS.md") || strings.Contains(view, a.WorkDir) {
 		t.Fatalf("edited file missing from history: %q", view)
 	}
@@ -612,7 +612,7 @@ func TestWatchFollowsActiveInvocationThenReturnsToOverview(t *testing.T) {
 	if invocation != activeID {
 		t.Fatalf("active invocation = %q", invocation)
 	}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, focusInvocation: invocation, logs: true}, 80, 24)
+	view := a.tTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, focusInvocation: invocation, logs: true}, 80, 24)
 	if !strings.Contains(view, "AGENT VIEW") || !strings.Contains(view, "active-builder") || strings.Contains(view, "finished-reviewer") || strings.Contains(view, "Task  Write docs") {
 		t.Fatalf("active invocation did not get focused view: %q", view)
 	}
@@ -620,7 +620,7 @@ func TestWatchFollowsActiveInvocationThenReturnsToOverview(t *testing.T) {
 	if invocation := watchActiveInvocation([]ledger.Run{run}); invocation != "" {
 		t.Fatalf("completed invocation remains active: %q", invocation)
 	}
-	view = a.sdlcTTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, logs: true}, 80, 24)
+	view = a.tTYView([]ledger.Run{run}, nil, watchTTYState{selected: -1, logs: true}, 80, 24)
 	if !strings.Contains(view, "SDLC  ") || !strings.Contains(view, "Task  Write docs") || strings.Contains(view, "AGENT VIEW") {
 		t.Fatalf("overview did not return after completion: %q", view)
 	}
@@ -640,7 +640,7 @@ func TestWatchCountsPartialRuntimeUsage(t *testing.T) {
 	}
 	var out bytes.Buffer
 	a.Stdout = &out
-	if err := a.sdlcWatch(context.Background(), id); err != nil {
+	if err := a.watch(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Measured agent tokens: 120 (+1 unavailable) input, 30 (+1 unavailable) output") {
@@ -652,19 +652,19 @@ func TestTTYPauseExplainsRetryAndShowsGuidanceBox(t *testing.T) {
 	a := newApp(t)
 	run := ledger.Run{RunID: "run-20260924T230044Z-ac3257e1", Task: "Update docs", Adaptive: &adaptive.State{Stage: adaptive.Paused, Outcome: "implementer-failed"}}
 	state := watchTTYState{paused: true, canRetry: true, cause: "verification failed", retryAction: "send the implementer back with the verification failures"}
-	view := a.sdlcTTYView([]ledger.Run{run}, nil, state, 120, 24)
+	view := a.tTYView([]ledger.Run{run}, nil, state, 120, 24)
 	for _, want := range []string{"NEXT  r: send the implementer back", "g: tell the agent", "g guide+retry", "f new session"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("paused view lost %q: %s", want, view)
 		}
 	}
 	state.composing, state.draft = true, "only fix the new tests"
-	view = a.sdlcTTYView([]ledger.Run{run}, nil, state, 120, 24)
+	view = a.tTYView([]ledger.Run{run}, nil, state, 120, 24)
 	if !strings.Contains(view, "GUIDANCE  only fix the new tests") || !strings.Contains(view, "Enter send guidance and retry") || strings.Contains(view, "NEXT  r:") {
 		t.Fatalf("guidance box not shown: %s", view)
 	}
 	state.composing, state.canRetry = false, false
-	view = a.sdlcTTYView([]ledger.Run{run}, nil, state, 120, 24)
+	view = a.tTYView([]ledger.Run{run}, nil, state, 120, 24)
 	if !strings.Contains(view, "NEXT  this pause needs a new run") {
 		t.Fatalf("non-retryable pause lacks next step: %s", view)
 	}

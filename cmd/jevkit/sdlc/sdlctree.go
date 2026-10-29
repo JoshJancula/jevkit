@@ -10,11 +10,11 @@ import (
 
 // rootRun walks ParentRunID links from run to the top of its delegated tree,
 // where budgets and quotas are charged. Spawning caps depth at
-// sdlcMaxChildDepth, so a longer chain means a corrupt or cyclic ledger.
+// maxChildDepth, so a longer chain means a corrupt or cyclic ledger.
 func (a *App) rootRun(run ledger.Run) (ledger.Run, error) {
 	for depth := 0; run.ParentRunID != ""; depth++ {
-		if depth > sdlcMaxChildDepth {
-			return ledger.Run{}, fmt.Errorf("sdlc: run %s: parent chain is deeper than %d; the ledger may be corrupt", run.RunID, sdlcMaxChildDepth)
+		if depth > maxChildDepth {
+			return ledger.Run{}, fmt.Errorf("sdlc: run %s: parent chain is deeper than %d; the ledger may be corrupt", run.RunID, maxChildDepth)
 		}
 		var err error
 		run, err = a.RunStore(run.ParentRunID).ReadRun()

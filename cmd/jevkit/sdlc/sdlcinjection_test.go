@@ -21,7 +21,7 @@ func TestSDLCInjectionReviewPausesAndBlocksResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcPauseInjectionReview(runID, r.ID); err == nil {
+	if err := a.pauseInjectionReview(runID, r.ID); err == nil {
 		t.Fatal("pause should report review")
 	}
 	stored, err := store.ReadRun()
@@ -31,7 +31,7 @@ func TestSDLCInjectionReviewPausesAndBlocksResume(t *testing.T) {
 	if stored.Adaptive.Stage != adaptive.Paused || stored.Adaptive.Outcome != "injection-review-required" || !strings.Contains(stored.Adaptive.PendingReason, r.ID) {
 		t.Fatalf("state: %+v", stored.Adaptive)
 	}
-	if err := a.sdlcResume(t.Context(), runID, true, false, false, false, ""); err == nil || !strings.Contains(err.Error(), r.ID) {
+	if err := a.resume(t.Context(), runID, true, false, false, false, ""); err == nil || !strings.Contains(err.Error(), r.ID) {
 		t.Fatalf("resume was not blocked: %v", err)
 	}
 	if _, err := review.Resolve(a.StateHome(), r.ID, "deny", ""); err != nil {

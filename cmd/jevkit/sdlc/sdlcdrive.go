@@ -22,7 +22,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/security/review"
 )
 
-func (a *App) sdlcDriveCmd() *cobra.Command {
+func (a *App) driveCmd() *cobra.Command {
 	var untilDone bool
 	c := &cobra.Command{Use: "drive <run-id>", Hidden: true, Short: "ask workflow questions and launch enrolled CLI agents", Args: cobra.ExactArgs(1),
 		Long: `Drive continues a saved run. Use sdlc run to start and execute a new
@@ -36,15 +36,15 @@ Host integrations can use next and report to execute native agents.`,
 		Example: "  jevkit sdlc drive RUN_ID\n  jevkit sdlc drive RUN_ID --until-done",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !untilDone {
-				return a.sdlcDrive(cmd.Context(), args[0])
+				return a.drive(cmd.Context(), args[0])
 			}
-			return a.sdlcDriveUntilDone(cmd.Context(), args[0])
+			return a.driveUntilDone(cmd.Context(), args[0])
 		}}
 	c.Flags().BoolVar(&untilDone, "until-done", false, "continue until the run completes or pauses")
 	return c
 }
 
-func (a *App) sdlcDriveUntilDone(ctx context.Context, runID string) error {
+func (a *App) driveUntilDone(ctx context.Context, runID string) error {
 	if ctx.Value(quotaScopeKey{}) == nil {
 		ctx = context.WithValue(ctx, quotaScopeKey{}, &quotaScope{checked: map[string]bool{}})
 	}
@@ -67,7 +67,7 @@ func (a *App) sdlcDriveUntilDone(ctx context.Context, runID string) error {
 			a.Outf("\n")
 			return nil
 		}
-		if err := a.sdlcDrive(ctx, runID); err != nil {
+		if err := a.drive(ctx, runID); err != nil {
 			return err
 		}
 	}
@@ -103,7 +103,7 @@ func (a *App) pauseDriveError(runID string, cause error) error {
 	})
 }
 
-func (a *App) sdlcDrive(ctx context.Context, runID string) (driveErr error) {
+func (a *App) drive(ctx context.Context, runID string) (driveErr error) {
 	ctx = app.WithUsageRun(ctx, runID)
 	defer a.progressFlush()
 	if !app.RunIDPattern.MatchString(runID) {
@@ -143,7 +143,7 @@ func (a *App) sdlcDrive(ctx context.Context, runID string) (driveErr error) {
 		a.WorkDir = run.WorkDir
 		defer func() { a.WorkDir = old }()
 	}
-	if paused, err := a.sdlcPlanApprovalGate(runID); err != nil {
+	if paused, err := a.planApprovalGate(runID); err != nil {
 		return err
 	} else if paused {
 		return nil
@@ -156,44 +156,44 @@ func (a *App) sdlcDrive(ctx context.Context, runID string) (driveErr error) {
 			return err
 		}
 	}
-	if paused, err := a.sdlcPlanApprovalGate(runID); err != nil {
+	if paused, err := a.planApprovalGate(runID); err != nil {
 		return err
 	} else if paused {
 		return nil
 	}
 	if run.StageFlow != nil && run.Adaptive.Stage == "question" {
-		return a.sdlcDriveQuestion(ctx, runID, store)
+		return a.driveQuestion(ctx, runID, store)
 	}
 	if run.StageFlow != nil && run.Adaptive.Stage == "spawn" {
-		return a.sdlcDriveSpawn(ctx, runID, store)
+		return a.driveSpawn(ctx, runID, store)
 	}
 	if run.Adaptive.Role() == "" && len(run.Adaptive.Assignments) == 0 && run.Adaptive.Stage != adaptive.Verifying {
 		a.Outf("run %s: %s (%s)\n", runID, run.Adaptive.Stage, run.Adaptive.Outcome)
 		return nil
 	}
-	if handled, err := a.sdlcMaybeDelegate(ctx, run); handled || err != nil {
+	if handled, err := a.maybeDelegate(ctx, run); handled || err != nil {
 		return err
 	}
-	if handled, err := a.sdlcDriveFanout(ctx, runID, store, run); handled || err != nil {
+	if handled, err := a.driveFanout(ctx, runID, store, run); handled || err != nil {
 		return err
 	}
 	if run.Adaptive.ParallelReviews() {
-		return a.sdlcDriveParallelReviews(ctx, runID)
+		return a.driveParallelReviews(ctx, runID)
 	}
 	if len(run.Adaptive.Assignments) > 0 {
 		return app.Failf("run %s has pending assignments; report them before driving another action", runID)
 	}
-	assignment, err := a.sdlcAssignNext(ctx, runID)
+	assignment, err := a.assignNext(ctx, runID)
 	if err != nil {
 		return err
 	}
 	if assignment == nil {
 		return nil
 	}
-	return a.sdlcExecuteAssignment(ctx, runID, *assignment)
+	return a.executeAssignment(ctx, runID, *assignment)
 }
 
-func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmentVal adaptive.Assignment) error {
+func (a *App) executeAssignment(ctx context.Context, runID string, assignmentVal adaptive.Assignment) error {
 	assignment := &assignmentVal
 	store := a.RunStore(runID)
 	run, err := store.ReadRun()
@@ -204,12 +204,12 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 		return app.Failf("run %s has an unsupported run format", runID)
 	}
 	a.progressFlush()
-	policy, roster, err := a.sdlcEnrollment()
+	policy, roster, err := a.enrollment()
 	if err != nil {
 		return app.Failf("%v", err)
 	}
 	if err := a.checkDriveQuota(ctx, runID); err != nil {
-		return a.sdlcFailAssignment(runID, *assignment, err)
+		return a.failAssignment(runID, *assignment, err)
 	}
 	var agent *enrollment.Agent
 	for i := range roster.Agents {
@@ -219,15 +219,15 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 		}
 	}
 	if agent == nil {
-		return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("agent was removed from roster"))
+		return a.failAssignment(runID, *assignment, fmt.Errorf("agent was removed from roster"))
 	}
 	if assignment.ToolPolicyFingerprint != agent.Tools.Fingerprint() {
-		return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("agent tool settings changed after assignment; retry to select an agent with the current settings"))
+		return a.failAssignment(runID, *assignment, fmt.Errorf("agent tool settings changed after assignment; retry to select an agent with the current settings"))
 	}
 	if assignment.RuntimeArgsFingerprint != agent.RuntimeArgsFingerprint() {
-		return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("agent runtimeArgs changed after assignment; retry to select an agent with the current settings"))
+		return a.failAssignment(runID, *assignment, fmt.Errorf("agent runtimeArgs changed after assignment; retry to select an agent with the current settings"))
 	}
-	if a.sdlcProgress != nil {
+	if a.progress != nil {
 		a.Outf("  live agent output: jevkit sdlc logs %s --follow --invocation %s\n", runID, assignment.InvocationID)
 	}
 	a.Outf("  %s: %s", assignment.Role, agent.ID)
@@ -236,21 +236,21 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 	}
 	a.Outf("\n")
 	if agent.Via != enrollment.Runtime && a.SdlcExecutor == nil {
-		return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("native and host-self assignments need a host executor"))
+		return a.failAssignment(runID, *assignment, fmt.Errorf("native and host-self assignments need a host executor"))
 	}
-	req := worker.Request{Agent: *agent, Assignment: *assignment, Task: run.Task, OriginalTask: run.Task, WorkDir: a.WorkDir, Workspace: a.WorkDir, AllowRead: run.AllowRead, Yolo: a.Yolo || app.Truthy(a.Getenv("JEVKIT_YOLO")), SecurityPolicy: a.SecurityPolicy, SDLCRunID: runID, LogDir: store.Dir + "/logs", LogTailBytes: a.sdlcLogTailBytes()}
+	req := worker.Request{Agent: *agent, Assignment: *assignment, Task: run.Task, OriginalTask: run.Task, WorkDir: a.WorkDir, Workspace: a.WorkDir, AllowRead: run.AllowRead, Yolo: a.Yolo || app.Truthy(a.Getenv("JEVKIT_YOLO")), SecurityPolicy: a.SecurityPolicy, SDLCRunID: runID, LogDir: store.Dir + "/logs", LogTailBytes: a.logTailBytes()}
 	a.applySDLCRuntimeIntegration(&req, run)
-	if a.sdlcProgress != nil {
-		live, err := a.sdlcLiveOutput(agent.ID)
+	if a.progress != nil {
+		live, err := a.liveOutput(agent.ID)
 		if err != nil {
-			return a.sdlcFailAssignment(runID, *assignment, err)
+			return a.failAssignment(runID, *assignment, err)
 		}
 		req.LiveOutput = live
 	}
 	if err := a.prepareAssignment(ctx, store, run, assignment, agent, policy, &req); err != nil {
 		return err
 	}
-	a.sdlcPromptCacheDecision(ctx, store, run, &req)
+	a.promptCacheDecision(ctx, store, run, &req)
 	executor := a.SdlcExecutor
 	if executor == nil {
 		executor = worker.CLIExecutor{}
@@ -268,20 +268,20 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 	reply, execErr := executor.Execute(stepCtx, req)
 	reply.ElapsedMS = a.Clock().Sub(started).Milliseconds()
 	if rec, ok := review.PendingRun(a.StateHome(), runID); ok {
-		return a.sdlcPauseInjectionReview(runID, rec.ID)
+		return a.pauseInjectionReview(runID, rec.ID)
 	}
 	if execErr != nil {
 		if reply.SessionID != "" || reply.InputTokens != nil || reply.OutputTokens != nil || reply.ToolCalls != nil || reply.CostReported {
 			if err := a.saveInvocationUsage(store, *assignment, agent.Model, reply); err != nil {
-				return a.sdlcFailAssignment(runID, *assignment, err)
+				return a.failAssignment(runID, *assignment, err)
 			}
 		}
 		if req.Compact {
 			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: execErr.Error(), Next: "pause run"})
-			return a.sdlcFailAssignment(runID, *assignment, execErr)
+			return a.failAssignment(runID, *assignment, execErr)
 		}
 		if errors.Is(execErr, context.DeadlineExceeded) {
-			return a.sdlcTimeoutAssignment(runID, *assignment, timeoutOutcome)
+			return a.timeoutAssignment(runID, *assignment, timeoutOutcome)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -290,10 +290,10 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 			return a.pauseSessionRecovery(runID, *assignment, execErr)
 		}
 		if _, ok := errors.AsType[*worker.InvocationFailure](execErr); !ok {
-			return a.sdlcFailAssignment(runID, *assignment, execErr)
+			return a.failAssignment(runID, *assignment, execErr)
 		}
 		a.Outf("  %s invocation failed: %v; checking other %s agents\n", agent.ID, execErr, assignment.Role)
-		return a.sdlcRecordResult(runID, adaptive.Result{InvocationID: assignment.InvocationID, AgentID: assignment.AgentID, Outcome: "invocation-failed", Revision: assignment.Revision, Reason: execErr.Error()}, "", nil)
+		return a.recordResult(runID, adaptive.Result{InvocationID: assignment.InvocationID, AgentID: assignment.AgentID, Outcome: "invocation-failed", Revision: assignment.Revision, Reason: execErr.Error()}, "", nil)
 	}
 	return a.finishAssignment(store, run, assignment, agent, req, reply)
 
@@ -301,7 +301,7 @@ func (a *App) sdlcExecuteAssignment(ctx context.Context, runID string, assignmen
 
 // Read the accepted rejection from durable state, never last-assessment.md:
 // a late parallel approval can overwrite that convenience artifact.
-func sdlcRepairContext(store *ledger.Store, st adaptive.State) string {
+func repairContext(store *ledger.Store, st adaptive.State) string {
 	var parts []string
 	if st.PendingReason != "" {
 		parts = append(parts, "Recovery context: "+worker.BoundText(st.PendingReason, worker.MaxVerificationSummaryBytes))
@@ -345,7 +345,7 @@ func validateReviewArtifact(diff []byte) error {
 	return nil
 }
 
-func (a *App) sdlcPauseUnsafeReview(runID string, assignment adaptive.Assignment, cause error) error {
+func (a *App) pauseUnsafeReview(runID string, assignment adaptive.Assignment, cause error) error {
 	store := a.RunStore(runID)
 	err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
@@ -373,15 +373,15 @@ func (a *App) sdlcPauseUnsafeReview(runID string, assignment adaptive.Assignment
 	return app.Failf("run %s paused: %v", runID, cause)
 }
 
-func (a *App) sdlcTimeoutAssignment(runID string, assignment adaptive.Assignment, outcome string) error {
+func (a *App) timeoutAssignment(runID string, assignment adaptive.Assignment, outcome string) error {
 	result := adaptive.Result{InvocationID: assignment.InvocationID, AgentID: assignment.AgentID, Outcome: outcome, Revision: assignment.Revision}
-	if err := a.sdlcRecordResult(runID, result, "", nil); err != nil {
+	if err := a.recordResult(runID, result, "", nil); err != nil {
 		return err
 	}
 	return app.Failf("run %s paused: %s", runID, map[string]string{"timed-out": adaptive.OutcomeInvocationTimeout, "run-time-exhausted": adaptive.OutcomeRunTimeBudgetExhausted}[outcome])
 }
 
-func (a *App) sdlcFailAssignment(runID string, assignment adaptive.Assignment, cause error) error {
+func (a *App) failAssignment(runID string, assignment adaptive.Assignment, cause error) error {
 	store := a.RunStore(runID)
 	if err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
@@ -422,7 +422,7 @@ func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run le
 		if strategy == "compact" && agent.Runtime == "codex" {
 			if err := worker.CompactCodex(ctx, agent.Binary, a.WorkDir, sessionID); err != nil {
 				_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "failed", Outcome: err.Error(), Next: "pause run"})
-				return a.sdlcFailAssignment(runID, *assignment, err)
+				return a.failAssignment(runID, *assignment, err)
 			}
 			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Stage: run.Adaptive.Stage, Invocation: assignment.InvocationID, Choice: "completed", Next: "resume compacted session"})
 		}
@@ -435,7 +435,7 @@ func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run le
 	if assignment.Role == "planner" && run.PlanFeedback != "" {
 		previous, err := store.ReadArtifact("plan.md")
 		if err != nil {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read previous plan: %w", err))
+			return a.failAssignment(runID, *assignment, fmt.Errorf("read previous plan: %w", err))
 		}
 		req.Plan = string(previous)
 		feedback := worker.BoundText(run.PlanFeedback, worker.MaxPlanFeedbackInlineBytes)
@@ -445,10 +445,10 @@ func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run le
 		req.Task += "\n\nOperator guidance (from the human running this SDLC after it paused; follow it): " + worker.BoundText(run.OperatorGuidance, worker.MaxPlanFeedbackInlineBytes)
 	}
 	if assignment.Role == "implementer" {
-		if note := sdlcRepairContext(store, *run.Adaptive); note != "" {
+		if note := repairContext(store, *run.Adaptive); note != "" {
 			req.Task += "\n\n" + note
 		}
-		if note := sdlcVerificationFailureNote(store, run); note != "" {
+		if note := verificationFailureNote(store, run); note != "" {
 			req.Task += "\n\n" + note
 		}
 		if run.ReviewRecovery != nil && run.ReviewRecovery.Applied && run.ReviewRecovery.Outcome == "changes-required" && run.ReviewRecovery.Revision == run.Adaptive.DiffRevision {
@@ -470,14 +470,14 @@ func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run le
 		plan, err := store.ReadArtifact("plan.md")
 		if assignment.Role == "implementer" && run.RequirePlanApproval {
 			if err != nil || !planApprovalComplete(run) || textutil.SHA256Hex(plan) != run.ApprovedPlanRevision {
-				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
+				return a.failAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
 			}
 			checks, cerr := store.ReadArtifact(adaptive.ArtifactChecks)
 			subtasks, serr := store.ReadArtifact(adaptive.ArtifactSubtasks)
 			if cerr != nil || serr != nil ||
 				textutil.SHA256Hex(checks) != run.ApprovedChecksRevision ||
 				textutil.SHA256Hex(subtasks) != run.ApprovedSubtasksRevision {
-				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
+				return a.failAssignment(runID, *assignment, fmt.Errorf("approved plan artifacts changed before implementation"))
 			}
 		}
 		if assignment.Role == "implementer" {
@@ -485,11 +485,11 @@ func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run le
 			var parsed adaptive.ChecksFile
 			_ = json.Unmarshal(checks, &parsed)
 			if argvChecksNeedAuthorization(parsed.Checks, run.AuthorizedChecksRevision, textutil.SHA256Hex(checks)) {
-				return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("planner-proposed commands are not authorized for this run"))
+				return a.failAssignment(runID, *assignment, fmt.Errorf("planner-proposed commands are not authorized for this run"))
 			}
 		}
 		if err != nil && assignment.Role == "assessor" {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read plan: %w", err))
+			return a.failAssignment(runID, *assignment, fmt.Errorf("read plan: %w", err))
 		}
 		if err == nil {
 			req.Plan = string(plan)
@@ -510,10 +510,10 @@ func (a *App) prepareAssignment(ctx context.Context, store *ledger.Store, run le
 		}
 		diff, err := store.ReadArtifact("patch.diff")
 		if err != nil {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("read diff: %w", err))
+			return a.failAssignment(runID, *assignment, fmt.Errorf("read diff: %w", err))
 		}
 		if err := validateReviewArtifact(diff); err != nil {
-			return a.sdlcPauseUnsafeReview(runID, *assignment, err)
+			return a.pauseUnsafeReview(runID, *assignment, err)
 		}
 		req.Diff = string(diff)
 		req.DiffPath = store.Dir + "/artifacts/patch.diff"
@@ -528,7 +528,7 @@ func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *
 		if !reply.CompactCompleted {
 			err := fmt.Errorf("claude /compact did not confirm completion")
 			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Invocation: assignment.InvocationID, Runtime: "claude", Choice: "failed", Outcome: err.Error(), Next: "pause run"})
-			return a.sdlcFailAssignment(runID, *assignment, err)
+			return a.failAssignment(runID, *assignment, err)
 		}
 		_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindSessionCompaction, Invocation: assignment.InvocationID, Runtime: "claude", Choice: "completed", Next: "continue agent work"})
 	}
@@ -537,11 +537,11 @@ func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *
 	}
 	if assignment.Role == "assessor" && len(reply.WorkspaceDrift) > 0 {
 		if err := a.saveReviewRecovery(store, *assignment, agent.Model, reply); err != nil {
-			return a.sdlcFailAssignment(runID, *assignment, err)
+			return a.failAssignment(runID, *assignment, err)
 		}
 	}
 	if err := a.saveInvocationUsage(store, *assignment, agent.Model, reply); err != nil {
-		return a.sdlcFailAssignment(runID, *assignment, err)
+		return a.failAssignment(runID, *assignment, err)
 	}
 	if assignment.Role == "assessor" && len(reply.WorkspaceDrift) > 0 {
 		return a.finishReviewRecovery(runID, *assignment, reply)
@@ -553,7 +553,7 @@ func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *
 	if reply.Outcome == "planned" || reply.Outcome == "changed" {
 		artifact = []byte(reply.Content)
 		if len(artifact) == 0 {
-			return a.sdlcFailAssignment(runID, *assignment, fmt.Errorf("empty %s artifact", reply.Outcome))
+			return a.failAssignment(runID, *assignment, fmt.Errorf("empty %s artifact", reply.Outcome))
 		}
 		if reply.Outcome == "changed" && run.Adaptive.DiffRevision != "" {
 			if prior, err := store.ReadArtifact("patch.diff"); err == nil && len(prior) > 0 {
@@ -563,7 +563,7 @@ func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *
 				} else {
 					archive := "prior-patch-" + run.Adaptive.DiffRevision + ".diff"
 					if err := store.WriteArtifact(archive, prior); err != nil {
-						return a.sdlcFailAssignment(runID, *assignment, err)
+						return a.failAssignment(runID, *assignment, err)
 					}
 					artifact = append([]byte("Previous change report: "+store.Dir+"/artifacts/"+archive+"\nPrevious revision: "+run.Adaptive.DiffRevision+"\n\n"), artifact...)
 				}
@@ -574,7 +574,7 @@ func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *
 			artifactName = adaptive.ArtifactPlan
 			planned, err := preparePlannedArtifacts(reply, run.Adaptive.MaxConcurrent, remainingAssignmentBudget(run))
 			if err != nil {
-				return a.sdlcFailAssignment(runID, *assignment, err)
+				return a.failAssignment(runID, *assignment, err)
 			}
 			extraArtifacts = planned
 		} else {
@@ -594,8 +594,8 @@ func (a *App) finishAssignment(store *ledger.Store, run ledger.Run, assignment *
 		}
 		artifact = []byte(reply.Content)
 	}
-	if err := a.sdlcRecordResultExtras(runID, result, artifactName, artifact, extraArtifacts); err != nil {
-		return a.sdlcFailAssignment(runID, *assignment, err)
+	if err := a.recordResultExtras(runID, result, artifactName, artifact, extraArtifacts); err != nil {
+		return a.failAssignment(runID, *assignment, err)
 	}
 	return nil
 }

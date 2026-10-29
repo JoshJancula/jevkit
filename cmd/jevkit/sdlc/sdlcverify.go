@@ -15,7 +15,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
-// sdlcEnsureVerification is the supervisor-owned verification step that runs
+// ensureVerification is the supervisor-owned verification step that runs
 // after implementation (stage verifying, before assessor assignment). It runs
 // authorized checks against the exact candidate worktree, stores owner-only
 // receipts, and on failure returns the run to implementation with only a
@@ -23,7 +23,7 @@ import (
 //
 // Returns (ran, err). ran is false when verification was already valid for the
 // current worktree identity or there was nothing to do.
-func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, run *ledger.Run) (bool, error) {
+func (a *App) ensureVerification(ctx context.Context, store *ledger.Store, run *ledger.Run) (bool, error) {
 	if run == nil || run.Adaptive == nil {
 		return false, nil
 	}
@@ -174,7 +174,7 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 		Next: map[bool]string{true: "assign assessor", false: "return to implementer with bounded failure summary"}[st.Stage == adaptive.Assessing],
 	})
 	if st.Stage == adaptive.Assessing || st.Stage == adaptive.Done {
-		if err := a.sdlcAdvanceStageFlowAfterVerification(store, run, &st); err != nil {
+		if err := a.advanceStageFlowAfterVerification(store, run, &st); err != nil {
 			return err
 		}
 		st = *run.Adaptive
@@ -188,7 +188,7 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 			return app.Failf("run %s paused after verification %s: %s", run.RunID, rec.Status, st.PendingReason)
 		}
 		// A failed check within budget is the normal revision loop, not a driver
-		// error: returning one here would let sdlcDrive's pause-on-error handler
+		// error: returning one here would let drive's pause-on-error handler
 		// overwrite the implementing stage with implementer-failed.
 		return nil
 	}
@@ -204,10 +204,10 @@ func shortHex(s string) string {
 	return s
 }
 
-// sdlcVerificationFailureNote tells a retried implementer why the supervisor
+// verificationFailureNote tells a retried implementer why the supervisor
 // rejected its previous revision. Without it the implementer would only see
 // the original task and could resubmit the same candidate.
-func sdlcVerificationFailureNote(store *ledger.Store, run ledger.Run) string {
+func verificationFailureNote(store *ledger.Store, run ledger.Run) string {
 	rec := run.Verification
 	if rec == nil || rec.AllPassed || run.Adaptive == nil || rec.CandidateFingerprint == "" ||
 		rec.CandidateFingerprint != run.Adaptive.DiffRevision {

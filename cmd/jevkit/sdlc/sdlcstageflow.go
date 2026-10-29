@@ -86,11 +86,11 @@ func stageflowRouteAfterResult(previousStage, newStage, resultOutcome string, st
 	}
 }
 
-// sdlcAdvanceStageFlowAfterVerification moves an authored implement work stage
+// advanceStageFlowAfterVerification moves an authored implement work stage
 // to its `changed` route once supervisor verification has entered assessing
 // (or a finish stage). Older saved workflows keep `changed: assess` routes;
 // no YAML migration is required.
-func (a *App) sdlcAdvanceStageFlowAfterVerification(store *ledger.Store, run *ledger.Run, st *adaptive.State) error {
+func (a *App) advanceStageFlowAfterVerification(store *ledger.Store, run *ledger.Run, st *adaptive.State) error {
 	if run == nil || run.StageFlow == nil || st == nil {
 		return nil
 	}

@@ -55,7 +55,7 @@ func cachedConfig[T any](kind, path string, load func(string) (T, error)) (T, er
 }
 
 func (a *App) policy() (enrollment.Policy, error) {
-	p, err := cachedConfig("policy", a.sdlcPolicyPath(), enrollment.LoadPolicy)
+	p, err := cachedConfig("policy", a.policyPath(), enrollment.LoadPolicy)
 	// Returned maps and slices are independent so command-local changes never
 	// alter a later command's cached, validated configuration.
 	p.Quorums = maps.Clone(p.Quorums)
@@ -70,7 +70,7 @@ func (a *App) policy() (enrollment.Policy, error) {
 }
 
 func (a *App) roster() (enrollment.Roster, error) {
-	r, err := cachedConfig("roster", a.sdlcRosterPath(), enrollment.LoadRoster)
+	r, err := cachedConfig("roster", a.rosterPath(), enrollment.LoadRoster)
 	r.Agents = slices.Clone(r.Agents)
 	for i, agent := range r.Agents {
 		agent.Roles = slices.Clone(agent.Roles)

@@ -39,7 +39,7 @@ func TestFinalSummaryReportsPausedRunAndUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	a.sdlcFinalSummary(&b, id, nil)
+	a.finalSummary(&b, id, nil)
 	got := b.String()
 	for _, want := range []string{
 		"Run summary", "State:    PAUSED (assessor-failed)", "Cause:    assessor reply invalid",
@@ -73,7 +73,7 @@ func TestFinalSummaryExplainsActiveAndCompletedRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	a.sdlcFinalSummary(&b, id, nil)
+	a.finalSummary(&b, id, nil)
 	if !strings.Contains(b.String(), "State:    IMPLEMENTING") || !strings.Contains(b.String(), "implementing · cursor-builder: started") || !strings.Contains(b.String(), "jevkit sdlc resume "+id) {
 		t.Fatalf("active summary: %s", b.String())
 	}
@@ -82,7 +82,7 @@ func TestFinalSummaryExplainsActiveAndCompletedRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Reset()
-	a.sdlcFinalSummary(&b, id, nil)
+	a.finalSummary(&b, id, nil)
 	if !strings.Contains(b.String(), "State:    DONE (approved)") || !strings.Contains(b.String(), "Review the saved logs and artifacts") {
 		t.Fatalf("completed summary: %s", b.String())
 	}
@@ -102,7 +102,7 @@ func TestFinalSummaryPrintsSavedAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a.sdlcFinalSummary(&out, id, nil)
+	a.finalSummary(&out, id, nil)
 	got := out.String()
 	if !strings.Contains(got, "Answer:\n    Verdict: fix the race.\n    - Check the lock\n    Then rerun tests") || strings.Contains(got, "\x1b") {
 		t.Fatalf("saved answer missing or terminal controls leaked: %q", got)
@@ -120,7 +120,7 @@ func TestFinalSummaryUsesColorAndAlignedUsageTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	a.sdlcFinalSummary(&b, id, nil)
+	a.finalSummary(&b, id, nil)
 	got := b.String()
 	if !strings.Contains(got, app.ANSICyan+"Run summary"+app.ANSIReset) || !strings.Contains(got, app.ANSIGreen+"DONE (approved)"+app.ANSIReset) || !strings.Contains(got, app.ANSICyan+"MODEL"+app.ANSIReset) {
 		t.Fatalf("styled summary: %q", got)
@@ -174,7 +174,7 @@ func TestFinalUsageSeparatesModelsWithinRuntime(t *testing.T) {
 		{Invocation: "b", Runtime: "codex", Model: "large", InputTokens: &two, OutputTokens: &two},
 	}}}
 	var b bytes.Buffer
-	a.sdlcUsageTable(&b, runs, nil)
+	a.usageTable(&b, runs, nil)
 	lines := strings.Split(b.String(), "\n")
 	for _, want := range []string{"│codex│large│1│—(1unavailable)│20│20", "│codex│small│1│4│10│10"} {
 		found := false

@@ -13,7 +13,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
-func (a *App) sdlcAgentsCapabilitiesCmd() *cobra.Command {
+func (a *App) agentsCapabilitiesCmd() *cobra.Command {
 	var runtime string
 	var details bool
 	c := &cobra.Command{
@@ -48,7 +48,7 @@ Hooks and MCP preferences: "sdlc i" or "sdlc int".`,
 			var rows [][]string
 			for _, name := range names {
 				m := matrices[name]
-				binary := sdlcRuntimeBinaries[name]
+				binary := runtimeBinaries[name]
 				status := "ready"
 				if resolved, err := lookPath(binary); err != nil {
 					status, reach[name] = "missing", binary+" not found on PATH"
@@ -63,7 +63,7 @@ Hooks and MCP preferences: "sdlc i" or "sdlc int".`,
 				}
 				mode := "unavailable"
 				if m.ReadOnlyExecution {
-					mode = strings.TrimPrefix(m.ReadOnlyApprovals, sdlcRuntimeBinaries[name]+" ")
+					mode = strings.TrimPrefix(m.ReadOnlyApprovals, runtimeBinaries[name]+" ")
 					mode = strings.TrimPrefix(mode, "--permission-mode ")
 					mode = strings.TrimPrefix(mode, "--mode ")
 					mode = strings.TrimPrefix(mode, "sandbox_mode=")
@@ -71,7 +71,7 @@ Hooks and MCP preferences: "sdlc i" or "sdlc int".`,
 				rows = append(rows, []string{name, status, tools, mode})
 			}
 			a.Heading("AGENT CONFIGURATION")
-			a.Outf("  Edit your personal roster: %s\n\n", sdlcFileURL(a.sdlcRosterPath()))
+			a.Outf("  Edit your personal roster: %s\n\n", fileURL(a.rosterPath()))
 			a.Table([]string{"RUNTIME", "CLI", "TOOLS", "READ-ONLY MODE"}, rows)
 			a.Outf("  auto works on every runtime; mapping means shell / web / delegate.\n")
 			a.Outf("  CLI status comes from version probes; --details shows paths and errors.\n")

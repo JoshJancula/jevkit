@@ -25,7 +25,7 @@ func TestPromptCacheDecisionUsesJevAndDefaultsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := worker.Request{Agent: enrollment.Agent{ID: "planner", Via: enrollment.Runtime, Runtime: "claude", Model: "sonnet"}, Assignment: adaptive.Assignment{InvocationID: "inv", Role: "planner"}}
-	a.sdlcPromptCacheDecision(context.Background(), store, run, &req)
+	a.promptCacheDecision(context.Background(), store, run, &req)
 	if fake.Calls != 1 || req.PromptCache == nil || !*req.PromptCache {
 		t.Fatalf("calls=%d cache=%v", fake.Calls, req.PromptCache)
 	}
@@ -38,7 +38,7 @@ func TestPromptCacheDecisionUsesJevAndDefaultsOff(t *testing.T) {
 	}
 	fake.Err = context.DeadlineExceeded
 	req.Assignment.InvocationID = "inv-2"
-	a.sdlcPromptCacheDecision(context.Background(), store, run, &req)
+	a.promptCacheDecision(context.Background(), store, run, &req)
 	if req.PromptCache == nil || *req.PromptCache {
 		t.Fatalf("cache enabled after Jev failure: %v", req.PromptCache)
 	}
@@ -46,7 +46,7 @@ func TestPromptCacheDecisionUsesJevAndDefaultsOff(t *testing.T) {
 	before := fake.Calls
 	fake.Err = nil
 	req.Assignment.InvocationID = "inv-3"
-	a.sdlcPromptCacheDecision(context.Background(), store, run, &req)
+	a.promptCacheDecision(context.Background(), store, run, &req)
 	if req.PromptCache == nil || *req.PromptCache || fake.Calls != before {
 		t.Fatalf("user cache setting ignored: cache=%v calls=%d", req.PromptCache, fake.Calls)
 	}

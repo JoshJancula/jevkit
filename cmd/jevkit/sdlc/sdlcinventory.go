@@ -19,18 +19,18 @@ import (
 )
 
 // defaultSDLCStorageQuotaBytes is the total SDLC-state budget: `sdlc runs`
-// displays usage against it, and sdlcQuotaCheck (see sdlcquota.go) pauses
+// displays usage against it, and quotaCheck (see sdlcquota.go) pauses
 // further work once it's exceeded. Reaching it never deletes anything on its
 // own; a human always chooses what to prune.
 const defaultSDLCStorageQuotaBytes int64 = 5 << 30 // 5 GiB
 
-func (a *App) sdlcStorageQuotaBytes() int64 {
+func (a *App) storageQuotaBytes() int64 {
 	return textutil.PositiveInt(a.Getenv("JEVKIT_SDLC_STORAGE_QUOTA_BYTES"), defaultSDLCStorageQuotaBytes)
 }
 
-// sdlcInvocationLogInfo summarizes one invocation's saved output without
+// invocationLogInfo summarizes one invocation's saved output without
 // reading the (possibly large) stream content itself.
-type sdlcInvocationLogInfo struct {
+type invocationLogInfo struct {
 	Invocation string
 	Agent      string
 	Runtime    string
@@ -48,21 +48,21 @@ type sdlcInvocationLogInfo struct {
 	Pruned bool
 }
 
-// sdlcRunInfo is the read-only inventory view of one saved run: everything
+// runInfo is the read-only inventory view of one saved run: everything
 // `sdlc runs` and `sdlc show` need, gathered once per run directory.
-type sdlcRunInfo struct {
+type runInfo struct {
 	Run       ledger.Run
 	Children  []string
 	Bytes     int64
 	Artifacts []string
-	Logs      []sdlcInvocationLogInfo
+	Logs      []invocationLogInfo
 	Path      string
 }
 
-// sdlcStatusText renders a run's lifecycle status the same way
-// sdlcFinalSummary does, so `sdlc runs`/`sdlc show` agree with the summary
+// statusText renders a run's lifecycle status the same way
+// finalSummary does, so `sdlc runs`/`sdlc show` agree with the summary
 // printed at the end of a drive.
-func sdlcStatusText(r ledger.Run) string {
+func statusText(r ledger.Run) string {
 	stage, outcome := "unknown", ""
 	if r.Adaptive != nil {
 		stage, outcome = r.Adaptive.Stage, r.Adaptive.Outcome
@@ -103,10 +103,10 @@ func dirSize(root string) (int64, error) {
 	return total, err
 }
 
-// sdlcArtifactNames lists every artifact stored under a run's artifacts
+// artifactNames lists every artifact stored under a run's artifacts
 // directory, by the same slash-joined relative name WriteArtifact/
 // ReadArtifact address it by (artifacts may nest, e.g. "docs/design.md").
-func sdlcArtifactNames(runDir string) []string {
+func artifactNames(runDir string) []string {
 	base := filepath.Join(runDir, "artifacts")
 	var names []string
 	_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
@@ -122,21 +122,21 @@ func sdlcArtifactNames(runDir string) []string {
 	return names
 }
 
-// sdlcInvocationLogs lists the invocations that saved output under a run's
+// invocationLogs lists the invocations that saved output under a run's
 // logs directory (see internal/sdlc/worker's log.go for the file layout:
 // <id>.json metadata, <id>.stdout/<id>.stderr streams, and an
 // <id>.lines.jsonl.truncated marker once the combined log exceeds
 // worker.MaxLogTail). It reports availability and truncation, not content.
-func sdlcInvocationLogs(runDir string) []sdlcInvocationLogInfo {
+func invocationLogs(runDir string) []invocationLogInfo {
 	base := filepath.Join(runDir, "logs")
 	metas, err := worker.ListLogMetas(base)
 	if err != nil {
 		return nil
 	}
-	var out []sdlcInvocationLogInfo
+	var out []invocationLogInfo
 	for _, meta := range metas {
-		info := sdlcInvocationLogInfo{Invocation: meta.Invocation, Agent: meta.Agent, Runtime: meta.Runtime}
-		if _, err := os.Stat(filepath.Join(base, meta.Invocation+sdlcPrunedSuffix)); err == nil {
+		info := invocationLogInfo{Invocation: meta.Invocation, Agent: meta.Agent, Runtime: meta.Runtime}
+		if _, err := os.Stat(filepath.Join(base, meta.Invocation+prunedSuffix)); err == nil {
 			info.Pruned = true
 			out = append(out, info)
 			continue
@@ -157,18 +157,18 @@ func sdlcInvocationLogs(runDir string) []sdlcInvocationLogInfo {
 	return out
 }
 
-// sdlcInventory reads every saved run once, keyed by run ID, along with the
+// inventory reads every saved run once, keyed by run ID, along with the
 // list of runs-directory entries it refused: names that don't match a valid
 // run ID, or that are symlinks (a symlink planted at <runs-dir>/<name>
 // before this scan would otherwise get treated as a real run directory).
 // ledger.Open itself refuses a symlinked run directory found *after* Open,
 // but a top-level symlink entry never gets that far because os.ReadDir's
 // DirEntry type reflects the entry itself, not what it points to.
-func (a *App) sdlcInventory() (map[string]sdlcRunInfo, []string, error) {
+func (a *App) inventory() (map[string]runInfo, []string, error) {
 	entries, err := os.ReadDir(a.SDLCRunsDir())
 	if err != nil {
 		if os.IsNotExist(err) {
-			return map[string]sdlcRunInfo{}, nil, nil
+			return map[string]runInfo{}, nil, nil
 		}
 		return nil, nil, err
 	}
@@ -196,18 +196,18 @@ func (a *App) sdlcInventory() (map[string]sdlcRunInfo, []string, error) {
 	for _, run := range runs {
 		childrenByParent[run.ParentRunID] = append(childrenByParent[run.ParentRunID], run.RunID)
 	}
-	out := make(map[string]sdlcRunInfo, len(runs))
+	out := make(map[string]runInfo, len(runs))
 	for id, r := range runs {
 		dir := filepath.Join(a.SDLCRunsDir(), id)
 		children := childrenByParent[id]
 		sort.Strings(children)
 		size, _ := dirSize(dir)
-		out[id] = sdlcRunInfo{
+		out[id] = runInfo{
 			Run:       r,
 			Children:  children,
 			Bytes:     size,
-			Artifacts: sdlcArtifactNames(dir),
-			Logs:      sdlcInvocationLogs(dir),
+			Artifacts: artifactNames(dir),
+			Logs:      invocationLogs(dir),
 			Path:      dir,
 		}
 	}
@@ -215,10 +215,10 @@ func (a *App) sdlcInventory() (map[string]sdlcRunInfo, []string, error) {
 	return out, refused, nil
 }
 
-// sdlcRunsCmd is a read-only inventory of every saved run: status, size, and
+// runsCmd is a read-only inventory of every saved run: status, size, and
 // aggregate SDLC storage use against the informational quota, so a user can
 // see what's safe to prune. It never deletes anything itself.
-func (a *App) sdlcRunsCmd() *cobra.Command {
+func (a *App) runsCmd() *cobra.Command {
 	var format string
 	c := &cobra.Command{
 		Use:     "runs",
@@ -229,7 +229,7 @@ func (a *App) sdlcRunsCmd() *cobra.Command {
 			if format != "text" && format != "json" {
 				return app.Usagef("unknown --format %q (want text or json)", format)
 			}
-			infos, refused, err := a.sdlcInventory()
+			infos, refused, err := a.inventory()
 			if err != nil {
 				return app.Failf("read saved runs: %v", err)
 			}
@@ -248,7 +248,7 @@ func (a *App) sdlcRunsCmd() *cobra.Command {
 			for _, id := range ids {
 				total += infos[id].Bytes
 			}
-			quota := a.sdlcStorageQuotaBytes()
+			quota := a.storageQuotaBytes()
 			largest := append([]string(nil), ids...)
 			sort.Slice(largest, func(i, j int) bool { return infos[largest[i]].Bytes > infos[largest[j]].Bytes })
 			if len(largest) > 5 {
@@ -256,7 +256,7 @@ func (a *App) sdlcRunsCmd() *cobra.Command {
 			}
 
 			if format == "json" {
-				return a.sdlcRunsJSON(infos, ids, refused, largest, total, quota)
+				return a.runsJSON(infos, ids, refused, largest, total, quota)
 			}
 
 			a.Heading("SDLC RUNS")
@@ -271,7 +271,7 @@ func (a *App) sdlcRunsCmd() *cobra.Command {
 						task = "—"
 					}
 					rows = append(rows, []string{
-						info.Run.RunID, sdlcStatusText(info.Run), task, info.Run.WorkDir,
+						info.Run.RunID, statusText(info.Run), task, info.Run.WorkDir,
 						info.Run.CreatedAt, info.Run.UpdatedAt, formatBytes(info.Bytes),
 						strconv.Itoa(len(info.Children)),
 					})
@@ -305,7 +305,7 @@ func (a *App) sdlcRunsCmd() *cobra.Command {
 	return c
 }
 
-func (a *App) sdlcRunsJSON(infos map[string]sdlcRunInfo, ids, refused, largest []string, total, quota int64) error {
+func (a *App) runsJSON(infos map[string]runInfo, ids, refused, largest []string, total, quota int64) error {
 	type jsonRun struct {
 		RunID     string   `json:"runId"`
 		Status    string   `json:"status"`
@@ -330,7 +330,7 @@ func (a *App) sdlcRunsJSON(infos map[string]sdlcRunInfo, ids, refused, largest [
 	for _, id := range ids {
 		info := infos[id]
 		out.Runs = append(out.Runs, jsonRun{
-			RunID: info.Run.RunID, Status: sdlcStatusText(info.Run), Workflow: info.Run.Workflow,
+			RunID: info.Run.RunID, Status: statusText(info.Run), Workflow: info.Run.Workflow,
 			WorkDir: info.Run.WorkDir, CreatedAt: info.Run.CreatedAt, UpdatedAt: info.Run.UpdatedAt,
 			Bytes: info.Bytes, Children: info.Children, Artifacts: info.Artifacts,
 			HasLogs: len(info.Logs) > 0, Path: info.Path,
@@ -339,11 +339,11 @@ func (a *App) sdlcRunsJSON(infos map[string]sdlcRunInfo, ids, refused, largest [
 	return a.PrintJSON(out)
 }
 
-// sdlcShowCmd is a read-only, single-run detail view: status, size,
+// showCmd is a read-only, single-run detail view: status, size,
 // artifacts, and saved log availability, with the run's task text redacted
 // by default (--raw shows it unredacted, the same opt-in shape sdlc logs
 // uses for saved output).
-func (a *App) sdlcShowCmd() *cobra.Command {
+func (a *App) showCmd() *cobra.Command {
 	var format string
 	var raw bool
 	c := &cobra.Command{
@@ -368,7 +368,7 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 			if err != nil {
 				return app.Failf("read saved runs: %v", err)
 			}
-			info := sdlcRunInfo{Run: r, Path: dir, Artifacts: sdlcArtifactNames(dir), Logs: sdlcInvocationLogs(dir)}
+			info := runInfo{Run: r, Path: dir, Artifacts: artifactNames(dir), Logs: invocationLogs(dir)}
 			info.Bytes, _ = dirSize(dir)
 			for _, child := range runs {
 				if child.ParentRunID == runID {
@@ -378,15 +378,15 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 			sort.Strings(info.Children)
 			task := r.Task
 			if !raw && task != "" {
-				task = a.sdlcRedactedDisplay(task)
+				task = a.redactedDisplay(task)
 			}
 
 			if format == "json" {
-				return a.sdlcShowJSON(info, task, raw)
+				return a.showJSON(info, task, raw)
 			}
 
 			a.Heading("RUN " + r.RunID)
-			a.Outf("  Status:   %s\n", sdlcStatusText(r))
+			a.Outf("  Status:   %s\n", statusText(r))
 			if r.Workflow != "" {
 				a.Outf("  Workflow: %s\n", r.Workflow)
 			}
@@ -407,10 +407,10 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 				a.Outf("  Task:     %s\n", ttyClean(task))
 			}
 			a.Outf("\n")
-			a.sdlcShowTimeline(func() map[string]sdlcRunInfo {
-				infos := make(map[string]sdlcRunInfo, len(runs))
+			a.showTimeline(func() map[string]runInfo {
+				infos := make(map[string]runInfo, len(runs))
 				for id, run := range runs {
-					infos[id] = sdlcRunInfo{Run: run}
+					infos[id] = runInfo{Run: run}
 				}
 				for _, run := range runs {
 					if parent, ok := infos[run.ParentRunID]; ok {
@@ -440,14 +440,14 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 			} else {
 				rows := make([][]string, 0, len(info.Logs))
 				for _, l := range info.Logs {
-					rows = append(rows, []string{l.Invocation, l.Agent, l.Runtime, sdlcLogAvailabilityText(l)})
+					rows = append(rows, []string{l.Invocation, l.Agent, l.Runtime, logAvailabilityText(l)})
 				}
 				a.Table([]string{"INVOCATION", "AGENT", "RUNTIME", "AVAILABLE"}, rows)
 			}
 			if !raw {
 				a.Outf("\nTask text is redacted; use --raw to show it unredacted. Pattern redaction is best-effort and does not guarantee a secret-free log.\n")
 			}
-			a.Outf("\nNext: %s\n", summaryText(a, a.sdlcRecoveryNext(r, runID)))
+			a.Outf("\nNext: %s\n", summaryText(a, a.recoveryNext(r, runID)))
 			a.Outf("Logs: jevkit sdlc logs %s\n", runID)
 			a.Outf("Decisions: jevkit sdlc logs %s --stream decisions\n", runID)
 			a.Outf("Live view: jevkit sdlc watch %s\n", runID)
@@ -459,10 +459,10 @@ func (a *App) sdlcShowCmd() *cobra.Command {
 	return c
 }
 
-// sdlcLogAvailabilityText renders one invocation's saved-stream availability.
+// logAvailabilityText renders one invocation's saved-stream availability.
 // A pruned invocation says so explicitly ("pruned") rather than "none", so it
 // is never mistaken for output that was never captured.
-func sdlcLogAvailabilityText(l sdlcInvocationLogInfo) string {
+func logAvailabilityText(l invocationLogInfo) string {
 	if l.Pruned {
 		return "pruned"
 	}
@@ -483,7 +483,7 @@ func sdlcLogAvailabilityText(l sdlcInvocationLogInfo) string {
 	return availText
 }
 
-func (a *App) sdlcShowJSON(info sdlcRunInfo, task string, raw bool) error {
+func (a *App) showJSON(info runInfo, task string, raw bool) error {
 	type jsonLog struct {
 		Invocation            string `json:"invocation"`
 		Agent                 string `json:"agent"`
@@ -512,7 +512,7 @@ func (a *App) sdlcShowJSON(info sdlcRunInfo, task string, raw bool) error {
 		Budget    *ledger.Budget `json:"budget,omitempty"`
 		Next      string         `json:"next,omitempty"`
 	}{
-		RunID: info.Run.RunID, Status: sdlcStatusText(info.Run), Workflow: info.Run.Workflow,
+		RunID: info.Run.RunID, Status: statusText(info.Run), Workflow: info.Run.Workflow,
 		WorkDir: info.Run.WorkDir, ParentID: info.Run.ParentRunID, CreatedAt: info.Run.CreatedAt,
 		UpdatedAt: info.Run.UpdatedAt, Bytes: info.Bytes, Path: info.Path, Children: info.Children,
 		Artifacts: info.Artifacts, Task: task, TaskRaw: raw,
@@ -521,7 +521,7 @@ func (a *App) sdlcShowJSON(info sdlcRunInfo, task string, raw bool) error {
 		if b, err := a.budgetView(info.Run, a.policyOrDefault()); err == nil {
 			out.Budget = &b
 		}
-		out.Next = a.sdlcRecoveryNext(info.Run, info.Run.RunID)
+		out.Next = a.recoveryNext(info.Run, info.Run.RunID)
 	}
 	for _, l := range info.Logs {
 		out.Logs = append(out.Logs, jsonLog(l))

@@ -28,7 +28,7 @@ func TestProgressRendererKeepsRoutingReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &out}
+	a.progress = &progress{root: r.RunID, out: &out}
 	a.progressFlush()
 	a.progressFlush()
 	got := out.String()
@@ -60,7 +60,7 @@ func TestProgressRendererShowsPendingNoKeyRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &out}
+	a.progress = &progress{root: r.RunID, out: &out}
 	a.progressFlush()
 	got := out.String()
 	if !strings.Contains(got, "pending research: specialist decision unavailable: no-key") ||
@@ -83,7 +83,7 @@ func TestProgressRendererExplainsAdvisoryDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &out}
+	a.progress = &progress{root: r.RunID, out: &out}
 	a.progressFlush()
 	a.progressFlush()
 	got := out.String()

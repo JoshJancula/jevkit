@@ -151,8 +151,8 @@ func (a *App) pauseFanout(store *ledger.Store, runID, reason string) error {
 	})
 }
 
-// sdlcDriveFanout runs the durable supervisor scheduler for an approved graph.
-func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) (handled bool, err error) {
+// driveFanout runs the durable supervisor scheduler for an approved graph.
+func (a *App) driveFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) (handled bool, err error) {
 	graph, digest, ok, err := a.approvedFanoutGraph(run, store)
 	if err != nil || !ok {
 		return false, err
@@ -160,7 +160,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 	if err := a.checkDriveQuota(ctx, runID); err != nil {
 		return true, err
 	}
-	policy, _, err := a.sdlcEnrollment()
+	policy, _, err := a.enrollment()
 	if err != nil {
 		return true, app.Failf("%v", err)
 	}
@@ -184,7 +184,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 	}
 	if run.Fanout.IntegrationPending || (run.Fanout.AllTerminal() && run.Fanout.HasFailures() && (run.Integration == nil || run.Integration.Status == "")) {
 		a.Outf("run %s: fan-out complete; running supervisor integration\n", runID)
-		return true, a.sdlcIntegrateFanout(ctx, runID, store, run)
+		return true, a.integrateFanout(ctx, runID, store, run)
 	}
 	if run.Fanout.AllTerminal() && run.Fanout.HasFailures() {
 		if run.Integration != nil && (run.Integration.Status == adaptive.IntegrationStatusRepair || run.Integration.Status == adaptive.IntegrationStatusPaused) {
@@ -374,7 +374,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 	}
 	if run.Fanout != nil && (run.Fanout.IntegrationPending || (run.Fanout.AllTerminal() && run.Fanout.HasFailures() && (run.Integration == nil || run.Integration.Status == ""))) {
 		a.Outf("run %s: fan-out complete; running supervisor integration\n", runID)
-		return true, a.sdlcIntegrateFanout(ctx, runID, store, run)
+		return true, a.integrateFanout(ctx, runID, store, run)
 	}
 	if run.Fanout != nil && run.Fanout.AllTerminal() && run.Fanout.HasFailures() {
 		if run.Integration != nil && (run.Integration.Status == adaptive.IntegrationStatusRepair || run.Integration.Status == adaptive.IntegrationStatusPaused) {
@@ -403,7 +403,7 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 		Agent: agent, Assignment: assignment, Task: "", WorkDir: workspace, Workspace: workspace,
 		AllowRead: nil, Yolo: a.Yolo || app.Truthy(a.Getenv("JEVKIT_YOLO")), SecurityPolicy: a.SecurityPolicy,
 		SDLCRunID: runID,
-		LogDir:    store.Dir + "/logs", LogTailBytes: a.sdlcLogTailBytes(),
+		LogDir:    store.Dir + "/logs", LogTailBytes: a.logTailBytes(),
 	}
 	run, err := store.ReadRun()
 	if err != nil {
@@ -429,7 +429,7 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 		req.SessionID, req.CaptureSession = sessionID, true
 		req.Compact = strategy == "compact" && agent.Runtime == "claude"
 	}
-	a.sdlcPromptCacheDecision(ctx, store, run, &req)
+	a.promptCacheDecision(ctx, store, run, &req)
 	executor := a.SdlcExecutor
 	if executor == nil {
 		executor = worker.CLIExecutor{}
@@ -471,7 +471,7 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 		return ctx.Err()
 	case res := <-done:
 		if rec, ok := review.PendingRun(a.StateHome(), runID); ok {
-			return a.sdlcPauseInjectionReview(runID, rec.ID)
+			return a.pauseInjectionReview(runID, rec.ID)
 		}
 		if res.err != nil {
 			if res.reply.SessionID != "" || res.reply.InputTokens != nil || res.reply.OutputTokens != nil || res.reply.ToolCalls != nil || res.reply.CostReported {

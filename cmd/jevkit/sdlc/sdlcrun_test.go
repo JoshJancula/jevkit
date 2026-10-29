@@ -166,7 +166,7 @@ func TestTUIWorkerSilencesOnlyItsOwnOutput(t *testing.T) {
 	a := newApp(t)
 	var tui bytes.Buffer
 	a.Stdout = &tui
-	worker := a.sdlcDashboardWorker()
+	worker := a.dashboardWorker()
 	if worker.App == a.App {
 		t.Fatal("worker shares the TUI's App")
 	}
