@@ -29,8 +29,7 @@ later phase. Stop after each reviewable checkpoint.
    package, or file, follow `code-reuse`:
    - Walk the reuse ladder.
    - Search by behaviour and by the primitives you would call.
-   - Check `code-reuse/reuse-map.md` (`fsutil`, `textutil`, `jsonl`,
-     `yamlutil`, `filelock`, `redact`, `testkit`, ...).
+   - Check `code-reuse/reuse-map.md` for the packages available on this branch.
    Record what you searched and what you reused.
 3. **Implement.**
    - Make the smallest change that fully solves the task.

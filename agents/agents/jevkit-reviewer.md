@@ -43,7 +43,7 @@ Priorities, in order:
    - Speculative interfaces or options.
    - Wrappers.
    - Dead code left behind.
-   - Code that bypasses `fsutil`, `textutil`, or `jsonl`.
+   - Code that bypasses an existing helper with the same behavior.
 4. **Go standards and tests** (`go-standards` checklist).
 5. **Contracts.**
    - CLI flags, exit codes, hook and MCP shapes are stable.
