@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X main.version=$(VERSION)
 INSTALL_DIR ?= $(HOME)/.local/bin
 
-.PHONY: build clean test lint install snapshot plugins
+.PHONY: build clean test lint install snapshot plugins sync-agent-assets sync-agent-assets-check
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/jevkit ./cmd/jevkit
@@ -26,3 +26,10 @@ snapshot:
 
 plugins:
 	go run ./internal/plugins/cmd/gen
+
+# Canonical agents/skills live under agents/; runtime copies are gitignored.
+sync-agent-assets:
+	bash scripts/sync-agent-assets.sh
+
+sync-agent-assets-check:
+	bash scripts/sync-agent-assets.sh --check
