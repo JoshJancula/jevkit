@@ -14,6 +14,10 @@ node_modules/
 # Machine-local agent hooks, MCP config, and their installation backups.
 .claude/
 .codex/
+# Generated runtime copies of agents/ (make sync-agent-assets).
+.cursor/
+.opencode/
+.agents/
 /.mcp.json
 *.jevkit-original
 __pycache__/
