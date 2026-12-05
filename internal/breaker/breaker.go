@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/JoshJancula/jevkit/internal/filelock"
 )
 
@@ -146,13 +148,5 @@ func (b *Breaker) update(fn func(*State)) {
 	if err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(b.dir, fileName+".tmp.*")
-	if err != nil {
-		return
-	}
-	_, werr := tmp.Write(append(data, '\n'))
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Rename(tmp.Name(), b.Path()) != nil {
-		_ = os.Remove(tmp.Name())
-	}
+	_ = fsutil.WriteFile(b.Path(), append(data, '\n'), 0o600)
 }

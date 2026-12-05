@@ -3,13 +3,15 @@ package sdlc
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -47,7 +49,7 @@ func (a *App) saveReviewRecovery(store *ledger.Store, assignment adaptive.Assign
 		if len(reply.WorkspaceDrift) == 0 {
 			detail = "historical drift: changed paths unavailable; editor unknown"
 		}
-		_ = a.recordDecision(store, ledger.Decision{RunID: run.RunID, Kind: "review-workspace-drift",
+		_ = a.recordDecision(store, ledger.Decision{RunID: run.RunID, Kind: adaptive.OutcomeReviewWorkspaceDrift,
 			Stage: adaptive.Assessing, Invocation: assignment.InvocationID, Runtime: assignment.Runtime,
 			Trigger: reply.Outcome, Choice: "recorded", Detail: detail,
 			Next: "use saved assessment or reassess changed workspace"})
@@ -56,7 +58,7 @@ func (a *App) saveReviewRecovery(store *ledger.Store, assignment adaptive.Assign
 }
 
 func (a *App) finishReviewRecovery(runID string, assignment adaptive.Assignment, reply worker.Reply) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	if reply.Outcome == "approved" && len(reply.WorkspaceDrift) > 0 {
 		cause := "workspace changed during assessment; assess the changed workspace again"
 		return store.WithRunLock(func() error {
@@ -65,7 +67,7 @@ func (a *App) finishReviewRecovery(runID string, assignment adaptive.Assignment,
 				return err
 			}
 			run.Adaptive.PendingReason = cause
-			run.Adaptive.Pause("review-workspace-drift")
+			run.Adaptive.Pause(adaptive.OutcomeReviewWorkspaceDrift)
 			run.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
 			if err := store.WriteRun(run); err != nil {
 				return err
@@ -83,7 +85,7 @@ func (a *App) finishReviewRecovery(runID string, assignment adaptive.Assignment,
 	if reply.Content != "" {
 		artifact = "responses/" + assignment.InvocationID + ".txt"
 	}
-	if err := a.sdlcRecordResult(runID, result, artifact, []byte(reply.Content)); err != nil {
+	if err := a.recordResult(runID, result, artifact, []byte(reply.Content)); err != nil {
 		return err
 	}
 	return store.WithRunLock(func() error {
@@ -103,7 +105,7 @@ func (a *App) finishReviewRecovery(runID string, assignment adaptive.Assignment,
 // legacy path is restricted to the historical drift failure with a saved final
 // stream, a matching invocation and a verified patch digest.
 func (a *App) recoverReview(ctx context.Context, runID string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	run, err := store.ReadRun()
 	if err != nil {
 		return err
@@ -185,7 +187,7 @@ func verifyReviewRecovery(store *ledger.Store, run ledger.Run, recovery *ledger.
 	if err != nil {
 		return fmt.Errorf("read patch.diff: %w", err)
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(patch)) != recovery.Revision || run.Adaptive.DiffRevision != recovery.Revision {
+	if textutil.SHA256Hex(patch) != recovery.Revision || run.Adaptive.DiffRevision != recovery.Revision {
 		return fmt.Errorf("patch.diff digest no longer matches the reviewer assignment")
 	}
 	if recovery.Invocation == "" || recovery.Agent == "" || recovery.Binding == "" ||
@@ -207,7 +209,7 @@ func (a *App) pauseReviewRecovery(store *ledger.Store, run ledger.Run, cause err
 			return err
 		}
 		fresh.Adaptive.PendingReason = cause.Error()
-		fresh.Adaptive.Pause("review-recovery-invalid")
+		fresh.Adaptive.Pause(adaptive.OutcomeReviewRecoveryInvalid)
 		return store.WriteRun(fresh)
 	})
 }
@@ -221,14 +223,14 @@ func (a *App) recoverLegacyReview(ctx context.Context, store *ledger.Store, run 
 		return err
 	}
 	var invocation, agentID, runtime string
-	for i := len(decisions) - 1; i >= 0; i-- {
-		d := decisions[i]
-		if d.Kind == "invocation-outcome" && d.Stage == adaptive.Assessing && d.Choice == "failed" &&
+	for _, d := range slices.Backward(decisions) {
+
+		if d.Kind == ledger.KindInvocationOutcome && d.Stage == adaptive.Assessing && d.Choice == "failed" &&
 			strings.Contains(d.Detail, "non-implementer changed the workspace") {
 			invocation, agentID, runtime = d.Invocation, d.Trigger, d.Runtime
 			break
 		}
-		if d.Kind == "invocation-outcome" && d.Stage == adaptive.Assessing {
+		if d.Kind == ledger.KindInvocationOutcome && d.Stage == adaptive.Assessing {
 			return nil
 		}
 	}
@@ -243,7 +245,7 @@ func (a *App) recoverLegacyReview(ctx context.Context, store *ledger.Store, run 
 	if err != nil || json.Unmarshal(raw, &meta) != nil || meta.Invocation != invocation || meta.Agent != agentID || meta.Runtime != runtime {
 		return app.Failf("saved review invocation metadata does not match; reassess with --retry-failed")
 	}
-	_, roster, err := a.sdlcEnrollment()
+	_, roster, err := a.enrollment()
 	if err != nil {
 		return err
 	}

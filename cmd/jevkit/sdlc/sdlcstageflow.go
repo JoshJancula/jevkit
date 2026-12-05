@@ -15,12 +15,16 @@ func (a *App) advanceBudgetFlow(run *ledger.Run, st *adaptive.State, answer stri
 	flow := run.StageFlow
 	flow.PendingAnswer = answer
 	run.Adaptive = st
-	store := ledger.Open(a.SDLCRunsDir(), run.RunID)
+	store := a.RunStore(run.RunID)
 	if err := store.WriteRun(*run); err != nil {
 		return err
 	}
 	var blocked bool
-	b, err := a.updateBudget(*run, mustPolicy(a), func(b *ledger.Budget) error {
+	pol, perr := a.policy()
+	if perr != nil {
+		return perr
+	}
+	b, err := a.updateBudget(*run, pol, func(b *ledger.Budget) error {
 		id := fmt.Sprintf("%s/transition/%d", run.RunID, flow.Steps+1)
 		if _, admitted := b.Reservations[id]; admitted {
 			return nil
@@ -82,11 +86,11 @@ func stageflowRouteAfterResult(previousStage, newStage, resultOutcome string, st
 	}
 }
 
-// sdlcAdvanceStageFlowAfterVerification moves an authored implement work stage
+// advanceStageFlowAfterVerification moves an authored implement work stage
 // to its `changed` route once supervisor verification has entered assessing
 // (or a finish stage). Older saved workflows keep `changed: assess` routes;
 // no YAML migration is required.
-func (a *App) sdlcAdvanceStageFlowAfterVerification(store *ledger.Store, run *ledger.Run, st *adaptive.State) error {
+func (a *App) advanceStageFlowAfterVerification(store *ledger.Store, run *ledger.Run, st *adaptive.State) error {
 	if run == nil || run.StageFlow == nil || st == nil {
 		return nil
 	}
@@ -109,7 +113,7 @@ func (a *App) sdlcAdvanceStageFlowAfterVerification(store *ledger.Store, run *le
 		return app.Failf("store workflow after verification: %v", err)
 	}
 	_ = a.recordDecision(store, ledger.Decision{
-		RunID: run.RunID, Kind: "stage-transition", Stage: stage.ID,
+		RunID: run.RunID, Kind: ledger.KindStageTransition, Stage: stage.ID,
 		Trigger: "supervisor-verification", Choice: "changed", Outcome: st.Stage,
 		Next: run.StageFlow.Current, Detail: "implementation stage advanced after join/verification",
 	})

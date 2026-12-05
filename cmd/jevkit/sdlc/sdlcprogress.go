@@ -12,7 +12,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
-type sdlcProgress struct {
+type progress struct {
 	root         string
 	out          io.Writer
 	seen         map[string]int
@@ -23,7 +23,7 @@ type sdlcProgress struct {
 // progressFlush renders new ledger events as short, append-only lines. The
 // same layout works in a terminal and a pipe; styled() adds optional color.
 func (a *App) progressFlush() {
-	p := a.sdlcProgress
+	p := a.progress
 	if p == nil {
 		return
 	}
@@ -40,13 +40,13 @@ func (a *App) progressFlush() {
 	if p.last == nil {
 		p.last = map[string]string{}
 	}
-	runs, err := a.sdlcTree(p.root)
+	runs, err := a.tree(p.root)
 	if err != nil || len(runs) == 0 {
 		return
 	}
 	root := runs[0]
 	for _, run := range runs {
-		if decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions(); err == nil {
+		if decisions, err := a.RunStore(run.RunID).ReadDecisions(); err == nil {
 			start := p.decisionSeen[run.RunID]
 			if start > len(decisions) {
 				start = 0
@@ -82,7 +82,7 @@ func (a *App) progressFlush() {
 				_, _ = fmt.Fprintln(p.out)
 			}
 		}
-		events, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadEvents()
+		events, err := a.RunStore(run.RunID).ReadEvents()
 		if err != nil {
 			continue
 		}
@@ -97,7 +97,7 @@ func (a *App) progressFlush() {
 	}
 }
 
-func (a *App) progressEvent(p *sdlcProgress, root, run ledger.Run, event ledger.Event) {
+func (a *App) progressEvent(p *progress, root, run ledger.Run, event ledger.Event) {
 	key := run.RunID + "/"
 	indent := strings.Repeat("  ", run.Depth)
 	stage := event.Stage
@@ -113,7 +113,7 @@ func (a *App) progressEvent(p *sdlcProgress, root, run ledger.Run, event ledger.
 		}
 		_, _ = fmt.Fprintf(p.out, "%s%s: %s  %s\n", indent, run.Workflow, a.Styled(p.out, app.ANSICyan, label), progressElapsed(run.CreatedAt, event.At))
 		if run.RunID == p.root && root.Adaptive != nil {
-			if b, err := a.budgetView(root, mustPolicy(a)); err == nil {
+			if b, err := a.budgetView(root, a.policyOrDefault()); err == nil {
 				_, _ = fmt.Fprintf(p.out, "%s  left: %d assignments | %d revisions | %d children | %s active\n", indent, max(0, b.Limits.Assignments-b.Usage.Assignments), max(0, b.Limits.Revisions-b.Usage.Revisions-b.ReservedRevisions()), max(0, b.Limits.Children-b.Usage.Children), time.Duration((b.Limits.Seconds-b.Usage.Seconds)*float64(time.Second)).Round(time.Second))
 				if adaptive.BudgetPause(root.Adaptive.Outcome) {
 					_, _ = fmt.Fprintln(p.out, a.budgetCommand(root, b))
@@ -170,7 +170,7 @@ func (a *App) progressEvent(p *sdlcProgress, root, run ledger.Run, event ledger.
 }
 
 func (a *App) progressChildName(runID string) string {
-	if child, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun(); err == nil {
+	if child, err := a.RunStore(runID).ReadRun(); err == nil {
 		return child.Workflow
 	}
 	return "child"

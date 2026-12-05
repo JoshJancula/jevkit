@@ -17,20 +17,20 @@ func TestShellWrapperDeniesOutsidePathAndYoloBypasses(t *testing.T) {
 	path := filepath.Join(outside, "output.txt")
 	command := "printf safe > " + filepath.ToSlash(path)
 	a.Stdout, a.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
-	if err := a.runShellWrapper(a.WorkDir, "codex", command); err == nil {
+	if err := a.runShellWrapperSession(a.WorkDir, "codex", command, ""); err == nil {
 		t.Fatal("outside path was allowed")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("denied command executed: %v", err)
 	}
 	a.Yolo = true
-	if err := a.runShellWrapper(a.WorkDir, "codex", command); err != nil {
+	if err := a.runShellWrapperSession(a.WorkDir, "codex", command, ""); err != nil {
 		t.Fatalf("yolo should lift path guard: %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.runShellWrapper(a.WorkDir, "codex", "rm -rf /"); err == nil {
+	if err := a.runShellWrapperSession(a.WorkDir, "codex", "rm -rf /", ""); err == nil {
 		t.Fatal("yolo lifted killswitch")
 	}
 }
@@ -81,7 +81,7 @@ func TestShellWrapperStoresOnlyCompactedOutputAndPreservesExitStatus(t *testing.
 	a.Stdout = &out
 	a.Stderr = &bytes.Buffer{}
 
-	if err := a.runShellWrapper(a.WorkDir, "cursor", "seq 1 5000"); err != nil {
+	if err := a.runShellWrapperSession(a.WorkDir, "cursor", "seq 1 5000", ""); err != nil {
 		t.Fatalf("success wrapper: %v", err)
 	}
 	if !strings.Contains(out.String(), "[jevkit: shell output compacted; original:") {
@@ -89,7 +89,7 @@ func TestShellWrapperStoresOnlyCompactedOutputAndPreservesExitStatus(t *testing.
 	}
 
 	out.Reset()
-	err := a.runShellWrapper(a.WorkDir, "cursor", "printf 'failed\\n'; exit 17")
+	err := a.runShellWrapperSession(a.WorkDir, "cursor", "printf 'failed\\n'; exit 17", "")
 	ee, ok := err.(*app.ExitError)
 	if !ok || ee.Code != 17 {
 		t.Fatalf("exit error = %#v", err)
@@ -106,7 +106,7 @@ func TestShellWrapperFailsOpenWhenRawResultCannotBeStored(t *testing.T) {
 	var out bytes.Buffer
 	a.Stdout, a.Stderr = &out, &bytes.Buffer{}
 
-	if err := a.runShellWrapper(a.WorkDir, "cursor", "seq 1 5000"); err != nil {
+	if err := a.runShellWrapperSession(a.WorkDir, "cursor", "seq 1 5000", ""); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "[jevkit: shell output compacted;") || !strings.Contains(out.String(), "5000") {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -31,6 +33,7 @@ type Decision struct {
 // Evaluate checks deterministic rules before making an optional bounded Jev
 // request. Jev errors have no effect on the deterministic decision.
 func Evaluate(ctx context.Context, cfg *config.Config, req Request, decider *registry.Decider) (Decision, error) {
+	ctx = audit.WithSubjects(ctx, req.Command)
 	if cfg == nil {
 		return Decision{}, fmt.Errorf("security config is nil")
 	}
@@ -74,7 +77,7 @@ func Evaluate(ctx context.Context, cfg *config.Config, req Request, decider *reg
 	if err != nil {
 		return Decision{}, nil
 	}
-	redactor, err := redact.New(redact.Options{})
+	redactor, err := redactorFor(cfg)
 	if err != nil {
 		return Decision{}, nil
 	}
@@ -82,6 +85,7 @@ func Evaluate(ctx context.Context, cfg *config.Config, req Request, decider *reg
 	if err != nil {
 		return Decision{}, nil
 	}
+	audit.Note(ctx, req.Command, redacted.Text, redacted.Hits)
 	scoreCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	resp, err := cfg.Asker.Ask(scoreCtx, jev.Request{QuestionSetID: QuestionSetID, State: redacted.Text, Questions: questions})
@@ -141,4 +145,12 @@ func verdict(cfg *config.Config, reason, runtime string) Decision {
 		return Decision{Reason: reason, Shadow: true}
 	}
 	return Decision{Deny: true, Reason: reason}
+}
+
+// redactorFor is the user's redactor from cfg, or the built-in rules.
+func redactorFor(cfg *config.Config) (*redact.Redactor, error) {
+	if cfg.Redactor != nil {
+		return cfg.Redactor, nil
+	}
+	return redact.New(redact.Options{})
 }

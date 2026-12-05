@@ -3,15 +3,15 @@ package sdlc
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/spf13/cobra"
 
@@ -20,26 +20,24 @@ import (
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/keystore"
 	"github.com/JoshJancula/jevkit/internal/redact"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/route"
 	"github.com/JoshJancula/jevkit/internal/sdlc/seed"
-	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 	"github.com/JoshJancula/jevkit/internal/sdlc/stageflow"
 )
 
-// sdlcWorkflowDir is the project's authored-workflow directory. There is no
+// workflowDir is the project's authored-workflow directory. There is no
 // built-in embedded graph set or user-level workflow directory yet (that is
 // the plan's phase 7); only .jevkit/sdlc/*.yaml under the project is
 // resolved today.
-func (a *App) sdlcWorkflowDir() string { return filepath.Join(a.WorkDir, ".jevkit", "sdlc") }
+func (a *App) workflowDir() string { return filepath.Join(a.WorkDir, ".jevkit", "sdlc") }
 
-// sdlcRouter wires a route.Router the same way mcpServer wires the MCP
+// router wires a route.Router the same way mcpServer wires the MCP
 // server: same keystore, breaker, registry and redaction config, so
 // availability and shadow-mode behave identically across both surfaces.
-func (a *App) sdlcRouter() (*route.Router, error) {
+func (a *App) router() (*route.Router, error) {
 	reg, err := registry.Load()
 	if err != nil {
 		return nil, err
@@ -53,25 +51,11 @@ func (a *App) sdlcRouter() (*route.Router, error) {
 	if br == nil {
 		br = breaker.New(a.StateHome())
 	}
-	var client route.Asker
 	keyFn := func() (string, error) { k, _, err := store.Resolve(context.Background()); return k, err }
-	if a.NewJev != nil {
-		client = a.RecordJev(a.NewJev(cfg, keyFn), cfg)
-	} else {
-		c := jev.New(cfg, keyFn)
-		c.Breaker = br
-		client = a.RecordJev(c, cfg)
-	}
-	client = app.UsageOrigin(client, "sdlc", "")
+	client := app.UsageOrigin(a.GuardedJevClient(cfg, keyFn, br), "sdlc", "")
 	loadRedactor := func() (*redact.Redactor, error) {
-		rc, err := config.Load(a.LoadOptions())
-		if err != nil {
-			return nil, err
-		}
-		if k, err := keyFn(); err == nil {
-			rc.Options.Key = k
-		}
-		return rc.Redactor()
+		_, r, err := a.Redaction(keyFn)
+		return r, err
 	}
 	return route.New(route.Config{
 		Decider: &registry.Decider{Registry: reg, StateDir: a.StateHome(), Getenv: a.Getenv},
@@ -96,109 +80,6 @@ func (a *App) sdlcRouter() (*route.Router, error) {
 	})
 }
 
-// availableWorkflow is one workflow sdlc start can select among. Path is
-// empty for a built-in that has not been written out with `sdlc create`.
-type availableWorkflow struct {
-	Name    string
-	Path    string
-	Builtin bool
-	W       *spec.Workflow
-}
-
-// sdlcAvailableWorkflows lists every workflow sdlc start can select among:
-// workflow YAML files under the project's SDLC directory, plus every embedded
-// built-in the project hasn't already defined under the same name (a
-// project's own file always wins — a built-in is usable as-is, but a project
-// that wants to diverge from it just names its file the same as the
-// built-in, no `sdlc create` required first). A project file that fails to
-// load is a hard error naming it: unlike native agent discovery, an authored
-// workflow the project checked in is expected to be valid, not best-effort.
-func (a *App) sdlcAvailableWorkflows() ([]availableWorkflow, error) {
-	dir := a.sdlcWorkflowDir()
-	entries, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && isProjectWorkflowFile(e.Name()) {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-
-	out := make([]availableWorkflow, 0, len(names)+len(spec.BuiltinNames()))
-	seen := map[string]bool{}
-	for _, name := range names {
-		path := filepath.Join(dir, name)
-		w, err := a.loadWorkflowFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		out = append(out, availableWorkflow{Name: w.Name, Path: path, W: w})
-		seen[w.Name] = true
-	}
-	for _, name := range spec.BuiltinNames() {
-		if seen[name] {
-			continue
-		}
-		w, _, err := spec.Builtin(name)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, availableWorkflow{Name: name, Builtin: true, W: w})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
-}
-
-// The SDLC directory also holds configuration YAML. Those files are never
-// selectable workflows, even though they share the same extension.
-func isProjectWorkflowFile(name string) bool {
-	ext := filepath.Ext(name)
-	if ext != ".yaml" && ext != ".yml" {
-		return false
-	}
-	switch strings.TrimSuffix(name, ext) {
-	case "agents", "policy", "roster":
-		return false
-	}
-	return true
-}
-
-// resolveWorkflowByName resolves a positional workflow argument, in order: a
-// literal existing file path, <name> under the project's workflow
-// directory, then an embedded built-in named name.
-func (a *App) resolveWorkflowByName(name string) (availableWorkflow, error) {
-	if st, err := os.Stat(name); err == nil && !st.IsDir() {
-		w, err := a.loadWorkflowFile(name)
-		if err != nil {
-			return availableWorkflow{}, err
-		}
-		return availableWorkflow{Name: w.Name, Path: name, W: w}, nil
-	}
-	if name != "agents" && name != "policy" && name != "roster" {
-		for _, ext := range []string{".yaml", ".yml"} {
-			path := filepath.Join(a.sdlcWorkflowDir(), name+ext)
-			if st, err := os.Stat(path); err == nil && !st.IsDir() {
-				w, err := a.loadWorkflowFile(path)
-				if err != nil {
-					return availableWorkflow{}, fmt.Errorf("%s: %w", path, err)
-				}
-				return availableWorkflow{Name: w.Name, Path: path, W: w}, nil
-			}
-		}
-	}
-	if w, ok, err := spec.Builtin(name); ok {
-		if err != nil {
-			return availableWorkflow{}, err
-		}
-		return availableWorkflow{Name: name, Builtin: true, W: w}, nil
-	}
-	return availableWorkflow{}, fmt.Errorf("workflow %q: not a file, not found at %s, and not a built-in (%s)",
-		name, filepath.Join(a.sdlcWorkflowDir(), name+".yaml"), strings.Join(spec.BuiltinNames(), ", "))
-}
-
 func (a *App) newRunID(now time.Time) string {
 	if a.NewRunID != nil {
 		return a.NewRunID()
@@ -208,7 +89,7 @@ func (a *App) newRunID(now time.Time) string {
 	return fmt.Sprintf("run-%s-%s", now.UTC().Format("20060102T150405Z"), hex.EncodeToString(b[:]))
 }
 
-func (a *App) sdlcStartCmd() *cobra.Command {
+func (a *App) startCmd() *cobra.Command {
 	var task, taskFile, format, profile, sessionStrategy string
 	var files []string
 	var selectOnly, delegate, auto bool
@@ -237,24 +118,24 @@ enrolled agents. Host integrations use next and report to execute agents.`,
   jevkit sdlc start --task "bump deps" --select-only`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a.sdlcAutoChoice = auto
-			defer func() { a.sdlcAutoChoice = false }()
+			a.autoChoice = auto
+			defer func() { a.autoChoice = false }()
 			if sessionStrategy != "" {
 				if err := validateSessionStrategy(sessionStrategy); err != nil {
 					return err
 				}
-				a.sdlcSessionChoice = sessionStrategy
-				defer func() { a.sdlcSessionChoice = "" }()
+				a.sessionChoice = sessionStrategy
+				defer func() { a.sessionChoice = "" }()
 			}
 			if cmd.Flags().Changed("delegate-builtins") {
-				a.sdlcDelegateChoice = &delegate
-				defer func() { a.sdlcDelegateChoice = nil }()
+				a.delegateChoice = &delegate
+				defer func() { a.delegateChoice = nil }()
 			}
 			var name string
 			if len(args) == 1 {
 				name = args[0]
 			}
-			return a.sdlcStart(cmd.Context(), name, task, taskFile, files, selectOnly, format, profile)
+			return a.start(cmd.Context(), name, task, taskFile, files, selectOnly, format, profile)
 		},
 	}
 	c.Flags().StringVar(&task, "task", "", "the task statement, inline")
@@ -269,21 +150,21 @@ enrolled agents. Host integrations use next and report to execute agents.`,
 	return c
 }
 
-func (a *App) sdlcStart(ctx context.Context, workflowName, task, taskFile string, fileArgs []string, selectOnly bool, format, profile string) error {
+func (a *App) start(ctx context.Context, workflowName, task, taskFile string, fileArgs []string, selectOnly bool, format, profile string) error {
 	var restore func()
 	var err error
-	workflowName, taskFile, fileArgs, restore, err = a.sdlcProjectInputs(workflowName, taskFile, fileArgs)
+	workflowName, taskFile, fileArgs, restore, err = a.projectInputs(workflowName, taskFile, fileArgs)
 	if err != nil {
 		return app.Failf("%v", err)
 	}
 	defer restore()
-	return a.sdlcStartWithRunID(ctx, workflowName, task, taskFile, fileArgs, selectOnly, format, profile, nil, false)
+	return a.startWithRunID(ctx, workflowName, task, taskFile, fileArgs, selectOnly, format, profile, nil, false)
 }
 
-// sdlcStartWithRunID is shared by start and run.
-func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFile string, fileArgs []string, selectOnly bool, format, profile string, created *string, drive bool) error {
-	if format != "text" && format != "json" {
-		return app.Usagef("--format must be text or json")
+// startWithRunID is shared by start and run.
+func (a *App) startWithRunID(ctx context.Context, workflowName, task, taskFile string, fileArgs []string, selectOnly bool, format, profile string, created *string, drive bool) error {
+	if err := app.ValidateFormat(format); err != nil {
+		return err
 	}
 	if (task == "") == (taskFile == "") {
 		return app.Usagef("exactly one of --task or --task-file is required")
@@ -307,29 +188,29 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 		}
 		parsedFiles = append(parsedFiles, fa)
 	}
-	previousAllowRead := a.sdlcAllowRead
-	a.sdlcAllowRead = nil
+	previousAllowRead := a.allowRead
+	a.allowRead = nil
 	if taskFile != "" && taskFile != "-" {
 		if absolute, err := filepath.Abs(taskFile); err == nil {
-			a.sdlcAllowRead = append(a.sdlcAllowRead, absolute)
+			a.allowRead = append(a.allowRead, absolute)
 		}
 	}
 	for _, file := range parsedFiles {
 		if absolute, err := filepath.Abs(file.Path); err == nil {
-			a.sdlcAllowRead = append(a.sdlcAllowRead, absolute)
+			a.allowRead = append(a.allowRead, absolute)
 		}
 	}
-	defer func() { a.sdlcAllowRead = previousAllowRead }()
+	defer func() { a.allowRead = previousAllowRead }()
 	if !selectOnly {
 		if drive && workflowName == "" {
-			if _, err := a.sdlcAvailableWorkflows(); err != nil {
+			if _, err := a.availableWorkflows(); err != nil {
 				return app.Failf("%v", err)
 			}
 		}
 		if profile == "" {
 			profile = "lean"
 		}
-		pf, err := a.sdlcPreflight(profile, a.cliReach())
+		pf, err := a.preflight(profile, a.cliReach())
 		if err != nil {
 			return app.Failf("sdlc setup: %v", err)
 		}
@@ -340,9 +221,9 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 		if err != nil {
 			return app.Failf("SDLC integrations: %v", err)
 		}
-		previousChoice := a.sdlcRuntimeChoice
-		a.sdlcRuntimeChoice = choice
-		defer func() { a.sdlcRuntimeChoice = previousChoice }()
+		previousChoice := a.runtimeChoice
+		a.runtimeChoice = choice
+		defer func() { a.runtimeChoice = previousChoice }()
 		if drive && workflowName == "" {
 			wf, selection, err := a.resolveWorkflow(ctx, "", task)
 			if err != nil {
@@ -358,7 +239,7 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 				return startErr
 			}
 			if created != nil && *created != "" {
-				store := ledger.Open(a.SDLCRunsDir(), *created)
+				store := a.RunStore(*created)
 				run, err := store.ReadRun()
 				if err != nil {
 					return err
@@ -367,7 +248,7 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 				if err := store.WriteRun(run); err != nil {
 					return err
 				}
-				d := ledger.Decision{RunID: run.RunID, Kind: "workflow-selection", Stage: run.Adaptive.Stage, Trigger: "task supplied without workflow", Choice: wf.Name, Next: "start workflow"}
+				d := ledger.Decision{RunID: run.RunID, Kind: ledger.KindWorkflowSelection, Stage: run.Adaptive.Stage, Trigger: "task supplied without workflow", Choice: wf.Name, Next: "start workflow"}
 				if selection != nil {
 					d.Confidence = &selection.Decision.Confidence
 					d.Outcome = selection.Decision.Decision
@@ -378,7 +259,7 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 				} else {
 					d.Outcome = "only eligible workflow"
 				}
-				if all, err := a.sdlcAvailableWorkflows(); err == nil {
+				if all, err := a.availableWorkflows(); err == nil {
 					d.Rubrics = map[string]string{}
 					for _, item := range all {
 						d.Candidates = append(d.Candidates, ledger.Candidate{ID: item.Name})
@@ -421,7 +302,7 @@ func (a *App) sdlcStartWithRunID(ctx context.Context, workflowName, task, taskFi
 	if selectOnly {
 		return a.printSelection(wf, dec, format)
 	}
-	pf, err := a.sdlcPreflight(profile, a.cliReach())
+	pf, err := a.preflight(profile, a.cliReach())
 	if err != nil {
 		return app.Failf("sdlc setup: %v", err)
 	}
@@ -444,7 +325,7 @@ func (a *App) startStageFlow(wf availableWorkflow, task string, files []seed.Fil
 	if len(files) > 0 {
 		return app.Usagef("custom stage workflows do not accept --file; describe the task with --task or --task-file")
 	}
-	p, _, err := a.sdlcEnrollment()
+	p, _, err := a.enrollment()
 	if err != nil {
 		return app.Failf("%v", err)
 	}
@@ -464,33 +345,19 @@ func (a *App) startStageFlow(wf availableWorkflow, task string, files []seed.Fil
 	now := a.Clock()
 	runID := a.newRunID(now)
 	ts := now.UTC().Format(time.RFC3339)
-	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, AllowRead: append([]string(nil), a.sdlcAllowRead...), Workflow: wf.Name, GraphSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), Task: task, CreatedAt: ts, UpdatedAt: ts, Adaptive: &st, StageFlow: &flow, TreeUsage: &ledger.TreeUsage{}, SessionStrategy: a.sdlcSessionChoice, RuntimeIntegration: a.sdlcRuntimeChoice, RequirePlanApproval: !a.sdlcAutoChoice}
+	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, AllowRead: append([]string(nil), a.allowRead...), Workflow: wf.Name, GraphSHA256: textutil.SHA256Hex(raw), Task: task, CreatedAt: ts, UpdatedAt: ts, Adaptive: &st, StageFlow: &flow, TreeUsage: &ledger.TreeUsage{}, SessionStrategy: a.sessionChoice, RuntimeIntegration: a.runtimeChoice, RequirePlanApproval: !a.autoChoice}
 	snapshotBudget(&run, p)
-	run.DelegateBuiltins, err = a.sdlcDelegationAllowed(p)
+	run.DelegateBuiltins, err = a.delegationAllowed(p)
 	if err != nil {
 		return err
 	}
-	if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
+	if err := a.RunStore(runID).WriteRun(run); err != nil {
 		return app.Failf("create run: %v", err)
 	}
 	if created != nil {
 		*created = runID
 	}
-	if format == "json" {
-		data, _ := json.MarshalIndent(run, "", "  ")
-		a.Outf("%s\n", data)
-	} else {
-		verb := "created"
-		if drive {
-			verb = "started"
-		}
-		a.Outf("run %s %s (workflow %s, policy %s; first stage %s)\n", runID, verb, wf.Name, profile, flow.Current)
-		a.Outf("  Limits: %s; %d stage transitions\n", sdlcLimitSummary(p), flow.Workflow.MaxSteps)
-		if !drive {
-			a.Outf("  Continue: jevkit sdlc resume %s\n", runID)
-		}
-	}
-	return nil
+	return a.reportCreatedRun(run, format, drive, "workflow", wf.Name, profile, flow.Current, limitSummary(p)+fmt.Sprintf("; %d stage transitions", flow.Workflow.MaxSteps))
 }
 
 func (a *App) selectAdaptiveKind(ctx context.Context, task string) (string, error) {
@@ -498,7 +365,7 @@ func (a *App) selectAdaptiveKind(ctx context.Context, task string) (string, erro
 	for _, name := range adaptive.TaskKinds {
 		criteria[name] = adaptive.TaskKindDescription(name)
 	}
-	r, err := a.sdlcRouter()
+	r, err := a.router()
 	if err != nil {
 		return "", app.Failf("%v", err)
 	}
@@ -525,13 +392,13 @@ func (a *App) useAdaptiveStart(name string) bool {
 			if !isProjectWorkflowFile(name + ext) {
 				continue
 			}
-			if _, err := os.Stat(filepath.Join(a.sdlcWorkflowDir(), name+ext)); err == nil {
+			if _, err := os.Stat(filepath.Join(a.workflowDir(), name+ext)); err == nil {
 				return false
 			}
 		}
 		return true
 	}
-	entries, err := os.ReadDir(a.sdlcWorkflowDir())
+	entries, err := os.ReadDir(a.workflowDir())
 	if err != nil {
 		return true
 	}
@@ -552,7 +419,7 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 	default:
 		return app.Usagef("adaptive task kind must be feature, bugfix, review or release")
 	}
-	p, _, err := a.sdlcEnrollment()
+	p, _, err := a.enrollment()
 	if err != nil {
 		return app.Failf("%v", err)
 	}
@@ -577,8 +444,8 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 		}
 		data, err := os.ReadFile(f.Path)
 		if err != nil {
-			if strings.HasPrefix(f.Path, filepath.Base(a.WorkDir)+string(filepath.Separator)) {
-				local := strings.TrimPrefix(f.Path, filepath.Base(a.WorkDir)+string(filepath.Separator))
+			if after, ok := strings.CutPrefix(f.Path, filepath.Base(a.WorkDir)+string(filepath.Separator)); ok {
+				local := after
 				if _, localErr := os.Stat(local); localErr == nil {
 					return app.Failf("seed %s: %v; from %s use --file %s", f.Path, err, a.WorkDir, local)
 				}
@@ -587,17 +454,17 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 		}
 		contents[artifact] = data
 		if artifact == "spec.md" || artifact == "plan.md" {
-			st.PlanRevision = fmt.Sprintf("%x", sha256.Sum256(data))
+			st.PlanRevision = textutil.SHA256Hex(data)
 			st.Stage = adaptive.Implementing
 		}
 		if artifact == adaptive.ArtifactChecks {
-			st.ChecksRevision = adaptive.DigestHex(data)
+			st.ChecksRevision = textutil.SHA256Hex(data)
 		}
 		if artifact == adaptive.ArtifactSubtasks {
-			st.SubtasksRevision = adaptive.DigestHex(data)
+			st.SubtasksRevision = textutil.SHA256Hex(data)
 		}
 		if artifact == "patch.diff" {
-			st.DiffRevision = fmt.Sprintf("%x", sha256.Sum256(data))
+			st.DiffRevision = textutil.SHA256Hex(data)
 			st.Stage = adaptive.Verifying
 		}
 	}
@@ -605,21 +472,21 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 		if _, ok := contents[adaptive.ArtifactChecks]; !ok {
 			raw := emptyChecksBytes()
 			contents[adaptive.ArtifactChecks] = raw
-			st.ChecksRevision = adaptive.DigestHex(raw)
+			st.ChecksRevision = textutil.SHA256Hex(raw)
 		}
 		if _, ok := contents[adaptive.ArtifactSubtasks]; !ok {
 			raw := emptySubtasksBytes()
 			contents[adaptive.ArtifactSubtasks] = raw
-			st.SubtasksRevision = adaptive.DigestHex(raw)
+			st.SubtasksRevision = textutil.SHA256Hex(raw)
 		}
 	}
 	now := a.Clock()
 	runID := a.newRunID(now)
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	ts := now.UTC().Format(time.RFC3339)
-	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, AllowRead: append([]string(nil), a.sdlcAllowRead...), Workflow: name, Task: task, CreatedAt: ts, UpdatedAt: ts, Adaptive: &st, TreeUsage: &ledger.TreeUsage{}, SessionStrategy: a.sdlcSessionChoice, RuntimeIntegration: a.sdlcRuntimeChoice, RequirePlanApproval: !a.sdlcAutoChoice}
+	run := ledger.Run{RunID: runID, WorkDir: a.WorkDir, AllowRead: append([]string(nil), a.allowRead...), Workflow: name, Task: task, CreatedAt: ts, UpdatedAt: ts, Adaptive: &st, TreeUsage: &ledger.TreeUsage{}, SessionStrategy: a.sessionChoice, RuntimeIntegration: a.runtimeChoice, RequirePlanApproval: !a.autoChoice}
 	snapshotBudget(&run, p)
-	run.DelegateBuiltins, err = a.sdlcDelegationAllowed(p)
+	run.DelegateBuiltins, err = a.delegationAllowed(p)
 	if err != nil {
 		return err
 	}
@@ -642,95 +509,7 @@ func (a *App) startAdaptive(name, task string, files []seed.FileArg, profile str
 	if created != nil {
 		*created = runID
 	}
-	if format == "json" {
-		data, _ := json.MarshalIndent(run, "", "  ")
-		a.Outf("%s\n", data)
-	} else {
-		verb := "created"
-		if drive {
-			verb = "started"
-		}
-		a.Outf("run %s %s (task kind %s, policy %s; first step %s)\n", runID, verb, name, profile, st.Role())
-		a.Outf("  Limits: %s\n", sdlcLimitSummary(p))
-		if !drive {
-			a.Outf("  Continue: jevkit sdlc resume %s\n", runID)
-		}
-	}
-	return nil
-}
-
-// resolveWorkflow resolves the workflow to start: a named one skips
-// selection entirely (no Jev call), matching "named workflow skips selection
-// entirely" — dec is nil in that case. An omitted name selects among every
-// workflow under .jevkit/sdlc/, via Jev when there is more than one.
-func (a *App) resolveWorkflow(ctx context.Context, name, task string) (availableWorkflow, *route.Result, error) {
-	if name != "" {
-		wf, err := a.resolveWorkflowByName(name)
-		return wf, nil, err
-	}
-	all, err := a.sdlcAvailableWorkflows()
-	if err != nil {
-		return availableWorkflow{}, nil, app.Failf("%v", err)
-	}
-	if len(all) == 0 {
-		return availableWorkflow{}, nil, app.Failf("no workflows available: define one under %s, or name one explicitly", a.sdlcWorkflowDir())
-	}
-	if len(all) == 1 {
-		return all[0], nil, nil
-	}
-
-	criteria := make(map[string]string, len(all))
-	byName := make(map[string]availableWorkflow, len(all))
-	for _, wf := range all {
-		criteria[wf.Name] = wf.W.Description
-		byName[wf.Name] = wf
-	}
-	r, err := a.sdlcRouter()
-	if err != nil {
-		return availableWorkflow{}, nil, app.Failf("%v", err)
-	}
-	res, err := r.Decide(ctx, "sdlc.workflow-selection", task, route.CriteriaFromRubrics(criteria))
-	if err != nil {
-		return availableWorkflow{}, nil, app.Failf("%v", err)
-	}
-
-	switch res.Decision.Decision {
-	case registry.Act:
-		wf, ok := byName[*res.Decision.Chosen]
-		if !ok {
-			return availableWorkflow{}, nil, app.Failf("internal error: chosen workflow %q not found", *res.Decision.Chosen)
-		}
-		return wf, &res, nil
-	case registry.Gather:
-		wf, ok := byName[*res.Decision.Chosen]
-		if !ok {
-			return availableWorkflow{}, nil, refuseWorkflowSelection(all, res)
-		}
-		if a.Confirm == nil {
-			return availableWorkflow{}, nil, refuseWorkflowSelection(all, res)
-		}
-		ok2, err := a.Confirm(fmt.Sprintf("Use workflow %q (confidence %.2f)?", wf.Name, res.Decision.Confidence))
-		if err != nil || !ok2 {
-			return availableWorkflow{}, nil, refuseWorkflowSelection(all, res)
-		}
-		return wf, &res, nil
-	default: // fallback
-		return availableWorkflow{}, nil, refuseWorkflowSelection(all, res)
-	}
-}
-
-// refuseWorkflowSelection is the plan's own deliberate exception to
-// "in-graph nodes fall back to a default": there is no author-declared
-// default across workflows, so low confidence at the top level refuses
-// rather than guesses.
-func refuseWorkflowSelection(all []availableWorkflow, res route.Result) error {
-	names := make([]string, 0, len(all))
-	for _, wf := range all {
-		names = append(names, wf.Name)
-	}
-	sort.Strings(names)
-	return app.Failf("could not confidently select a workflow (decision=%s, confidence=%.2f): name one explicitly. candidates: %s",
-		res.Decision.Decision, res.Decision.Confidence, strings.Join(names, ", "))
+	return a.reportCreatedRun(run, format, drive, "task kind", name, profile, st.Role(), limitSummary(p))
 }
 
 func (a *App) printSelection(wf availableWorkflow, dec *route.Result, format string) error {
@@ -752,5 +531,24 @@ func (a *App) printSelection(wf availableWorkflow, dec *route.Result, format str
 		return nil
 	}
 	a.Outf("workflow: %s (decision=%s confidence=%.2f available=%v)\n", wf.Name, dec.Decision.Decision, dec.Decision.Confidence, dec.Available)
+	return nil
+}
+
+func (a *App) reportCreatedRun(run ledger.Run, format string, drive bool, kind, name, profile, first, limits string) error {
+	if format == "json" {
+		return a.PrintJSON(run)
+	}
+	verb, step := "created", "step"
+	if drive {
+		verb = "started"
+	}
+	if kind == "workflow" {
+		step = "stage"
+	}
+	a.Outf("run %s %s (%s %s, policy %s; first %s %s)\n", run.RunID, verb, kind, name, profile, step, first)
+	a.Outf("  Limits: %s\n", limits)
+	if !drive {
+		a.Outf("  Continue: jevkit sdlc resume %s\n", run.RunID)
+	}
 	return nil
 }

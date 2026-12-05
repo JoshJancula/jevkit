@@ -125,13 +125,11 @@ func TestBudgetAtomicConcurrentReservationsExtensionsAndFailedWrite(t *testing.T
 		t.Fatalf("admitted %d", admitted.Load())
 	}
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := store.UpdateBudget(initial, func(b *Budget) error { return b.Extend("root", "operator", Allowances{Assignments: 1}, time.Now()) }); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	b, err := store.ReadBudget()

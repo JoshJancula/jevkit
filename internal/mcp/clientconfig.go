@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 )
 
 // DefaultServerName is the key under mcpServers that jevkit owns.
@@ -64,41 +62,6 @@ func MergeConfig(existing []byte, name, command string) (out []byte, changed boo
 	doc["mcpServers"] = servers
 	out, err = marshal(doc)
 	return out, true, err
-}
-
-// WriteConfigFile merges the entry into path, creating it (and its directory)
-// if needed. The file is rewritten only when it changes, atomically, keeping
-// its mode.
-func WriteConfigFile(path, name, command string) (changed bool, err error) {
-	existing, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	out, changed, err := MergeConfig(existing, name, command)
-	if err != nil || !changed {
-		return false, err
-	}
-	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".jevkit-mcp-*")
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }() // no-op after a successful rename
-	if _, err := tmp.Write(out); err != nil {
-		_ = tmp.Close()
-		return false, err
-	}
-	_ = tmp.Chmod(mode) // best effort: unsupported on some platforms
-	if err := tmp.Close(); err != nil {
-		return false, err
-	}
-	return true, os.Rename(tmp.Name(), path)
 }
 
 func marshal(v any) ([]byte, error) {

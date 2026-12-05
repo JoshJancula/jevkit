@@ -44,7 +44,7 @@ type Reservation struct {
 	Revision  bool      `json:"revision,omitempty"`
 	Completed bool      `json:"completed,omitempty"`
 	CostUSD   float64   `json:"costUsd,omitempty"`
-	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type Activity struct {
@@ -108,7 +108,11 @@ func (s *Store) UpdateBudget(initial func() (Budget, error), update func(*Budget
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	l, err := filelock.Acquire(filepath.Join(s.Dir, ".budget.lock"))
+	lockPath, err := s.lockPath("budget")
+	if err != nil {
+		return err
+	}
+	l, err := filelock.Acquire(lockPath)
 	if err != nil {
 		return err
 	}
@@ -123,7 +127,7 @@ func (s *Store) UpdateBudget(initial func() (Budget, error), update func(*Budget
 	if err := update(&b); err != nil {
 		return err
 	}
-	return writeAtomicJSON(filepath.Join(s.Dir, "budget.json"), b)
+	return s.writeAtomicJSON(filepath.Join(s.Dir, "budget.json"), b)
 }
 
 // Tick counts the union of active intervals. Driver leases that expired since

@@ -5,11 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
 
-	"github.com/JoshJancula/jevkit/internal/jev"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // developerAssessment describes one built-in developer.* question set the
@@ -125,12 +126,7 @@ func decodeDeveloperState(raw json.RawMessage) (map[string]json.RawMessage, erro
 		return nil, invalid("state must be an object")
 	}
 	known := func(k string) bool {
-		for _, dk := range developerStateKeys {
-			if dk == k {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(developerStateKeys, k)
 	}
 	for k := range m {
 		if !known(k) {
@@ -141,6 +137,7 @@ func decodeDeveloperState(raw json.RawMessage) (map[string]json.RawMessage, erro
 }
 
 func (s *Server) handleDeveloperAssess(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	ctx = audit.Track(audit.WithSubjects(ctx, "jevkit mcp jev_developer_assess", "jev_developer_assess"))
 	const tool = "jev_developer_assess"
 	args, err := decodeArgs(req.Params.Arguments)
 	if err != nil {
@@ -178,46 +175,23 @@ func (s *Server) handleDeveloperAssess(ctx context.Context, req *sdk.CallToolReq
 		return unavailable(reason), nil
 	}
 
-	redactedState, _, err := s.cfg.RedactJSON(args["state"])
+	redactedState, hits, err := s.cfg.RedactJSON(args["state"])
 	if err != nil {
 		s.logf("tool=%s rejected=redaction", tool)
 		return nil, invalid(msgStateRejected)
 	}
+	audit.Note(ctx, string(args["state"]), string(redactedState), hits)
 
 	questions, err := buildQuestions(set, nil)
 	if err != nil {
 		return nil, rpcErr(codeServer, "failed to build questions for %s", da.ID)
 	}
 
-	resp, res, err := s.ask(ctx, tool, jev.Request{QuestionSetID: da.ID, State: string(redactedState), Questions: questions}, da.ID)
-	if res != nil || err != nil {
-		return res, err
-	}
-	dec, derr := s.cfg.Decider.Decide(da.ID, resp.Answers)
-	if derr != nil {
-		s.logf("tool=%s policy-decide-failed", tool)
-		return nil, rpcErr(codeServer, "policy decide failed for %s", da.ID)
-	}
-	version := dec.RegistryVersion
-	if version == "" {
-		version = s.cfg.Decider.Registry.RegistryVersion
-	}
-	s.logf("tool=%s assessment=%s decision=%s", tool, da.ID, dec.Decision)
 	var missing []string
-	for _, k := range da.HelpfulState {
-		if _, ok := stateFields[k]; !ok {
-			missing = append(missing, k)
+	for _, key := range da.HelpfulState {
+		if _, ok := stateFields[key]; !ok {
+			missing = append(missing, key)
 		}
 	}
-	guide := guidance(set, dec, missing)
-	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: summary("assessment", da.ID, set, resp.Answers, dec, guide)}},
-		StructuredContent: map[string]any{
-			"answer":          fullAnswersJSON(resp.Answers),
-			"decision":        compact(dec),
-			"guidance":        guide,
-			"assessment":      da.ID,
-			"registryVersion": version,
-		},
-	}, nil
+	return s.assessSet(ctx, tool, set, string(redactedState), questions, assessmentOptions{field: "assessment", full: true, missing: missing})
 }

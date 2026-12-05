@@ -80,7 +80,7 @@ func TestSdlcListRejectsNonStageWorkflow(t *testing.T) {
 
 func TestSdlcListIncludesPreflightAvailability(t *testing.T) {
 	a := newApp(t)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: host-self, roles: [implementer], rubric: Implement., via: host-self}
 `)
@@ -138,7 +138,7 @@ func TestSdlcCreateWritesCustomStarter(t *testing.T) {
 		t.Fatalf("explain starter: %d %q %q", code, out, errs)
 	}
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: implementer, roles: [implementer], rubric: Implement., via: runtime, runtime: cursor, model: i}
@@ -197,7 +197,7 @@ func TestSdlcAgentsSetupUsesAdd(t *testing.T) {
 	if code == app.ExitOK || !strings.Contains(errs, "unknown command") {
 		t.Fatalf("removed init command: %d %q", code, errs)
 	}
-	if _, err := os.Stat(a.sdlcRosterPath()); !os.IsNotExist(err) {
+	if _, err := os.Stat(a.rosterPath()); !os.IsNotExist(err) {
 		t.Fatalf("removed init should not create a roster: %v", err)
 	}
 }

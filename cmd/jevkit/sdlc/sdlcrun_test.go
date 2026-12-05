@@ -70,7 +70,7 @@ func TestSDLCRunPlanFileBeginsWithImplementation(t *testing.T) {
 
 func TestSDLCRunExecutesCustomQuestionsAndWork(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	stageTestRoster(t, a)
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"route": jev.ChoiceAnswer{Choice: "ready", Confidence: .98}}}
@@ -166,7 +166,7 @@ func TestTUIWorkerSilencesOnlyItsOwnOutput(t *testing.T) {
 	a := newApp(t)
 	var tui bytes.Buffer
 	a.Stdout = &tui
-	worker := a.sdlcDashboardWorker()
+	worker := a.dashboardWorker()
 	if worker.App == a.App {
 		t.Fatal("worker shares the TUI's App")
 	}

@@ -79,7 +79,6 @@ func (a *App) runInstall(target, scope, binary, componentsRaw string, dryRun, un
 		return app.ExitFail
 	}
 	if !uninstall {
-		list = agents.SupportedInstallAgents(list)
 		if len(list) == 0 {
 			a.Errf("jevkit: no supported agents detected on PATH; pass an agent name explicitly\n")
 			return app.ExitFail
@@ -144,7 +143,7 @@ func (a *App) runInstall(target, scope, binary, componentsRaw string, dryRun, un
 func parseComponents(raw string) (agents.Components, error) {
 	var out agents.Components
 	seen := map[string]bool{}
-	for _, value := range strings.Split(raw, ",") {
+	for value := range strings.SplitSeq(raw, ",") {
 		value = strings.ToLower(strings.TrimSpace(value))
 		if value == "" || seen[value] {
 			return agents.Components{}, fmt.Errorf("--components must be a comma-separated list of plugin, mcp, hooks")

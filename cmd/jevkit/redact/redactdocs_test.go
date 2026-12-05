@@ -2,6 +2,7 @@ package redact
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -58,7 +59,18 @@ func TestRedactionDocYAMLValid(t *testing.T) {
 			continue
 		}
 		n++
-		if err := config.ValidateFile("REDACTION.md", []byte(f.body), trusted); err != nil {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "redact.yaml")
+		if err := os.WriteFile(file, []byte(f.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts := config.LoadOptions{SaltPath: filepath.Join(dir, "salt")}
+		if trusted {
+			opts.UserPath = file
+		} else {
+			opts.ProjectPath = file
+		}
+		if _, err := config.Load(opts); err != nil {
 			t.Errorf("yaml fence at line %d: %v\n%s", f.line, err, f.body)
 		}
 	}
@@ -68,7 +80,7 @@ func TestRedactionDocYAMLValid(t *testing.T) {
 }
 
 // TestRedactionDocSubcommandsExist checks every `jevkit redact <sub>` the doc
-// mentions is dispatched, and that the four tuning commands are documented.
+// mentions exists, and that the tuning commands are documented.
 func TestRedactionDocSubcommandsExist(t *testing.T) {
 	data, err := os.ReadFile(redactionDoc)
 	if err != nil {
@@ -78,19 +90,15 @@ func TestRedactionDocSubcommandsExist(t *testing.T) {
 	for _, m := range regexp.MustCompile("jevkit redact ([a-z]+)").FindAllStringSubmatch(string(data), -1) {
 		subs[m[1]] = true
 	}
-	for _, want := range []string{"test", "check", "audit", "last", "init", "list", "explain", "add"} {
+	for _, want := range []string{"test", "check", "audit", "last", "purge", "init", "list", "explain", "add"} {
 		if !subs[want] {
 			t.Errorf("doc never mentions `jevkit redact %s`", want)
 		}
 	}
+	cmd := newApp(t).redactCmd()
 	for sub := range subs {
-		a := newApp(t)
-		_, stdout, stderr := run(a, "", "redact", sub, "-h")
-		if strings.Contains(stdout+stderr, "unknown subcommand") {
+		if c, _, err := cmd.Find([]string{sub}); err != nil || c == cmd {
 			t.Errorf("doc mentions `jevkit redact %s`, which does not exist", sub)
-		}
-		if !strings.Contains(RedactUsage, "\n  "+sub+" ") {
-			t.Errorf("`jevkit redact %s` is missing from the usage text", sub)
 		}
 	}
 }

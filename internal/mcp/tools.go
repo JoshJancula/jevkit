@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -145,6 +148,7 @@ func stateArg(args map[string]json.RawMessage) (string, error) {
 }
 
 func (s *Server) handleCurated(ctx context.Context, tool, setID string, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	ctx = audit.Track(audit.WithSubjects(ctx, "jevkit mcp "+tool, tool))
 	set, ok := s.cfg.Decider.Registry.Set(setID)
 	if !ok {
 		return nil, rpcErr(codeServer, "unknown question set: %s", setID)
@@ -181,46 +185,13 @@ func (s *Server) handleCurated(ctx context.Context, tool, setID string, req *sdk
 	if err != nil {
 		return nil, rpcErr(codeServer, "failed to apply options to %s", setID)
 	}
-	redacted, _, err := s.cfg.Redact(state)
+	redacted, hits, err := s.cfg.Redact(state)
 	if err != nil {
 		s.logf("tool=%s rejected=redaction", tool)
 		return nil, invalid(msgStateRejected)
 	}
-	resp, res, err := s.ask(ctx, tool, jev.Request{QuestionSetID: setID, State: redacted, Questions: questions}, setID)
-	if res != nil || err != nil {
-		return res, err
-	}
-	callTime := make(map[string]map[string]json.RawMessage)
-	for id, q := range questions {
-		if choice, ok := q.(jev.ChoiceQuestion); ok && set.Questions[id].CriteriaMode == "call-time" {
-			callTime[id] = choice.Criteria
-		}
-	}
-	dec, derr := s.cfg.Decider.DecideWith(setID, resp.Answers, callTime)
-	if derr != nil {
-		s.logf("tool=%s policy-decide-failed", tool)
-		return nil, rpcErr(codeServer, "policy decide failed for %s", setID)
-	}
-	version := dec.RegistryVersion
-	if version == "" {
-		version = s.cfg.Decider.Registry.RegistryVersion
-	}
-	s.logf("tool=%s questionSetId=%s decision=%s", tool, setID, dec.Decision)
-	guide := guidance(set, dec, nil)
-	out := map[string]any{
-		"answer":          answersJSON(resp.Answers),
-		"decision":        compact(dec),
-		"guidance":        guide,
-		"questionSetId":   setID,
-		"registryVersion": version,
-	}
-	if r := ranked(resp.Answers[set.Policy.PrimaryQuestion]); wantOptions && r != nil {
-		out["ranked"] = r
-	}
-	return &sdk.CallToolResult{
-		Content:           []sdk.Content{&sdk.TextContent{Text: summary("questionSetId", setID, set, resp.Answers, dec, guide)}},
-		StructuredContent: out,
-	}, nil
+	audit.Note(ctx, state, redacted, hits)
+	return s.assessSet(ctx, tool, set, redacted, questions, assessmentOptions{field: "questionSetId", ranked: wantOptions})
 }
 
 func optionsArg(args map[string]json.RawMessage, setID string) ([]string, error) {
@@ -231,10 +202,8 @@ func optionsArg(args map[string]json.RawMessage, setID string) ([]string, error)
 	if err := json.Unmarshal(args["options"], &opts); err != nil || len(opts) == 0 || len(opts) > jev.MaxChoiceOptions {
 		return nil, bad()
 	}
-	for _, o := range opts {
-		if o == "" {
-			return nil, bad()
-		}
+	if slices.Contains(opts, "") {
+		return nil, bad()
 	}
 	return opts, nil
 }
@@ -242,38 +211,18 @@ func optionsArg(args map[string]json.RawMessage, setID string) ([]string, error)
 // buildQuestions turns a registry set into wire questions, filling the
 // call-time options of any choice that declares none.
 func buildQuestions(set *registry.Set, options []string) (map[string]jev.Question, error) {
-	out := make(map[string]jev.Question, len(set.Questions))
+	dynamic := map[string]map[string]json.RawMessage{}
 	for id, q := range set.Questions {
-		switch q.Type {
-		case "choice":
-			criteria := map[string]json.RawMessage{}
-			if emptyCriteria(q.Criteria) {
-				for _, o := range options {
-					criteria[o] = jev.Null()
-				}
-			} else if err := json.Unmarshal(q.Criteria, &criteria); err != nil {
-				return nil, err
-			}
-			out[id] = jev.ChoiceQuestion{Instructions: q.Instructions, Criteria: criteria}
-		case "score":
-			var levels []json.RawMessage
-			if err := json.Unmarshal(q.Criteria, &levels); err != nil {
-				return nil, err
-			}
-			out[id] = jev.ScoreQuestion{Instructions: q.Instructions, Criteria: levels}
-		case "noul":
-			criteria := map[string]json.RawMessage{}
-			if len(q.Criteria) > 0 {
-				if err := json.Unmarshal(q.Criteria, &criteria); err != nil {
-					return nil, err
-				}
-			}
-			out[id] = jev.NoulQuestion{Instructions: q.Instructions, Criteria: criteria}
-		default:
-			return nil, fmt.Errorf("unknown question type %q", q.Type)
+		if q.CriteriaMode != "call-time" {
+			continue
 		}
+		criteria := map[string]json.RawMessage{}
+		for _, option := range options {
+			criteria[option] = jev.Null()
+		}
+		dynamic[id] = criteria
 	}
-	return out, nil
+	return set.JevQuestions(dynamic)
 }
 
 // ask calls Jev. On any failure it returns the finished tool result or
@@ -288,8 +237,7 @@ func (s *Server) ask(ctx context.Context, tool string, req jev.Request, label st
 		}
 		return resp, nil, nil
 	}
-	var je *jev.Error
-	if errors.As(err, &je) {
+	if je, ok := errors.AsType[*jev.Error](err); ok {
 		switch {
 		case je.Code == jev.CodeDeclined:
 			s.logf("tool=%s available=false reason=%s", tool, je.Reason)
@@ -332,41 +280,14 @@ func answersJSON(answers map[string]jev.Answer) map[string]any {
 }
 
 // answerKind names an answer's SystemOne type.
-func answerKind(a jev.Answer) string {
-	switch a.(type) {
-	case jev.NoulAnswer:
-		return "noul"
-	case jev.ChoiceAnswer:
-		return "choice"
-	case jev.ScoreAnswer:
-		return "score"
-	default:
-		return ""
-	}
-}
 
 // fullAnswerJSON renders one answer with every field SystemOne returned:
 // type, confidence, probabilities and (for Score) legend/distribution.
 func fullAnswerJSON(a jev.Answer) map[string]any {
-	out := map[string]any{"type": answerKind(a)}
-	switch v := a.(type) {
-	case jev.NoulAnswer:
-		out["noul"] = v.Noul
-	case jev.ChoiceAnswer:
-		out["choice"] = v.Choice
-		out["confidence"] = v.Confidence
-		if len(v.Probabilities) > 0 {
-			out["probabilities"] = v.Probabilities
-		}
-	case jev.ScoreAnswer:
-		out["score"] = v.Score
-		out["confidence"] = v.Confidence
-		if len(v.Legend) > 0 {
-			out["legend"] = v.Legend
-		}
-		if len(v.Distribution) > 0 {
-			out["distribution"] = v.Distribution
-		}
+	out := jev.AnswerJSON(a)
+	out["type"] = a.Kind()
+	if v, ok := a.(jev.ChoiceAnswer); ok && len(v.Probabilities) == 0 {
+		delete(out, "probabilities")
 	}
 	return out
 }
@@ -433,6 +354,7 @@ func callerID(req *sdk.CallToolRequest) string {
 }
 
 func (s *Server) handleAsk(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	ctx = audit.Track(audit.WithSubjects(ctx, "jevkit mcp jev_ask", "jev_ask"))
 	const tool = "jev_ask"
 	args, err := decodeArgs(req.Params.Arguments)
 	if err != nil {
@@ -468,6 +390,7 @@ func (s *Server) handleAsk(ctx context.Context, req *sdk.CallToolRequest) (*sdk.
 		wireQuestions[name] = q
 		hits = append(hits, qhits...)
 	}
+	audit.Note(ctx, string(args["state"]), redactedState, hits)
 	built := jev.Request{State: redactedState, Questions: wireQuestions}
 	if err := built.Validate(); err != nil {
 		return nil, invalid("%v", err)
@@ -643,4 +566,43 @@ func (s *Server) buildAskQuestion(name string, q askQuestion) (jev.Question, []r
 	default:
 		return nil, nil, invalid("question %q: type must be noul, choice or score", name)
 	}
+}
+
+type assessmentOptions struct {
+	field        string
+	full, ranked bool
+	missing      []string
+}
+
+func (s *Server) assessSet(ctx context.Context, tool string, set *registry.Set, state string, questions map[string]jev.Question, options assessmentOptions) (*sdk.CallToolResult, error) {
+	resp, res, err := s.ask(ctx, tool, jev.Request{QuestionSetID: set.ID, State: state, Questions: questions}, set.ID)
+	if res != nil || err != nil {
+		return res, err
+	}
+	callTime := map[string]map[string]json.RawMessage{}
+	for id, q := range questions {
+		if choice, ok := q.(jev.ChoiceQuestion); ok && set.Questions[id].CriteriaMode == "call-time" {
+			callTime[id] = choice.Criteria
+		}
+	}
+	dec, err := s.cfg.Decider.DecideWith(set.ID, resp.Answers, callTime)
+	if err != nil {
+		s.logf("tool=%s policy-decide-failed", tool)
+		return nil, rpcErr(codeServer, "policy decide failed for %s", set.ID)
+	}
+	version := dec.RegistryVersion
+	if version == "" {
+		version = s.cfg.Decider.Registry.RegistryVersion
+	}
+	s.logf("tool=%s %s=%s decision=%s", tool, options.field, set.ID, dec.Decision)
+	guide := guidance(set, dec, options.missing)
+	answers := answersJSON(resp.Answers)
+	if options.full {
+		answers = fullAnswersJSON(resp.Answers)
+	}
+	out := map[string]any{"answer": answers, "decision": compact(dec), "guidance": guide, options.field: set.ID, "registryVersion": version}
+	if r := ranked(resp.Answers[set.Policy.PrimaryQuestion]); options.ranked && r != nil {
+		out["ranked"] = r
+	}
+	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: summary(options.field, set.ID, set, resp.Answers, dec, guide)}}, StructuredContent: out}, nil
 }

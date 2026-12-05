@@ -7,18 +7,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/breaker"
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/keystore"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
 
 // A question is one drive step. The run lock ensures two drivers cannot ask
 // the same question and record conflicting answers.
-func (a *App) sdlcDriveQuestion(ctx context.Context, runID string, store *ledger.Store) error {
+func (a *App) driveQuestion(ctx context.Context, runID string, store *ledger.Store) error {
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -31,7 +33,7 @@ func (a *App) sdlcDriveQuestion(ctx context.Context, runID string, store *ledger
 		if !ok || stage.Question == nil {
 			return app.Failf("run %s has invalid question stage", runID)
 		}
-		policy, _, err := a.sdlcEnrollment()
+		policy, _, err := a.enrollment()
 		if err != nil {
 			return app.Failf("%v", err)
 		}
@@ -55,7 +57,7 @@ func (a *App) sdlcDriveQuestion(ctx context.Context, runID string, store *ledger
 		if err := store.WriteRun(run); err != nil {
 			return app.Failf("store question: %v", err)
 		}
-		if err := a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "stage-transition", Stage: stage.ID, Trigger: "workflow question", Choice: answer, Outcome: reason, Next: run.StageFlow.Current}); err != nil {
+		if err := a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindStageTransition, Stage: stage.ID, Trigger: "workflow question", Choice: answer, Outcome: reason, Next: run.StageFlow.Current}); err != nil {
 			return err
 		}
 		if answer == "fallback" {
@@ -85,25 +87,20 @@ func (a *App) askStageQuestion(ctx context.Context, run ledger.Run, stage spec.S
 		return "fallback", "no Jev key"
 	}
 	keyFn := func() (string, error) { key, _, err := keys.Resolve(ctx); return key, err }
-	rc, err := config.Load(a.LoadOptions())
+	_, redactor, err := a.Redaction(keyFn)
 	if err != nil {
 		return "fallback", "redaction unavailable"
 	}
-	if key, err := keyFn(); err == nil {
-		rc.Options.Key = key
-	}
-	redactor, err := rc.Redactor()
-	if err != nil {
-		return "fallback", "redaction unavailable"
-	}
-	redact := func(value string) (string, error) { return app.RedactText(redactor, value) }
+	ctx = audit.Track(ctx)
+	redact := func(value string) (string, error) { return app.RedactText(ctx, redactor, value) }
 	state := "Task: " + run.Task + "\nCurrent stage: " + stage.ID
 	for _, name := range []string{"plan.md", "patch.diff"} {
 		if data, err := store.ReadArtifact(name); err == nil {
-			if len(data) > 4000 {
-				data = data[:4000]
+			clean, err := redact(string(data))
+			if err != nil {
+				return "fallback", "redaction unavailable"
 			}
-			state += "\n" + name + ":\n" + string(data)
+			state += "\n" + name + ":\n" + textutil.Truncate(clean, 4000)
 		}
 	}
 	state, err = redact(state)

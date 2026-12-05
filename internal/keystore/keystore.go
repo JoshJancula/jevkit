@@ -30,6 +30,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/zalando/go-keyring"
 )
 
@@ -209,23 +211,7 @@ func (s *Store) writeSecure(path string, data []byte) error {
 	if err := os.MkdirAll(s.ConfigDir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.ConfigDir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) //nolint:errcheck // best effort; gone after rename
-	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		tmp.Close() //nolint:errcheck
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close() //nolint:errcheck
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return fsutil.WriteFile(path, data, 0o600)
 }
 
 func (s *Store) underWorkspace() bool {
@@ -238,8 +224,7 @@ func (s *Store) underWorkspace() bool {
 		return false
 	}
 	ws, cd = resolveExisting(ws), resolveExisting(cd)
-	rel, err := filepath.Rel(ws, cd)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return fsutil.Within(ws, cd)
 }
 
 // resolveExisting evaluates symlinks on the deepest existing ancestor of p, so
@@ -358,8 +343,7 @@ func (s *Store) runCommand(ctx context.Context, command string) (string, error) 
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("keystore: credential command timed out after %s", s.timeout())
 		}
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("keystore: credential command exited with status %d", ee.ExitCode())
 		}
 		return "", errors.New("keystore: credential command failed to run")
@@ -381,7 +365,7 @@ func parseEnvFile(path string) (string, bool) {
 		return "", false
 	}
 	found := map[string]string{}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

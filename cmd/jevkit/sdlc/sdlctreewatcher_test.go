@@ -45,11 +45,11 @@ func TestSdlcTreeWatcherMatchesSdlcTreeOnFirstRefresh(t *testing.T) {
 	seedRunWithStage(t, a, "child", "root", adaptive.Implementing, time.Now())
 	seedRunWithStage(t, a, "other", "", adaptive.Implementing, time.Now())
 
-	want, err := a.sdlcTree("root")
+	want, err := a.tree("root")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := newSdlcTreeWatcher("root").refresh(a)
+	got, err := newTreeWatcher("root").refresh(a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestSdlcTreeWatcherMatchesSdlcTreeOnFirstRefresh(t *testing.T) {
 func TestSdlcTreeWatcherPicksUpNewChildOnLaterRefresh(t *testing.T) {
 	a := newApp(t)
 	seedRunWithStage(t, a, "root", "", adaptive.Implementing, time.Now())
-	tree := newSdlcTreeWatcher("root")
+	tree := newTreeWatcher("root")
 	first, err := tree.refresh(a)
 	if err != nil || len(first) != 1 {
 		t.Fatalf("first refresh: %+v %v", first, err)
@@ -82,7 +82,7 @@ func TestSdlcTreeWatcherReflectsPrunedRunImmediately(t *testing.T) {
 	a := newApp(t)
 	seedRunWithStage(t, a, "root", "", adaptive.Implementing, time.Now())
 	seedRunWithStage(t, a, "child", "root", adaptive.Implementing, time.Now())
-	tree := newSdlcTreeWatcher("root")
+	tree := newTreeWatcher("root")
 	if runs, err := tree.refresh(a); err != nil || len(runs) != 2 {
 		t.Fatalf("first refresh: %+v %v", runs, err)
 	}
@@ -98,7 +98,7 @@ func TestSdlcTreeWatcherReflectsPrunedRunImmediately(t *testing.T) {
 func TestSdlcTreeWatcherReflectsLiveStageChangesForMembers(t *testing.T) {
 	a := newApp(t)
 	seedRunWithStage(t, a, "root", "", adaptive.Implementing, time.Now())
-	tree := newSdlcTreeWatcher("root")
+	tree := newTreeWatcher("root")
 	if _, err := tree.refresh(a); err != nil {
 		t.Fatal(err)
 	}
@@ -110,18 +110,18 @@ func TestSdlcTreeWatcherReflectsLiveStageChangesForMembers(t *testing.T) {
 }
 
 // TestSdlcTreeWatcherSkipsReadingUnrelatedRunsAfterFirstRefresh is the
-// regression guard for the fix itself: a bare sdlcTree call re-opens every
+// regression guard for the fix itself: a bare tree call re-opens every
 // run.json under sdlcRunsDir() on every call, so cost scales with the total
-// run count regardless of tree size. Once sdlcTreeWatcher has classified an
+// run count regardless of tree size. Once treeWatcher has classified an
 // unrelated run as a non-member, ParentRunID can never change, so it must
 // never be re-read on a later refresh even though it still exists on disk.
 func TestSdlcTreeWatcherSkipsReadingUnrelatedRunsAfterFirstRefresh(t *testing.T) {
 	a := newApp(t)
 	seedRunWithStage(t, a, "root", "", adaptive.Implementing, time.Now())
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		seedRunWithStage(t, a, "unrelated-"+string(rune('a'+i)), "", adaptive.Implementing, time.Now())
 	}
-	tree := newSdlcTreeWatcher("root")
+	tree := newTreeWatcher("root")
 	if _, err := tree.refresh(a); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestSdlcTreeWatcherSkipsReadingUnrelatedRunsAfterFirstRefresh(t *testing.T)
 	}
 	// A second refresh should still see the same tree without needing to
 	// touch the 25 unrelated runs again; correctness of that is exercised by
-	// the "matches sdlcTree" and "picks up new child" tests above, and the
+	// the "matches tree" and "picks up new child" tests above, and the
 	// cost bound itself is exercised by BenchmarkSdlcTreeWatcherRefresh.
 	runs, err := tree.refresh(a)
 	if err != nil || len(runs) != 1 {
@@ -164,14 +164,14 @@ func seedRunsForBenchmark(b *testing.B, a *App, unrelated int) string {
 	b.Helper()
 	benchSeedRun(b, a, "root", "")
 	benchSeedRun(b, a, "child", "root")
-	for i := 0; i < unrelated; i++ {
+	for i := range unrelated {
 		benchSeedRun(b, a, "unrelated-"+strconv.Itoa(i), "")
 	}
 	return "root"
 }
 
 // BenchmarkSdlcTreeRepeatedCalls models what the pre-fix watch/logs --follow
-// loops did every tick: a bare a.sdlcTree(root) call, which re-lists and
+// loops did every tick: a bare a.tree(root) call, which re-lists and
 // re-opens every run.json under sdlcRunsDir() regardless of tree membership.
 func BenchmarkSdlcTreeRepeatedCalls(b *testing.B) {
 	for _, n := range []int{10, 500} {
@@ -180,7 +180,7 @@ func BenchmarkSdlcTreeRepeatedCalls(b *testing.B) {
 			root := seedRunsForBenchmark(b, a, n)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, err := a.sdlcTree(root); err != nil {
+				if _, err := a.tree(root); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -198,7 +198,7 @@ func BenchmarkSdlcTreeWatcherRepeatedRefresh(b *testing.B) {
 		b.Run(fmt.Sprintf("unrelated=%d", n), func(b *testing.B) {
 			a := newAppForBenchmark(b)
 			root := seedRunsForBenchmark(b, a, n)
-			tree := newSdlcTreeWatcher(root)
+			tree := newTreeWatcher(root)
 			if _, err := tree.refresh(a); err != nil {
 				b.Fatal(err)
 			}

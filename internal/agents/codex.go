@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
 	"github.com/JoshJancula/jevkit/internal/security/review"
@@ -47,19 +46,11 @@ var (
 // an already-compacted local result as its stop reason. Any untrusted decision
 // leaves the original result alone.
 type Codex struct {
+	runtimeBase
 	// Binary is the jevkit executable name/path used in rewrites and install
 	// commands. Empty means "jevkit".
-	Binary string
-	// Getenv reads process env; nil means os.Getenv. JEVKIT_COMPACT enables
-	// result replacement, while JEVKIT_COMPACT_SHADOW preserves original output.
-	Getenv func(string) string
-	// ThresholdBytes overrides the compaction threshold; zero uses the default.
-	ThresholdBytes int
-	// Asker is the optional Jev ranked-line tier. A nil or unavailable client
-	// fails open and preserves Codex's original tool result.
-	Asker           compact.Asker
+	Binary          string
 	StateDir        string
-	Policy          *compact.Policy
 	Security        *config.Config
 	SecurityDecider *registry.Decider
 }
@@ -77,10 +68,8 @@ func (c *Codex) Name() string { return CodexName }
 
 func (c *Codex) Capabilities() Capabilities {
 	return Capabilities{
-		PreTool:        true,
-		PreToolRewrite: true,
-		PostTool:       true,
-		OutputReplace:  true,
+		PreTool:  true,
+		PostTool: true,
 	}
 }
 
@@ -132,10 +121,6 @@ func (c *Codex) HandlePostTool(ctx context.Context, req Request) (Response, erro
 		return Response{Body: stopBody(rec.ID, nil), Deny: true, Outcome: OutcomeLatched}, nil
 	}
 	return Response{Body: c.Passthrough(EventPostTool)}, nil
-}
-
-func (c *Codex) HandleStop(ctx context.Context, req Request) (Response, error) {
-	return Response{Body: c.Passthrough(EventStop)}, nil
 }
 
 func (c *Codex) binary() string {

@@ -132,7 +132,7 @@ func TestSdlcInventoryRefusesSymlinkedRunDirectory(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
-	infos, refused, err := a.sdlcInventory()
+	infos, refused, err := a.inventory()
 	if err != nil {
 		t.Fatal(err)
 	}

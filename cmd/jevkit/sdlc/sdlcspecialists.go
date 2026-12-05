@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -16,7 +18,7 @@ import (
 // Specialist decisions are made only against enrolled, eligible bindings.
 // The queue is persisted before another assignment can be reserved.
 func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adaptive.State, kind string) {
-	p, roster, err := a.sdlcEnrollment()
+	p, roster, err := a.enrollment()
 	if err == nil && p.SpecialistMode == "off" {
 		st.PendingDecision, st.PendingPhase = "", ""
 		st.PendingFocus, st.PendingReason = "", ""
@@ -42,7 +44,7 @@ func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adapt
 		prior[d.Role+"/"+d.Revision] = d.Choice + "/" + d.Reason
 	}
 	defer func() {
-		store := ledger.Open(a.SDLCRunsDir(), run.RunID)
+		store := a.RunStore(run.RunID)
 		for _, d := range st.SpecialistDecisions {
 			if prior[d.Role+"/"+d.Revision] == d.Choice+"/"+d.Reason {
 				continue
@@ -96,13 +98,13 @@ func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adapt
 			needDescription = "The plan or diff needs " + role + " expertise."
 		}
 		criteria := map[string]string{"needed": needDescription, "skip": "This task does not need " + role + " expertise."}
-		state := fmt.Sprintf("Task summary: %s\nCurrent phase: %s\nPlan revision: %s\nDiff revision: %s\nDetermine whether %s expertise is required for this exact artifact.", route.Bound(run.Task, 3000), kind, st.PlanRevision, st.DiffRevision, role)
+		state := fmt.Sprintf("Task summary: %s\nCurrent phase: %s\nPlan revision: %s\nDiff revision: %s\nDetermine whether %s expertise is required for this exact artifact.", textutil.Bound(run.Task, 3000, ""), kind, st.PlanRevision, st.DiffRevision, role)
 		artifactName := "plan.md"
 		if kind == "diff" {
 			artifactName = "patch.diff"
 		}
-		if artifact, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadArtifact(artifactName); err == nil {
-			state += "\nArtifact excerpt:\n" + specialistExcerpt(string(artifact), 4000)
+		if artifact, err := a.RunStore(run.RunID).ReadArtifact(artifactName); err == nil {
+			state += "\nArtifact excerpt:\n" + textutil.Bound(string(artifact), 4000, "")
 		}
 		needed := false
 		decisionFailure := ""
@@ -112,7 +114,7 @@ func (a *App) scheduleSpecialists(ctx context.Context, run ledger.Run, st *adapt
 		if a.SdlcSpecialistNeed != nil {
 			needed, decisionErr = a.SdlcSpecialistNeed(ctx, role, run.Task, state)
 		} else {
-			router, routeErr := a.sdlcRouter()
+			router, routeErr := a.router()
 			if routeErr != nil {
 				decisionErr = routeErr
 				decisionFailure = "router-setup-error"
@@ -193,19 +195,10 @@ func recordSpecialistDecision(st *adaptive.State, decision adaptive.SpecialistDe
 	st.SpecialistDecisions = append(st.SpecialistDecisions, decision)
 }
 
-func specialistExcerpt(artifact string, limit int) string {
-	if len(artifact) <= limit {
-		return artifact
-	}
-	head := limit / 2
-	tail := limit - head
-	return artifact[:head] + "\n[... middle omitted ...]\n" + artifact[len(artifact)-tail:]
-}
-
 // A result is committed before a Jev decision. If the process exits during
 // that decision, drive resumes it without invoking the completed worker.
 func (a *App) retryActiveSpecialistDecision(ctx context.Context, runID string) (bool, error) {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	run, err := store.ReadRun()
 	if err != nil {
 		return false, err
@@ -213,7 +206,7 @@ func (a *App) retryActiveSpecialistDecision(ctx context.Context, runID string) (
 	if run.Adaptive == nil || run.Adaptive.Stage == adaptive.Paused || run.Adaptive.PendingDecision != "plan" && run.Adaptive.PendingDecision != "diff" {
 		return false, nil
 	}
-	policy, _, err := a.sdlcEnrollment()
+	policy, _, err := a.enrollment()
 	if err != nil {
 		return true, err
 	}
@@ -222,7 +215,7 @@ func (a *App) retryActiveSpecialistDecision(ctx context.Context, runID string) (
 		return true, err
 	}
 	if remaining <= 0 {
-		run.Adaptive.Pause("run-time-budget-exhausted")
+		run.Adaptive.Pause(adaptive.OutcomeRunTimeBudgetExhausted)
 		_ = store.WriteRun(run)
 		return true, app.Failf("run %s paused: %s", runID, run.Adaptive.Outcome)
 	}

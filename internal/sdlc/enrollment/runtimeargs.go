@@ -1,10 +1,10 @@
 package enrollment
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // ParseRuntimeArgs splits user arguments without a shell or any expansion.
@@ -24,27 +24,19 @@ func (a Agent) ParseRuntimeArgs(readOnly bool) ([]string, error) {
 	if !strings.HasPrefix(args[0], "-") {
 		return nil, fmt.Errorf("agent %q: runtimeArgs must start with a CLI option", a.ID)
 	}
-	reserved := map[string]string{
-		"codex":       "--model -m --json --output-last-message -o --output-schema --cd -C --last --all --fork",
-		"claude":      "--model --agent -p --print --output-format --input-format --resume -r --continue -c --session-id --fork-session --no-session-persistence --json-schema --background --bg --cloud --teleport --remote --worktree -w --cwd",
-		"cursor":      "--model -m -p --print --output-format --resume --continue --workspace --cloud",
-		"opencode":    "--model -m --agent --format --session -s --continue -c --fork --command --attach --dir",
-		"antigravity": "--model --agent -p --print --output-format --input-format --conversation --workspace --json-schema",
-	}
-	if _, ok := reserved[a.Runtime]; !ok {
+
+	info, ok := RuntimeInfo(a.Runtime)
+	if !ok {
 		return nil, fmt.Errorf("agent %q: runtimeArgs is not supported by the %s CLI adapter", a.ID, a.Runtime)
 	}
 	for _, arg := range args {
 		flag, _, _ := strings.Cut(arg, "=")
-		if flag == "--" || hasArgumentFlag([]string{flag}, "--help -h --version -v -V "+reserved[a.Runtime]) {
+		if flag == "--" || hasArgumentFlag([]string{flag}, "--help -h --version -v -V "+info.ReservedFlags) {
 			return nil, fmt.Errorf("agent %q: runtimeArgs cannot override Jevkit invocation control %q; use the corresponding roster field where available", a.ID, flag)
 		}
 	}
-	configFlags := map[string]string{
-		"codex":  "--config -c --profile -p",
-		"claude": "--settings --setting-sources",
-	}
-	if (readOnly || a.ReadOnly) && (a.HasRuntimePermissionArgs(args) || hasArgumentFlag(args, configFlags[a.Runtime])) {
+
+	if (readOnly || a.ReadOnly) && (a.HasRuntimePermissionArgs(args) || hasArgumentFlag(args, info.ConfigFlags)) {
 		return nil, fmt.Errorf("agent %q: runtimeArgs permission options conflict with Jevkit-enforced read-only execution", a.ID)
 	}
 	if a.Tools != nil && (disabled(a.Tools.Shell) || disabled(a.Tools.Web) || disabled(a.Tools.Delegate)) {
@@ -69,19 +61,15 @@ func disabled(value *bool) bool { return value != nil && !*value }
 // HasRuntimePermissionArgs reports an explicit user choice that replaces the
 // adapter's default permission mode. Explicit read-only assignments reject it.
 func (a Agent) HasRuntimePermissionArgs(args []string) bool {
-	flags := map[string]string{
-		"codex":       "--sandbox -s --full-auto --dangerously-bypass-approvals-and-sandbox --yolo --ask-for-approval -a",
-		"claude":      "--permission-mode --dangerously-skip-permissions",
-		"cursor":      "--mode --force -f --yolo --sandbox",
-		"antigravity": "--mode --dangerously-skip-permissions --sandbox",
-	}
-	return hasArgumentFlag(args, flags[a.Runtime])
+
+	info, _ := RuntimeInfo(a.Runtime)
+	return hasArgumentFlag(args, info.PermissionFlags)
 }
 
 func hasArgumentFlag(args []string, flags string) bool {
 	for _, arg := range args {
 		flag, _, _ := strings.Cut(arg, "=")
-		for _, candidate := range strings.Fields(flags) {
+		for candidate := range strings.FieldsSeq(flags) {
 			if flag == candidate || len(candidate) == 2 && strings.HasPrefix(flag, candidate) && !strings.HasPrefix(flag, "--") {
 				return true
 			}
@@ -96,8 +84,7 @@ func (a Agent) RuntimeArgsFingerprint() string {
 	if strings.TrimSpace(a.RuntimeArgs) == "" {
 		return ""
 	}
-	digest := sha256.Sum256([]byte(a.RuntimeArgs))
-	return hex.EncodeToString(digest[:])
+	return textutil.SHA256Hex([]byte(a.RuntimeArgs))
 }
 
 func splitRuntimeArgs(raw string) ([]string, error) {

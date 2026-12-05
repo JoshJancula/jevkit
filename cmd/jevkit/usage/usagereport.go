@@ -132,7 +132,7 @@ type UsageReport struct {
 }
 
 func (a *App) AllUsageRuns() ([]ledger.Run, error) {
-	entries, err := os.ReadDir(a.SDLCRunsDir())
+	saved, err := a.LoadRuns()
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -140,13 +140,8 @@ func (a *App) AllUsageRuns() ([]ledger.Run, error) {
 		return nil, err
 	}
 	var runs []ledger.Run
-	for _, entry := range entries {
-		if !entry.IsDir() || !app.RunIDPattern.MatchString(entry.Name()) {
-			continue
-		}
-		if run, err := ledger.Open(a.SDLCRunsDir(), entry.Name()).ReadRun(); err == nil {
-			runs = append(runs, run)
-		}
+	for _, run := range saved {
+		runs = append(runs, run)
 	}
 	sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt < runs[j].CreatedAt })
 	return runs, nil

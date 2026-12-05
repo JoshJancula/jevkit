@@ -2,6 +2,7 @@ package jev
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -206,6 +207,12 @@ func (q ScoreQuestion) MarshalJSON() ([]byte, error) {
 
 // Request is one SystemOne call. QuestionSetID is local routing metadata
 // (fixture lookup, decision records); it is never serialized onto the wire.
+// Asker sends one request to Jev. *Client implements it; wrappers add
+// redaction, auditing and usage recording around it.
+type Asker interface {
+	Ask(ctx context.Context, req Request) (*Response, error)
+}
+
 type Request struct {
 	QuestionSetID string `json:"-"`
 	// State is a plain string (the ergonomic default) or literal JSON text
@@ -252,7 +259,7 @@ func (r Request) Validate() error {
 }
 
 // Answer is a sealed set: NoulAnswer, ChoiceAnswer and ScoreAnswer.
-type Answer interface{ answerType() string }
+type Answer interface{ Kind() string }
 
 // NoulAnswer is the answer to a noul question.
 type NoulAnswer struct{ Noul float64 }
@@ -278,9 +285,9 @@ type ScoreAnswer struct {
 	RawDistribution json.RawMessage
 }
 
-func (NoulAnswer) answerType() string   { return "noul" }
-func (ChoiceAnswer) answerType() string { return "choice" }
-func (ScoreAnswer) answerType() string  { return "score" }
+func (NoulAnswer) Kind() string   { return "noul" }
+func (ChoiceAnswer) Kind() string { return "choice" }
+func (ScoreAnswer) Kind() string  { return "score" }
 
 // Usage reports token accounting from the API.
 type Usage struct {

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/cmd/jevkit/internal/testkit"
 	usagecmd "github.com/JoshJancula/jevkit/cmd/jevkit/usage"
@@ -99,7 +101,7 @@ func fanoutRoster(t *testing.T, a *App) {
 			"codex": {Write: true}, "cursor": {Write: true}, "opencode": {Write: true},
 		}}
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: impl-a, roles: [implementer], rubric: Build A., via: runtime, runtime: cursor, model: a}
@@ -143,9 +145,9 @@ func seedApprovedFanout(t *testing.T, a *App, runID string, parallelize bool, ex
 	if err := store.WriteArtifact(adaptive.ArtifactChecks, checks); err != nil {
 		t.Fatal(err)
 	}
-	planDig := adaptive.DigestHex(plan)
-	checksDig := adaptive.DigestHex(checks)
-	subDig := adaptive.DigestHex(raw)
+	planDig := textutil.SHA256Hex(plan)
+	checksDig := textutil.SHA256Hex(checks)
+	subDig := textutil.SHA256Hex(raw)
 	st := *run.Adaptive
 	st.Stage = adaptive.Implementing
 	st.PlanRevision = planDig
@@ -196,7 +198,7 @@ func TestFanoutTwoWayConcurrentDrive(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 
-	if err := a.sdlcDrive(context.Background(), id); err != nil {
+	if err := a.drive(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
@@ -242,14 +244,14 @@ func TestFanoutDependentWaitsForParents(t *testing.T) {
 		ID: "docs", Objective: "Docs work", ExpectedOutput: "docs", OwnedPaths: []string{"docs/"},
 		MergeOrder: 3, DependsOn: []string{"api", "ui"}, AcceptanceCriteria: []string{"ok"},
 	})
-	if err := a.sdlcDrive(context.Background(), id); err != nil {
+	if err := a.drive(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	if stored.Fanout.Subtasks["docs"].Status != adaptive.SubtaskPending {
 		t.Fatalf("docs should still be pending after first wave: %+v", stored.Fanout.Subtasks["docs"])
 	}
-	if err := a.sdlcDrive(context.Background(), id); err != nil && !strings.Contains(err.Error(), "fanout") {
+	if err := a.drive(context.Background(), id); err != nil && !strings.Contains(err.Error(), "fanout") {
 		t.Fatal(err)
 	}
 	stored, _ = ledger.Open(a.SDLCRunsDir(), id).ReadRun()
@@ -266,7 +268,7 @@ func TestFanoutDuplicateDriveDoesNotDoubleLaunch(t *testing.T) {
 	exec := &fanoutFakeExecutor{block: block, replies: map[string]worker.Reply{"": {Outcome: "changed", Content: "diff"}}}
 	a.SdlcExecutor = exec
 	// Use only one implementer so second ready subtask cannot start; focus on duplicate of same slot.
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: impl-a, roles: [implementer], rubric: Build., via: runtime, runtime: cursor, model: a}
@@ -291,16 +293,14 @@ agents:
 	}
 	var wg sync.WaitGroup
 	errsCh := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			errsCh <- store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 				return s.Reserve("api", adaptive.Assignment{
 					InvocationID: a.newRunID(now), AgentID: "impl-a", Binding: "runtime:cursor:a", Role: "implementer",
 				}, "/wt", adaptive.WorkspaceWorktree, "lease", now)
 			})
-		}()
+		})
 	}
 	wg.Wait()
 	close(errsCh)
@@ -335,7 +335,7 @@ func TestFanoutBudgetExhaustionPauses(t *testing.T) {
 	if err := store.WriteRun(runRec); err != nil {
 		t.Fatal(err)
 	}
-	err := a.sdlcDrive(context.Background(), id)
+	err := a.drive(context.Background(), id)
 	stored, _ := store.ReadRun()
 	if stored.Adaptive.Outcome != "fanout-budget-exhausted" && (err == nil || !strings.Contains(err.Error(), "budget")) {
 		t.Fatalf("expected budget pause: outcome=%s err=%v", stored.Adaptive.Outcome, err)
@@ -353,7 +353,7 @@ func TestFanoutUnavailableIsolationPauses(t *testing.T) {
 	}
 	id := strings.Fields(out)[1]
 	seedApprovedFanout(t, a, id, true)
-	_ = a.sdlcDrive(context.Background(), id)
+	_ = a.drive(context.Background(), id)
 	stored, _ := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	// With parallelize and no isolation, first admission degrades to sequential.
 	// Force unavailable by marking a writable in-flight without worktree support via schedule pause path:
@@ -363,7 +363,7 @@ func TestFanoutUnavailableIsolationPauses(t *testing.T) {
 	// Drive again after manually injecting an in-flight writable sequential slot.
 	now := a.Clock()
 	store := ledger.Open(a.SDLCRunsDir(), id)
-	_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		st := s.Subtasks["api"]
 		st.Status = adaptive.SubtaskRunning
 		st.ReadOnly = false
@@ -375,7 +375,7 @@ func TestFanoutUnavailableIsolationPauses(t *testing.T) {
 		s.PauseReason = ""
 		return nil
 	})
-	_ = a.sdlcDrive(context.Background(), id)
+	_ = a.drive(context.Background(), id)
 	stored, _ = ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	ui := stored.Fanout.Subtasks["ui"]
 	if ui.Status == adaptive.SubtaskSucceeded || ui.Status == adaptive.SubtaskRunning || ui.Status == adaptive.SubtaskReserved {
@@ -399,7 +399,7 @@ func TestFanoutCancellationAndCrashRecovery(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(ctx, id) }()
+	go func() { done <- a.drive(ctx, id) }()
 	for exec.started.Load() == 0 {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -420,7 +420,7 @@ func TestFanoutCancellationAndCrashRecovery(t *testing.T) {
 
 	// Crash recovery: leave a running lease with dead pid, then drive reconciles.
 	store := ledger.Open(a.SDLCRunsDir(), id)
-	_ = store.UpdateFanout(a.Clock(), func(r *ledger.Run, s *adaptive.Schedule) error {
+	_ = store.ReserveFanoutSlot(a.Clock(), func(r *ledger.Run, s *adaptive.Schedule) error {
 		st := s.Subtasks["api"]
 		st.Status = adaptive.SubtaskRunning
 		st.PID = 1 << 28 // unlikely live
@@ -435,7 +435,7 @@ func TestFanoutCancellationAndCrashRecovery(t *testing.T) {
 	})
 	exec2 := &fanoutFakeExecutor{replies: map[string]worker.Reply{"": {Outcome: "changed", Content: "diff"}}}
 	a.SdlcExecutor = exec2
-	_ = a.sdlcDrive(context.Background(), id)
+	_ = a.drive(context.Background(), id)
 	stored, _ = store.ReadRun()
 	if stored.Fanout.Subtasks["api"].Status == adaptive.SubtaskRunning && stored.Fanout.Subtasks["api"].LeaseOwner == "dead-lease" {
 		t.Fatalf("dead lease not reconciled: %+v", stored.Fanout.Subtasks["api"])
@@ -457,7 +457,7 @@ func TestFanoutTimeoutMarksSubtask(t *testing.T) {
 	}
 	id := strings.Fields(out)[1]
 	seedApprovedFanout(t, a, id, true)
-	_ = a.sdlcDrive(context.Background(), id)
+	_ = a.drive(context.Background(), id)
 	stored, _ := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	api := stored.Fanout.Subtasks["api"]
 	if api.Status != adaptive.SubtaskFailed && api.Status != adaptive.SubtaskTimedOut {
@@ -477,7 +477,7 @@ func TestFanoutSequentialWhenIsolationUnavailableSingleWriter(t *testing.T) {
 	}
 	id := strings.Fields(out)[1]
 	seedApprovedFanout(t, a, id, true)
-	if err := a.sdlcDrive(context.Background(), id); err != nil && !strings.Contains(storedOutcome(t, a, id), "fanout") {
+	if err := a.drive(context.Background(), id); err != nil && !strings.Contains(storedOutcome(t, a, id), "fanout") {
 		// may pause awaiting integration after sequential completion of one then need another drive
 		_ = err
 	}
@@ -523,7 +523,7 @@ func TestFanoutUsesRealGitWorktreeWhenAvailable(t *testing.T) {
 	}
 	id := strings.Fields(out)[1]
 	seedApprovedFanout(t, a, id, true)
-	if err := a.sdlcDrive(context.Background(), id); err != nil {
+	if err := a.drive(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
@@ -550,7 +550,7 @@ func TestFanoutIntegrationCleanMergeAndNoDoubleApply(t *testing.T) {
 	}
 	id := strings.Fields(out)[1]
 	seedApprovedFanout(t, a, id, true)
-	if err := a.sdlcDrive(context.Background(), id); err != nil {
+	if err := a.drive(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	store := ledger.Open(a.SDLCRunsDir(), id)
@@ -571,7 +571,7 @@ func TestFanoutIntegrationCleanMergeAndNoDoubleApply(t *testing.T) {
 		t.Fatalf("decision artifact: %s %v", dec, err)
 	}
 	// Second integrate must not double-apply.
-	if err := a.sdlcIntegrateFanout(context.Background(), id, store, stored); err != nil {
+	if err := a.integrateFanout(context.Background(), id, store, stored); err != nil {
 		t.Fatal(err)
 	}
 	again, _ := store.ReadRun()
@@ -596,7 +596,7 @@ func TestFanoutIntegrationFailedWorkerRepair(t *testing.T) {
 	}
 	id := strings.Fields(out)[1]
 	seedApprovedFanout(t, a, id, true)
-	_ = a.sdlcDrive(context.Background(), id)
+	_ = a.drive(context.Background(), id)
 	stored, _ := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	if stored.Integration == nil || stored.Integration.Status != adaptive.IntegrationStatusRepair {
 		t.Fatalf("expected repair: %+v outcome=%s", stored.Integration, stored.Adaptive.Outcome)
@@ -621,7 +621,7 @@ func TestFanoutIntegrationOverlappingEdits(t *testing.T) {
 	}
 	id := strings.Fields(out)[1]
 	seedApprovedFanout(t, a, id, true)
-	_ = a.sdlcDrive(context.Background(), id)
+	_ = a.drive(context.Background(), id)
 	stored, _ := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	// shared/x.go is outside api/ and web/ owned scopes → repair/conflict.
 	if stored.Integration == nil || (stored.Integration.Status != adaptive.IntegrationStatusRepair && stored.Integration.Status != adaptive.IntegrationStatusPaused) {
@@ -713,8 +713,8 @@ func TestFanoutOneVsMultipleAgentsMeasurementReport(t *testing.T) {
 		seedApprovedFanout(t, a, id, parallelize)
 		started := time.Now()
 		var lastAPI, lastUI adaptive.SubtaskRecord
-		for drives = 0; drives < 8; drives++ {
-			_ = a.sdlcDrive(context.Background(), id)
+		for drives = range 8 {
+			_ = a.drive(context.Background(), id)
 			stored, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 			if err != nil {
 				t.Fatal(err)

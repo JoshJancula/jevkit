@@ -196,7 +196,7 @@ func Generate(opts Options) ([]Result, error) {
 
 	var results []Result
 	for _, host := range Hosts {
-		res, err := generateHost(opts.RepoRoot, templatesRoot, outRoot, host, version)
+		res, err := generateHost(templatesRoot, outRoot, host, version)
 		if err != nil {
 			return nil, err
 		}
@@ -205,7 +205,7 @@ func Generate(opts Options) ([]Result, error) {
 	return results, nil
 }
 
-func generateHost(repoRoot, templatesRoot, outRoot, host, version string) (Result, error) {
+func generateHost(templatesRoot, outRoot, host, version string) (Result, error) {
 	specs, err := hostSpecs(host)
 	if err != nil {
 		return Result{}, err
@@ -245,14 +245,11 @@ func generateHost(repoRoot, templatesRoot, outRoot, host, version string) (Resul
 	if err != nil {
 		return Result{}, err
 	}
-	metaRel := generatedMetaName
-	if err := writeFile(filepath.Join(hostDir, metaRel), string(metaBytes)+"\n", 0o644); err != nil {
+	if err := writeFile(filepath.Join(hostDir, generatedMetaName), string(metaBytes)+"\n", 0o644); err != nil {
 		return Result{}, err
 	}
-	files = append(files, metaRel)
+	files = append(files, generatedMetaName)
 	sort.Strings(files)
-
-	_ = repoRoot
 	return Result{Host: host, Dir: hostDir, Files: files}, nil
 }
 

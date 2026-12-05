@@ -21,7 +21,7 @@ import (
 func TestBudgetResumeSameRunPreservesProgressAndSnapshot(t *testing.T) {
 	a := newApp(t)
 	stageTestRoster(t, a)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxAssignments: 1\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxAssignments: 1\n")
 	f := &fakeSDLCExecutor{replies: []worker.Reply{{Outcome: "planned", Content: "Saved plan.", SessionID: "planner-session"}, {Outcome: "changed", Content: "diff --git a/a b/a\n+new\n"}, {Outcome: "approved"}}}
 	a.SdlcExecutor = f
 	code, out, errs := run(a, "", "sdlc", "run", "feature", "--task", "implement", "--auto")
@@ -43,7 +43,7 @@ func TestBudgetResumeSameRunPreservesProgressAndSnapshot(t *testing.T) {
 		t.Fatalf("plain resume approved budget: %d %s %s", code, out, errs)
 	}
 	// Project edits affect new runs, not this run's allowance.
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxAssignments: 99\n")
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxAssignments: 99\n")
 	code, _, _ = run(a, "", "sdlc", "resume", id)
 	if code == app.ExitOK {
 		t.Fatal("project edit silently extended existing run")
@@ -90,14 +90,14 @@ func TestBudgetAdmittedParallelResultsDrainAndComplete(t *testing.T) {
 	if err := store.WriteRun(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcRecordResult(r.RunID, adaptive.Result{InvocationID: "one", AgentID: "one", Outcome: "approved", Revision: "diff", CostUSD: 1.5}, "responses/one.txt", []byte("review one")); err != nil {
+	if err := a.recordResult(r.RunID, adaptive.Result{InvocationID: "one", AgentID: "one", Outcome: "approved", Revision: "diff", CostUSD: 1.5}, "responses/one.txt", []byte("review one")); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = store.ReadRun()
 	if r.Adaptive.Stage != adaptive.Draining || len(r.Adaptive.Assignments) != 1 || len(r.Adaptive.Assessments) != 1 {
 		t.Fatalf("lost admitted work: %+v", r.Adaptive)
 	}
-	if err := a.sdlcRecordResult(r.RunID, adaptive.Result{InvocationID: "two", AgentID: "two", Outcome: "approved", Revision: "diff"}, "responses/two.txt", []byte("review two")); err != nil {
+	if err := a.recordResult(r.RunID, adaptive.Result{InvocationID: "two", AgentID: "two", Outcome: "approved", Revision: "diff"}, "responses/two.txt", []byte("review two")); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = store.ReadRun()
@@ -283,7 +283,7 @@ func TestBudgetLegacyTimeAndObservationalGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(store.Dir + "/run.json")
-	text := a.sdlcRecoveryNext(r, r.RunID)
+	text := a.recoveryNext(r, r.RunID)
 	if !strings.Contains(text, "--add-assignments 5") || !strings.Contains(text, "--add-time 90m") || !strings.Contains(text, "estimated") || strings.Contains(text, "start a new") {
 		t.Fatalf("guidance: %s", text)
 	}

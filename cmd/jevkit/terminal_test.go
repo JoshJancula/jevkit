@@ -40,7 +40,7 @@ func TestColoredAgentTableStaysAligned(t *testing.T) {
 		t.Fatalf("agents: %d %q %q", code, out, err)
 	}
 	width := 0
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if !strings.HasPrefix(line, "│") || !strings.HasSuffix(line, "│") {
 			continue
 		}

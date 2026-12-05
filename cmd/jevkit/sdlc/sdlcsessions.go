@@ -23,7 +23,7 @@ func (a *App) setRunSessionStrategy(id, strategy string) error {
 	if !app.RunIDPattern.MatchString(id) {
 		return app.Usagef("invalid run ID")
 	}
-	store := ledger.Open(a.SDLCRunsDir(), id)
+	store := a.RunStore(id)
 	return store.WithRunLock(func() error {
 		r, err := store.ReadRun()
 		if err != nil {
@@ -104,7 +104,7 @@ func sessionCompactAvailable(runtime string) bool {
 }
 
 func (a *App) pauseSessionRecovery(runID string, assignment adaptive.Assignment, cause error) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	if err := store.WithRunLock(func() error {
 		r, err := store.ReadRun()
 		if err != nil {
@@ -113,7 +113,7 @@ func (a *App) pauseSessionRecovery(runID string, assignment adaptive.Assignment,
 		if err := a.completeBudget(&r, assignment.InvocationID, false, 0); err != nil {
 			return err
 		}
-		r.Adaptive.Pause("session-recovery-required")
+		r.Adaptive.Pause(adaptive.OutcomeSessionRecoveryRequired)
 		r.Adaptive.PendingReason = cause.Error()
 		return store.WriteRun(r)
 	}); err != nil {
@@ -196,7 +196,11 @@ func (a *App) saveInvocationUsage(store *ledger.Store, assignment adaptive.Assig
 			r.Usage = append(r.Usage, u)
 		}
 		if reply.CostReported || reply.CostUSD > 0 {
-			_, err := a.updateBudget(r, mustPolicy(a), func(b *ledger.Budget) error {
+			pol, perr := a.policy()
+			if perr != nil {
+				return perr
+			}
+			_, err := a.updateBudget(r, pol, func(b *ledger.Budget) error {
 				prior := b.Reservations[assignment.InvocationID]
 				if reply.CostUSD > prior.CostUSD {
 					b.Usage.CostUSD += reply.CostUSD - prior.CostUSD

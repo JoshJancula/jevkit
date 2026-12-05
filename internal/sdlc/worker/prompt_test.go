@@ -89,7 +89,7 @@ func TestPromptEfficiencyFixtureReport(t *testing.T) {
 	beforeLayout := beforePromptLayout(req)
 	after := buildPrompt(req)
 	started := time.Now()
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		_ = buildPrompt(req)
 	}
 	elapsed := time.Since(started) / 200

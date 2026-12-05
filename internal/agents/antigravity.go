@@ -20,9 +20,6 @@ const legacyAntigravityHookMarker = "hook antigravity"
 
 const AntigravityPreToolMarker = "_runtime dispatch --protocol 1 antigravity pre-tool"
 
-// AntigravityPostToolMarker is retained for removal of old telemetry hooks.
-const AntigravityPostToolMarker = "_runtime dispatch --protocol 1 antigravity post-tool"
-
 // AntigravityHooksGroup is the top-level group key written into .agents/hooks.json
 // (ralph uses "ralph-native"; jevkit owns its own group).
 const AntigravityHooksGroup = "jevkit"
@@ -62,12 +59,10 @@ func (a *Antigravity) Name() string { return AntigravityName }
 
 func (a *Antigravity) Capabilities() Capabilities {
 	return Capabilities{
-		PreTool:        true,
-		PreToolRewrite: true,
+		PreTool: true,
 		// Antigravity's PostToolUse payload has no command or output, so the
 		// installed integration uses no post-tool hook at all.
-		PostTool:      false,
-		OutputReplace: false,
+		PostTool: false,
 	}
 }
 

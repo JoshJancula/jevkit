@@ -2,9 +2,12 @@ package util
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
 
 	"github.com/spf13/cobra"
 
@@ -95,22 +98,32 @@ func (a *App) runtimeAgent(ctx context.Context, name string) (agents.Agent, stri
 	if securityCfg != nil && (securityCfg.JevScoring || securityCfg.Injection.Mode != "off") {
 		securityCfg.Asker = app.UsageOrigin(a.SecurityAsker(ctx), "hook", name)
 	}
+	rc, redactor, _ := a.Redaction(nil)
+	var neverSend *redactconfig.NeverSend
+	if rc != nil {
+		neverSend = rc.NeverSend
+	}
+	if securityCfg != nil {
+		securityCfg.Redactor = redactor
+	}
 	reg, _ := registry.Load()
 	decider := &registry.Decider{Registry: reg, StateDir: a.StateHome(), Getenv: a.Getenv}
 	switch typed := base.(type) {
 	case *agents.Claude:
 		clone := *typed
 		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.Redactor, clone.NeverSend = redactor, neverSend
 		clone.Security, clone.SecurityDecider = securityCfg, decider
 		return &clone, loadError
 	case *agents.Cursor:
 		clone := *typed
 		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.Redactor, clone.NeverSend = redactor, neverSend
 		clone.Security, clone.SecurityDecider = securityCfg, decider
 		return &clone, loadError
 	case *agents.Codex:
 		clone := *typed
-		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.StateDir = a.StateHome()
 		clone.Security, clone.SecurityDecider = securityCfg, decider
 		return &clone, loadError
 	case *agents.Antigravity:
@@ -121,6 +134,7 @@ func (a *App) runtimeAgent(ctx context.Context, name string) (agents.Agent, stri
 	case *agents.OpenCode:
 		clone := *typed
 		clone.Asker, clone.StateDir, clone.Policy = client, a.StateHome(), policy
+		clone.Redactor, clone.NeverSend = redactor, neverSend
 		return &clone, loadError
 	default:
 		return base, loadError
@@ -141,13 +155,6 @@ func parseHookEvent(name string) (agents.Event, bool) {
 }
 
 func (a *App) hookTimeout() time.Duration {
-	ms := a.Getenv("JEVKIT_HOOK_TIMEOUT_MS")
-	if ms == "" {
-		return agents.DefaultTimeout
-	}
-	n, err := strconv.Atoi(ms)
-	if err != nil || n <= 0 {
-		return agents.DefaultTimeout
-	}
-	return time.Duration(n) * time.Millisecond
+	ms := textutil.PositiveInt(a.Getenv("JEVKIT_HOOK_TIMEOUT_MS"), int(agents.DefaultTimeout/time.Millisecond))
+	return time.Duration(ms) * time.Millisecond
 }

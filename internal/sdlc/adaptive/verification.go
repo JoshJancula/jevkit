@@ -3,7 +3,8 @@ package adaptive
 import (
 	"fmt"
 	"strings"
-	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // Artifact paths for supervisor-owned verification under the run.
@@ -132,7 +133,7 @@ func FormatReceiptsForAssessor(receipts []CheckReceipt, candidateFingerprint str
 		}
 		line := fmt.Sprintf("- %s: %s", r.CheckID, status)
 		if r.Detail != "" {
-			line += " (" + BoundPendingDetail(r.Detail, 120) + ")"
+			line += " (" + textutil.Ellipsis(strings.TrimSpace(r.Detail), 120) + ")"
 		}
 		if r.OutputPath != "" {
 			line += " log=" + r.OutputPath
@@ -144,21 +145,12 @@ func FormatReceiptsForAssessor(receipts []CheckReceipt, candidateFingerprint str
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// BoundPendingDetail truncates a detail string for prompt injection.
-func BoundPendingDetail(s string, max int) string {
-	s = strings.TrimSpace(s)
-	if max <= 0 || len(s) <= max {
-		return s
-	}
-	return s[:max] + "…"
-}
-
 // ApplyVerificationResult stores receipts on adaptive state during the verifying
 // stage. On failure, timeout, or invalidation it returns to implementation when
 // revision/run budgets remain; exhaustion pauses with a recovery message.
 // Assessors are assigned only after a successful verification for the same
 // candidate (stage becomes assessing).
-func ApplyVerificationResult(st *State, rec VerificationRecord, now time.Time) error {
+func ApplyVerificationResult(st *State, rec VerificationRecord) error {
 	if st == nil {
 		return fmt.Errorf("adaptive: nil state")
 	}
@@ -181,24 +173,22 @@ func ApplyVerificationResult(st *State, rec VerificationRecord, now time.Time) e
 			return nil
 		}
 		if st.BudgetExhausted() {
-			st.Pause("assignment-budget-exhausted")
+			st.Pause(OutcomeAssignmentBudgetExhausted)
 			st.PendingReason = recoveryMessage(reason, "assignment/cost budget exhausted; extend this run explicitly after inspecting the failure summary")
 			return nil
 		}
 		if !st.TreeBudget && st.MaxRevisions > 0 && st.RevisionCount >= st.MaxRevisions {
-			st.Pause("revision-budget-exhausted")
+			st.Pause(OutcomeRevisionBudgetExhausted)
 			st.PendingReason = recoveryMessage(reason, "revision budget exhausted; saved run limits are fixed. Inspect the failure summary, then start a new run with a tighter plan or a higher policy limit")
 			return nil
 		}
 		st.Stage = Implementing
 		st.PendingReason = reason
-		_ = now
 		return nil
 	}
 	st.Stage = Assessing
 	st.PendingReason = ""
 	st.Outcome = ""
-	_ = now
 	return nil
 }
 
@@ -223,8 +213,6 @@ func boundPending(summary, path string) string {
 	if summary == "" {
 		return "verification failed; inspect " + path
 	}
-	if len(summary) > 512 {
-		summary = summary[:512] + "…"
-	}
+	summary = textutil.Ellipsis(summary, 512)
 	return summary + " (full summary: " + path + ")"
 }

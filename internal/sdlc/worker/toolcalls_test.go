@@ -11,10 +11,10 @@ func TestToolCallCounterFixtures(t *testing.T) {
 		runtime string
 		want    *int64
 	}{
-		{"claude", int64Ptr(2)},
-		{"cursor", int64Ptr(1)},
-		{"codex", int64Ptr(2)},
-		{"opencode", int64Ptr(2)},
+		{"claude", new(int64(2))},
+		{"cursor", new(int64(1))},
+		{"codex", new(int64(2))},
+		{"opencode", new(int64(2))},
 		{"antigravity", nil},
 	} {
 		t.Run(tc.runtime, func(t *testing.T) {
@@ -48,8 +48,8 @@ func TestToolCallCounterUnknownWithoutEvents(t *testing.T) {
 	// counted; a result-only stream cannot establish a zero.
 	counter := newToolCallCounter("antigravity", true)
 	_, _ = counter.Write([]byte("{\"event\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"one\"}]}}"))
-	assertOptionalInt64(t, "antigravity tool calls", counter.result(), int64Ptr(1))
+	assertOptionalInt64(t, "antigravity tool calls", counter.result(), new(int64(1)))
 	zero := newToolCallCounter("codex", true)
 	_, _ = zero.Write([]byte("{\"type\":\"item.completed\",\"item\":{\"id\":\"msg\",\"type\":\"agent_message\"}}"))
-	assertOptionalInt64(t, "known zero", zero.result(), int64Ptr(0))
+	assertOptionalInt64(t, "known zero", zero.result(), new(int64(0)))
 }

@@ -5,18 +5,18 @@
 package usage
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/jsonl"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 
 	"github.com/JoshJancula/jevkit/internal/filelock"
 )
@@ -66,31 +66,7 @@ func Append(stateDir string, rec Record) error {
 		rec.UsageSource = SourceUnavailable
 	}
 	rec.InputTokens, rec.OutputTokens = max(rec.InputTokens, 0), max(rec.OutputTokens, 0)
-	line, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-
-	path := Path(stateDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	l, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer l.Release()
-
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return jsonl.Append(Path(stateDir), rec)
 }
 
 // RemoveRuns rewrites the usage log to drop every record whose RunID is in
@@ -137,27 +113,7 @@ func RemoveRuns(stateDir string, runIDs map[string]bool) (removed int, err error
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
-	tmp, err := os.CreateTemp(dir, ".tmp-usage-*")
-	if err != nil {
-		return 0, err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return 0, err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return 0, err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return 0, err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
+	if err := fsutil.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		return 0, err
 	}
 	return removed, nil
@@ -185,31 +141,8 @@ func CountRuns(stateDir string, runIDs map[string]bool) (int, error) {
 // ReadRecords returns every parseable record in path. A missing file yields
 // none; blank and malformed lines are skipped.
 func ReadRecords(path string) ([]Record, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	var out []Record
-	r := bufio.NewReader(f)
-	for {
-		line, err := r.ReadBytes('\n')
-		if line = bytes.TrimSpace(line); len(line) > 0 {
-			var rec Record
-			if json.Unmarshal(line, &rec) == nil {
-				out = append(out, rec)
-			}
-		}
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return out, err
-		}
-	}
+	out, _, err := jsonl.Read[Record](path)
+	return out, err
 }
 
 // Filter selects records. Empty fields match everything. Fixture-transport

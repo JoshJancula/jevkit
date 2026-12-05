@@ -3,18 +3,18 @@ package util
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
 
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
+	"github.com/JoshJancula/jevkit/internal/agents"
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security"
@@ -46,11 +46,8 @@ func (a *App) shellWrapperCmd() *cobra.Command {
 	return c
 }
 
-func (a *App) runShellWrapper(workspace, runtime, command string) error {
-	return a.runShellWrapperSession(workspace, runtime, command, "")
-}
-
 func (a *App) runShellWrapperSession(workspace, runtime, command, session string) error {
+	ctx := audit.Track(context.Background())
 	opts := a.SecurityLoadOptions()
 	// The wrapper's explicit workspace is authoritative even when the
 	// process's current directory differs from the invoking project.
@@ -85,10 +82,11 @@ func (a *App) runShellWrapperSession(workspace, runtime, command, session string
 		}
 		pointer, storeErr := a.storeShellResult(runtime, raw)
 		if storeErr == nil {
-			cfg.Asker = app.UsageOrigin(a.SecurityAsker(context.Background()), "shell-wrapper", runtime)
+			cfg.Asker = app.UsageOrigin(a.SecurityAsker(ctx), "shell-wrapper", runtime)
+			_, cfg.Redactor, _ = a.Redaction(nil)
 			reg, _ := registry.Load()
 			decider := &registry.Decider{Registry: reg, StateDir: a.StateHome(), Getenv: a.Getenv}
-			v := security.CheckInjection(context.Background(), cfg, security.InjectionRequest{Body: raw, Runtime: runtime, Tool: "shell", ToolInput: command, Workspace: workspace, SessionKey: session, RawPointer: pointer, SDLCRunID: a.Getenv("JEVKIT_SDLC_RUN_ID")}, decider)
+			v := security.CheckInjection(ctx, cfg, security.InjectionRequest{Body: raw, Runtime: runtime, Tool: "shell", ToolInput: command, Workspace: workspace, SessionKey: session, RawPointer: pointer, SDLCRunID: a.Getenv("JEVKIT_SDLC_RUN_ID")}, decider)
 			if v.Halt {
 				rec, e := review.Create(a.StateHome(), review.Record{Runtime: runtime, SessionKey: session, Workspace: workspace, Tool: "shell", ToolInput: command, Score: v.Score, Confidence: v.Confidence, Reason: v.Reason, HeuristicHits: v.Hits, Excerpt: v.Excerpt, RawPointer: pointer, ContentSHA256: v.Hash, SDLCRunID: a.Getenv("JEVKIT_SDLC_RUN_ID")})
 				if e == nil {
@@ -109,12 +107,18 @@ func (a *App) runShellWrapperSession(workspace, runtime, command, session string
 		pointer, storeErr := a.storeShellResult(runtime, raw)
 		if storeErr == nil {
 			if app.Truthy(a.Getenv("JEVKIT_COMPACT")) {
-				asker, policy := a.CompactionClient(context.Background())
+				asker, policy := a.CompactionClient(ctx)
+				rc, redactor, _ := a.Redaction(nil)
+				var neverSend *redactconfig.NeverSend
+				if rc != nil {
+					neverSend = rc.NeverSend
+				}
 				asker = app.UsageOrigin(asker, "shell-wrapper", runtime)
 				if asker != nil {
-					jr, result := compact.JevCompact(command, raw, "", exitStatus, asker, compact.JevOptions{
+					jr, result := compact.JevCompact(ctx, command, raw, "", exitStatus, asker, compact.JevOptions{
 						Enabled: true, Shadow: app.Truthy(a.Getenv("JEVKIT_COMPACT_SHADOW")),
 						StateDir: a.StateHome(), RawPointer: pointer, AuthoritativeExit: true, Policy: policy, Runtime: runtime,
+						Redactor: redactor, NeverSend: neverSend,
 					})
 					if result.Compacted && !app.Truthy(a.Getenv("JEVKIT_COMPACT_SHADOW")) {
 						body, compacted = jr.Body, true
@@ -157,23 +161,8 @@ func compactShellResult(command, output string, exitStatus int, generic string) 
 }
 
 func (a *App) storeShellResult(runtime, body string) (string, error) {
-	if strings.TrimSpace(a.StateDir) == "" {
-		return "", errors.New("state directory unavailable")
-	}
 	if runtime == "" {
 		runtime = "shell"
 	}
-	idBytes := make([]byte, 12)
-	if _, err := rand.Read(idBytes); err != nil {
-		return "", err
-	}
-	dir := filepath.Join(a.StateDir, "tool-results", runtime)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, hex.EncodeToString(idBytes)+".log")
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		return "", err
-	}
-	return path, nil
+	return agents.StoreRawResult(a.StateDir, runtime, body)
 }

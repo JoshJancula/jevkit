@@ -9,24 +9,25 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/catalog"
-	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
 
-// sdlcCmd groups the SDLC workflow commands.
-func (a *App) sdlcCmd() *cobra.Command {
+// cmd groups the SDLC workflow commands.
+func (a *App) cmd() *cobra.Command {
 	c := a.Group("sdlc", "run work with enrolled agents and optional decision workflows",
-		a.sdlcValidateCmd(), a.sdlcExplainCmd(), a.sdlcListCmd(), a.sdlcCreateCmd(),
-		a.sdlcAgentsCmd(), a.sdlcDoctorCmd(), a.sdlcIntegrationsCmd(), a.sdlcRunCmd(), a.sdlcResumeCmd(),
-		a.sdlcLogsCmd(), a.sdlcWatchCmd(), a.sdlcUsageCmd(), a.sdlcRunsCmd(), a.sdlcShowCmd(),
-		a.sdlcDeleteCmd(), a.sdlcPruneCmd(),
-		a.sdlcInitCmd(), a.sdlcStartCmd(), a.sdlcNextCmd(), a.sdlcReportCmd(), a.sdlcDriveCmd())
+		a.validateCmd(), a.explainCmd(), a.listCmd(), a.createCmd(),
+		a.agentsCmd(), a.doctorCmd(), a.integrationsCmd(), a.runCmd(), a.resumeCmd(),
+		a.logsCmd(), a.watchCmd(), a.usageCmd(), a.runsCmd(), a.showCmd(),
+		a.deleteCmd(), a.pruneCmd(),
+		a.initCmd(), a.startCmd(), a.nextCmd(), a.reportCmd(), a.driveCmd())
 	c.Long = `Run an SDLC task with enrolled agents.
 
 Normal CLI flow:
@@ -44,10 +45,10 @@ optional Jevkit hooks and tool-output compaction for SDLC CLI agents.`
 	return c
 }
 
-// sdlcCatalogPaths returns the paths sdlcAgentsCmd loads from: the project's
+// catalogPaths returns the paths agentsCmd loads from: the project's
 // and user's native Claude Code agent directories, the project runtime
 // ledger, and the user-level ledger override.
-func (a *App) sdlcCatalogPaths() (projectAgents, userAgents, projectLedger, userLedger string) {
+func (a *App) catalogPaths() (projectAgents, userAgents, projectLedger, userLedger string) {
 	if a.WorkDir != "" {
 		projectAgents = filepath.Join(a.WorkDir, ".claude", "agents")
 		projectLedger = filepath.Join(a.WorkDir, ".jevkit", "sdlc", "agents.yaml")
@@ -63,7 +64,7 @@ func (a *App) sdlcCatalogPaths() (projectAgents, userAgents, projectLedger, user
 
 // loadCatalog builds the merged agent catalog from every configured source.
 func (a *App) loadCatalog() (*catalog.Catalog, error) {
-	projectAgents, userAgents, projectLedgerPath, userLedgerPath := a.sdlcCatalogPaths()
+	projectAgents, userAgents, projectLedgerPath, userLedgerPath := a.catalogPaths()
 	native := catalog.DiscoverNative(projectAgents, userAgents)
 	for _, runtime := range []string{"claude", "codex", "cursor", "opencode", "antigravity"} {
 		var projectDir, globalDir string
@@ -112,143 +113,18 @@ func (a *App) loadCatalog() (*catalog.Catalog, error) {
 	return c, nil
 }
 
-func (a *App) sdlcAgentsCmd() *cobra.Command {
-	capabilities := a.sdlcAgentsCapabilitiesCmd()
-	list := &cobra.Command{
-		Use:   "agents",
-		Short: "show the agents Jevkit can assign work to",
-		Long: `This is your team list. Only enabled agents in your personal roster can
-receive SDLC work. Running this command creates three editable, inactive
-examples if your roster does not exist.
-
-Use "sdlc agents discover" to look at possible agents. Looking does not add
-them to your team. Use "sdlc agents add" to add one, or edit your roster.
-Several agents can share a role; Jev chooses among them using each rubric.
-Use "sdlc agents c" or "sdlc agents caps" for tool configuration examples.`,
-		Example: "  jevkit sdlc agents",
-		Args:    cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			if err := a.ensureSDLCRoster(); err != nil {
-				return app.Failf("%v", err)
-			}
-			roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
-			if err != nil {
-				return app.Failf("%v", err)
-			}
-			a.Heading("SDLC AGENTS")
-			a.Outf("  Roster: %s\n", sdlcFileURL(a.sdlcRosterPath()))
-			a.Outf("  Only enabled agents in this roster can receive SDLC work.\n")
-			a.Outf("\n")
-			a.Heading("DEFAULT CLI RUN (lean policy)")
-			a.Outf("  Needs 1 planner, 1 implementer, and 1 assessor.\n")
-			a.Outf("  Multiple agents can share a role; Jev chooses among them by rubric.\n")
-			a.Outf("  One agent can also fill several roles.\n")
-			reachable := a.cliReach().Runtimes
-			runtimes := make([]string, 0, len(reachable))
-			for runtime := range reachable {
-				runtimes = append(runtimes, runtime)
-			}
-			sort.Strings(runtimes)
-			if len(runtimes) == 0 {
-				a.Outf("  CLI apps on PATH: none; install codex, claude, cursor-agent, or opencode first.\n")
-			} else {
-				a.Outf("  CLI apps on PATH: %s\n", strings.Join(runtimes, ", "))
-			}
-			if len(roster.Agents) == 0 {
-				a.Outf("\n")
-				a.Heading("YOUR AGENTS")
-				a.Outf("  none\n\n")
-				a.Heading("ADD AN AGENT")
-				exampleRuntime := "codex"
-				if len(runtimes) > 0 && !slices.Contains(runtimes, "codex") {
-					exampleRuntime = runtimes[0]
-				}
-				a.Outf("  jevkit sdlc agents add %s --model MODEL --rubric \"API endpoint changes\" --role all --role-rubric planner=\"Plan endpoint contracts\" --role-rubric assessor=\"Review API behavior\"\n", exampleRuntime)
-				a.Outf("  Or name one: jevkit sdlc agents add security-reviewer --runtime codex --model MODEL --rubric \"Audit auth and secrets\" --role security --read-only\n")
-				a.Outf("  MODEL is a model supported by that CLI. Add writes to this roster file.\n")
-				a.Outf("  To see possible agents first: jevkit sdlc agents discover\n")
-				a.Outf("  Verify setup: jevkit sdlc doctor --policy lean\n")
-				return nil
-			}
-			a.Outf("\n")
-			a.Heading("YOUR AGENTS")
-			needsSetup := false
-			rows := make([][]string, 0, len(roster.Agents))
-			for _, ag := range roster.Agents {
-				binding := ag.Via
-				switch ag.Via {
-				case "runtime":
-					binding = ag.Runtime + " / " + ag.Model
-					if ag.RuntimeAgent != "" {
-						binding += " / " + ag.RuntimeAgent
-					}
-				case "native":
-					binding += " / " + ag.Subagent
-				}
-				status := "configured"
-				if ag.Disabled {
-					status = "inactive template"
-					needsSetup = true
-				} else if !ag.Ready() {
-					status = "needs model"
-					needsSetup = true
-				}
-				if status == "configured" {
-					status = a.Styled(a.Stdout, app.ANSIGreen, status)
-				} else {
-					status = a.Styled(a.Stdout, app.ANSIYellow, status)
-				}
-				rows = append(rows, []string{ag.ID, strings.Join(ag.Roles, ", "), binding, status})
-			}
-			a.Table([]string{"AGENT", "ROLES", "BINDING", "STATUS"}, rows)
-			a.Outf("\n")
-			a.Heading("WHEN TO CHOOSE")
-			for _, ag := range roster.Agents {
-				a.Outf("  %-20s %s\n", ag.ID, firstLine(ag.Rubric))
-				if ag.RuntimeArgs != "" {
-					a.Outf("    Runtime args: %q\n", ag.RuntimeArgs)
-				}
-				if ag.RuntimeAgent != "" || ag.Via == enrollment.Native {
-					a.Outf("    Tools: native runtime configuration\n")
-				} else if ag.Tools != nil {
-					if ag.Tools.Auto {
-						a.Outf("    Tools: auto (runtime configuration)\n")
-					}
-					for _, field := range []struct {
-						name  string
-						value *bool
-					}{{"shell", ag.Tools.Shell}, {"web", ag.Tools.Web}, {"delegate", ag.Tools.Delegate}} {
-						if field.value != nil {
-							a.Outf("    Tools: %s=%t\n", field.name, *field.value)
-						}
-					}
-				}
-			}
-			if needsSetup {
-				a.Outf("\n")
-				a.Heading("EDIT THE ROSTER")
-				a.Outf("  Set a supported model for each CLI, then disabled: false for each agent to use.\n")
-			}
-			a.Outf("\nCheck eligibility: jevkit sdlc doctor --policy lean\n")
-			return nil
-		},
-	}
-	list.AddCommand(a.sdlcAgentsAddCmd(), a.sdlcAgentsDiscoverCmd(), a.sdlcAgentsEnrollCmd(), capabilities)
-	return list
-}
-
-func (a *App) sdlcListCmd() *cobra.Command {
+func (a *App) listCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "list",
 		Short:   "show task kinds, optional workflows, and setup status",
 		Example: "  jevkit sdlc list",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			all, err := a.sdlcAvailableWorkflows()
+			all, err := a.availableWorkflows()
 			if err != nil {
 				return app.Failf("%v", err)
 			}
-			lean, leanErr := a.sdlcPreflight("lean", a.cliReach())
+			lean, leanErr := a.preflight("lean", a.cliReach())
 			leanIssue := ""
 			if leanErr != nil {
 				leanIssue = leanErr.Error()
@@ -264,7 +140,7 @@ func (a *App) sdlcListCmd() *cobra.Command {
 				}
 				startName := strings.TrimSuffix(filepath.Base(wf.Path), filepath.Ext(wf.Path))
 				projectByName[startName] = wf.Path
-				entry := projectItem{name: startName, path: sdlcDisplayPath(a.WorkDir, wf.Path), status: "ready"}
+				entry := projectItem{name: startName, path: displayPath(a.WorkDir, wf.Path), status: "ready"}
 				if err := a.validateSpawnTargets(wf); err != nil {
 					entry.status, entry.detail = "blocked", err.Error()
 				} else if leanErr != nil {
@@ -318,7 +194,7 @@ func (a *App) sdlcListCmd() *cobra.Command {
 				a.Outf("\n")
 				a.Heading("SETUP")
 				if strings.Contains(leanIssue, "no active agents") {
-					a.Outf("  Edit the planner, implementer, and assessor entries in: %s\n", sdlcFileURL(a.sdlcRosterPath()))
+					a.Outf("  Edit the planner, implementer, and assessor entries in: %s\n", fileURL(a.rosterPath()))
 					a.Outf("  Set each model and disabled: false, then run: jevkit sdlc doctor --policy lean\n")
 				} else if strings.Contains(leanIssue, "no agents enrolled") {
 					a.Outf("  Default lean needs a planner, implementer, and assessor.\n")
@@ -360,14 +236,14 @@ func (a *App) sdlcListCmd() *cobra.Command {
 	}
 }
 
-func sdlcDisplayPath(root, path string) string {
+func displayPath(root, path string) string {
 	if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.ToSlash(path)
 }
 
-func (a *App) sdlcCreateCmd() *cobra.Command {
+func (a *App) createCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "create <name>",
 		Short: "write a custom workflow YAML you can edit and run",
@@ -385,18 +261,16 @@ Choose a new name; create does not overwrite a built-in task kind.`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := args[0]
-			if !regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(name) {
+			if !workflowNamePattern.MatchString(name) {
 				return app.Usagef("workflow name must use lowercase letters, digits and hyphens, starting with a letter")
 			}
 			if !isProjectWorkflowFile(name + ".yaml") {
 				return app.Usagef("%q is reserved for SDLC configuration; choose another workflow name", name)
 			}
-			for _, kind := range adaptive.TaskKinds {
-				if kind == name {
-					return app.Usagef("%q is a built-in task kind; use sdlc run %s directly, or choose a distinct custom workflow name", name, name)
-				}
+			if slices.Contains(adaptive.TaskKinds, name) {
+				return app.Usagef("%q is a built-in task kind; use sdlc run %s directly, or choose a distinct custom workflow name", name, name)
 			}
-			raw := []byte(fmt.Sprintf(`# Custom SDLC stages: Jev answers questions; enrolled agents do work.
+			raw := fmt.Appendf(nil, `# Custom SDLC stages: Jev answers questions; enrolled agents do work.
 # A choice may route to a spawn stage that runs another SDLC, such as bugfix.
 # See docs/SDLC.md#custom-workflows for an example.
 version: 1
@@ -436,15 +310,15 @@ stages:
     finish: paused
   - id: done
     finish: succeeded
-`, name))
-			path := filepath.Join(a.sdlcWorkflowDir(), name+".yaml")
+`, name)
+			path := filepath.Join(a.workflowDir(), name+".yaml")
 			if _, err := os.Stat(path); err == nil {
 				return app.Failf("%s already exists", path)
 			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return app.Failf("create workflow directory: %v", err)
 			}
-			if err := app.WriteAtomic(path, raw, 0o600); err != nil {
+			if err := fsutil.WriteFile(path, raw, 0o600); err != nil {
 				return app.Failf("write workflow: %v", err)
 			}
 			a.Outf("created stage workflow %s\nInspect: jevkit sdlc explain %s\nValidate: jevkit sdlc validate %s\nRun: jevkit sdlc run %s --task \"...\"\n", path, name, name, name)
@@ -454,8 +328,8 @@ stages:
 }
 
 // Keep old scripts working without showing two names for the same action.
-func (a *App) sdlcInitCmd() *cobra.Command {
-	c := a.sdlcCreateCmd()
+func (a *App) initCmd() *cobra.Command {
+	c := a.createCmd()
 	c.Use = "init <name>"
 	c.Hidden = true
 	return c
@@ -491,7 +365,7 @@ func (a *App) loadWorkflowFile(path string) (*spec.Workflow, error) {
 	return w, nil
 }
 
-func (a *App) sdlcValidateCmd() *cobra.Command {
+func (a *App) validateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "validate <workflow.yaml|name>",
 		Short:   "check a workflow file and its decision routes",
@@ -516,7 +390,7 @@ func (a *App) sdlcValidateCmd() *cobra.Command {
 	}
 }
 
-func (a *App) sdlcExplainCmd() *cobra.Command {
+func (a *App) explainCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "explain <workflow.yaml|name>",
 		Short: "show a compact flow chart for a task kind or project workflow",
@@ -531,12 +405,15 @@ answer route, SDLC work role, and child workflow.`,
 				return app.Failf("%v", err)
 			}
 			if wf.Builtin {
-				a.sdlcExplainAdaptive(wf.Name)
+				a.explainAdaptive(wf.Name)
 				return nil
 			}
-			a.sdlcExplainStages(wf.W)
+			a.explainStages(wf.W)
 			return nil
 		},
 	}
 	return c
 }
+
+// workflowNamePattern is the shape of a custom workflow name.
+var workflowNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)

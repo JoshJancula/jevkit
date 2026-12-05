@@ -3,13 +3,13 @@
 package enrollment
 
 import (
-	"bytes"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/JoshJancula/jevkit/internal/yamlutil"
 )
 
 const (
@@ -46,6 +46,7 @@ type Policy struct {
 }
 
 type Agent struct {
+	validated    string
 	ID           string            `yaml:"id" json:"id"`
 	Disabled     bool              `yaml:"disabled,omitempty" json:"disabled,omitempty"`
 	Roles        []string          `yaml:"roles" json:"roles"`
@@ -80,12 +81,11 @@ type Roster struct {
 type Reach struct {
 	Driver   string
 	Self     bool
-	Native   map[string]HostCapability
+	Native   map[string]RuntimeCapability
 	Runtimes map[string]RuntimeCapability
 	Binaries map[string]RuntimeCapability
 }
 
-type HostCapability struct{ ReadOnly, Isolated, Write, Scopes bool }
 type RuntimeCapability struct{ ReadOnly, Isolated, Write, Scopes bool }
 
 type Requirement struct {
@@ -131,9 +131,7 @@ func LoadPolicy(path string) (Policy, error) {
 		return Policy{}, fmt.Errorf("read project policy %s: %w", path, err)
 	}
 	p := DefaultPolicy()
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(&p); err != nil {
+	if err := yamlutil.Decode(raw, &p); err != nil {
 		return Policy{}, fmt.Errorf("parse project policy %s: %w", path, err)
 	}
 	if err := p.Validate(); err != nil {
@@ -191,13 +189,14 @@ func LoadRoster(path string) (Roster, error) {
 		return Roster{}, fmt.Errorf("read user roster %s: %w", path, err)
 	}
 	var r Roster
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(&r); err != nil {
+	if err := yamlutil.Decode(raw, &r); err != nil {
 		return Roster{}, fmt.Errorf("parse user roster %s: %w", path, err)
 	}
 	if err := r.Validate(); err != nil {
 		return Roster{}, fmt.Errorf("user roster %s: %w", path, err)
+	}
+	for i := range r.Agents {
+		r.Agents[i].validated = r.Agents[i].validationKey()
 	}
 	return r, nil
 }
@@ -271,11 +270,13 @@ func Eligible(p Policy, roster Roster, reach Reach, req Requirement) []Candidate
 	req.Isolated = req.Isolated || rule.Isolated
 	var out []Candidate
 	for _, a := range roster.Agents {
-		if a.ValidateTools() != nil {
-			continue
-		}
-		if _, err := a.ParseRuntimeArgs(req.ReadOnly || a.ReadOnly); err != nil {
-			continue
+		if a.validated == "" || a.validated != a.validationKey() || req.ReadOnly && !a.ReadOnly {
+			if a.ValidateTools() != nil {
+				continue
+			}
+			if _, err := a.ParseRuntimeArgs(req.ReadOnly || a.ReadOnly); err != nil {
+				continue
+			}
 		}
 		if !a.Ready() || req.Excluded[a.ID] || !contains(a.Roles, req.Role) || !contains(rule.Via, a.Via) {
 			continue
@@ -341,12 +342,7 @@ func DistinctBindings(candidates []Candidate) int {
 }
 
 func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, x)
 }
 
 // An empty scope list means no additional restriction. Glob patterns are
@@ -373,4 +369,9 @@ func Rubrics(candidates []Candidate, role ...string) map[string]string {
 		out[c.Agent.ID] = rubric
 	}
 	return out
+}
+
+func (a Agent) validationKey() string {
+	auto := a.Tools != nil && a.Tools.Auto
+	return fmt.Sprintf("%q/%q/%q/%q/%t/%t/%t/%s", a.Via, a.Runtime, a.RuntimeAgent, a.RuntimeArgs, a.ReadOnly, a.Tools != nil, auto, a.Tools.Fingerprint())
 }

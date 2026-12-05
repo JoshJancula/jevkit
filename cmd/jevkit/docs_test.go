@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	redactcmd "github.com/JoshJancula/jevkit/cmd/jevkit/redact"
 	"github.com/spf13/cobra"
 )
 
@@ -65,11 +64,9 @@ func TestUserDocsMarkdownLinksExist(t *testing.T) {
 }
 
 // TestUserDocsCodeFenceCommandsExist parses fenced commands in the user docs
-// and checks each jevkit invocation against the cobra command tree (plus the
-// redact dispatcher subcommands, which are not cobra children).
+// and checks each jevkit invocation against the cobra command tree.
 func TestUserDocsCodeFenceCommandsExist(t *testing.T) {
 	tree := commandTree(t)
-	redactSubs := redactSubcommands()
 	var checked int
 	for _, rel := range []string{"../../README.md", "../../docs/AGENT-INTEGRATIONS.md", "../../docs/KEYS.md"} {
 		path := filepath.Clean(rel)
@@ -81,14 +78,14 @@ func TestUserDocsCodeFenceCommandsExist(t *testing.T) {
 			if f.info != "" && !isShellFence(f.info) {
 				continue
 			}
-			for _, line := range strings.Split(f.body, "\n") {
+			for line := range strings.SplitSeq(f.body, "\n") {
 				line = stripFenceComment(line)
 				m := jevkitLineRE.FindStringSubmatch(line)
 				if m == nil {
 					continue
 				}
 				args := tokenizeCLI(m[1])
-				pathArgs, ok := resolveCommandPath(tree, redactSubs, args)
+				pathArgs, ok := resolveCommandPath(tree, args)
 				if !ok {
 					t.Errorf("%s:%d: unknown command in fence: jevkit %s\nline: %s",
 						path, f.line, strings.Join(args, " "), line)
@@ -164,7 +161,7 @@ func tokenizeCLI(rest string) []string {
 		}
 	}
 	var out []string
-	for _, f := range strings.Fields(rest) {
+	for f := range strings.FieldsSeq(rest) {
 		if strings.HasPrefix(f, "-") {
 			// Stop before flags: remaining tokens are flag args, not subcommands.
 			break
@@ -201,29 +198,9 @@ func commandTree(t *testing.T) map[string]*cobra.Command {
 	return out
 }
 
-func redactSubcommands() map[string]bool {
-	subs := map[string]bool{"help": true}
-	for _, line := range strings.Split(redactcmd.RedactUsage, "\n") {
-		// usage lines look like "  init [--project] ..."
-		if !strings.HasPrefix(line, "  ") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		name := fields[0]
-		if strings.HasPrefix(name, "-") || name == "usage:" || name == "subcommands:" {
-			continue
-		}
-		subs[name] = true
-	}
-	return subs
-}
-
 // resolveCommandPath walks args against the cobra tree. Returns the matched
 // path and whether it is valid. Positional args after the leaf are ignored.
-func resolveCommandPath(tree map[string]*cobra.Command, redactSubs map[string]bool, args []string) ([]string, bool) {
+func resolveCommandPath(tree map[string]*cobra.Command, args []string) ([]string, bool) {
 	if len(args) == 0 {
 		return nil, true // bare `jevkit` is fine in docs
 	}
@@ -233,13 +210,6 @@ func resolveCommandPath(tree map[string]*cobra.Command, redactSubs map[string]bo
 		if _, ok := tree[candidate]; ok {
 			path = append(path, tok)
 			continue
-		}
-		// redact subcommands are dispatched outside cobra.
-		if len(path) == 1 && path[0] == "redact" {
-			if !redactSubs[tok] {
-				return path, false
-			}
-			return append(path, tok), true
 		}
 		// Remaining tokens are positional (agent name, event, …).
 		if len(path) > 0 {

@@ -42,10 +42,10 @@ func (l *lockedBuf) String() string {
 	return l.b.String()
 }
 
-// recorder wraps an Asker, recording requests and optionally overriding it.
+// recorder wraps an jev.Asker, recording requests and optionally overriding it.
 type recorder struct {
 	mu    sync.Mutex
-	inner Asker
+	inner jev.Asker
 	calls []jev.Request
 	err   error
 }
@@ -72,7 +72,7 @@ func (r *recorder) last() jev.Request {
 	return r.calls[len(r.calls)-1]
 }
 
-func fixtureClient() Asker {
+func fixtureClient() jev.Asker {
 	cfg := jev.Config{Transport: jev.TransportFixture, FixtureDir: fixtureDir, Timeout: time.Second}
 	return jev.New(cfg, func() (string, error) { return "", errors.New("fixture transport needs no key") })
 }
@@ -113,7 +113,7 @@ func withRedactJSON(f func(json.RawMessage) (json.RawMessage, []redact.Hit, erro
 
 func withAskErr(err error) option { return func(_ *Config, r *recorder) { r.err = err } }
 
-func withInner(a Asker) option { return func(_ *Config, r *recorder) { r.inner = a } }
+func withInner(a jev.Asker) option { return func(_ *Config, r *recorder) { r.inner = a } }
 
 func withAuditDir(dir string) option {
 	return func(c *Config, _ *recorder) { c.AuditDir = dir }
@@ -651,7 +651,7 @@ func TestKeyNeverOnStdoutOrLog(t *testing.T) {
 func TestStdoutIsProtocolOnlyAndLogsGoToLog(t *testing.T) {
 	h := start(t)
 	h.call("jev_classify_failure", map[string]any{"state": "boom"})
-	for _, line := range strings.Split(strings.TrimSpace(h.stdout.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(h.stdout.String()), "\n") {
 		var v map[string]any
 		if err := json.Unmarshal([]byte(line), &v); err != nil || v["jsonrpc"] != "2.0" {
 			t.Errorf("stdout line is not a JSON-RPC message: %q", line)

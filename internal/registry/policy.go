@@ -9,7 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/JoshJancula/jevkit/internal/filelock"
+	"github.com/JoshJancula/jevkit/internal/jsonl"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 )
 
@@ -36,26 +37,26 @@ var ErrNoDecision = errors.New("registry: no decision possible")
 // In shadow mode the value returned to the caller has Decision "fallback",
 // while the logged record keeps the would-have decision.
 type Decision struct {
-	Timestamp          string                 `json:"timestamp"`
-	Decision           string                 `json:"decision"`
-	Chosen             *string                `json:"chosen"`
-	Confidence         float64                `json:"confidence"`
-	QuestionSetID      string                 `json:"questionSetId"`
-	QuestionSetVersion int                    `json:"questionSetVersion"`
-	Surface            string                 `json:"surface"`
-	Reason             string                 `json:"reason"`
-	Shadow             bool                   `json:"shadow,omitempty"`
-	FallbackUsed       bool                   `json:"fallbackUsed"`
-	Answers            map[string]interface{} `json:"answers,omitempty"`
-	RegistryVersion    string                 `json:"registryVersion"`
-	CommandFamily      string                 `json:"commandFamily,omitempty"`
-	PolicyRuleID       string                 `json:"policyRuleId,omitempty"`
-	Runtime            string                 `json:"runtime,omitempty"`
-	ReviewID           string                 `json:"reviewId,omitempty"`
-	BytesBefore        int                    `json:"bytesBefore,omitempty"`
-	BytesAfter         int                    `json:"bytesAfter,omitempty"`
-	LinesBefore        int                    `json:"linesBefore,omitempty"`
-	LinesAfter         int                    `json:"linesAfter,omitempty"`
+	Timestamp          string         `json:"timestamp"`
+	Decision           string         `json:"decision"`
+	Chosen             *string        `json:"chosen"`
+	Confidence         float64        `json:"confidence"`
+	QuestionSetID      string         `json:"questionSetId"`
+	QuestionSetVersion int            `json:"questionSetVersion"`
+	Surface            string         `json:"surface"`
+	Reason             string         `json:"reason"`
+	Shadow             bool           `json:"shadow,omitempty"`
+	FallbackUsed       bool           `json:"fallbackUsed"`
+	Answers            map[string]any `json:"answers,omitempty"`
+	RegistryVersion    string         `json:"registryVersion"`
+	CommandFamily      string         `json:"commandFamily,omitempty"`
+	PolicyRuleID       string         `json:"policyRuleId,omitempty"`
+	Runtime            string         `json:"runtime,omitempty"`
+	ReviewID           string         `json:"reviewId,omitempty"`
+	BytesBefore        int            `json:"bytesBefore,omitempty"`
+	BytesAfter         int            `json:"bytesAfter,omitempty"`
+	LinesBefore        int            `json:"linesBefore,omitempty"`
+	LinesAfter         int            `json:"linesAfter,omitempty"`
 }
 
 // Decider applies a registry's policy and logs each decision.
@@ -180,8 +181,8 @@ func primary(a jev.Answer) (conf float64, chosen *string, hasChoice bool) {
 }
 
 func offeredWith(q Question, choice string, dynamic map[string]json.RawMessage) bool {
-	var m map[string]string
-	if err := json.Unmarshal(q.Criteria, &m); err != nil {
+	m, _, err := q.criteriaValues()
+	if err != nil {
 		return false
 	}
 	_, ok := m[choice]
@@ -191,16 +192,16 @@ func offeredWith(q Question, choice string, dynamic map[string]json.RawMessage) 
 	return ok
 }
 
-func plainAnswers(answers map[string]jev.Answer) map[string]interface{} {
-	out := make(map[string]interface{}, len(answers))
+func plainAnswers(answers map[string]jev.Answer) map[string]any {
+	out := make(map[string]any, len(answers))
 	for k, a := range answers {
 		switch v := a.(type) {
 		case jev.NoulAnswer:
-			out[k] = map[string]interface{}{"type": "noul", "noul": v.Noul}
+			out[k] = map[string]any{"type": "noul", "noul": v.Noul}
 		case jev.ChoiceAnswer:
-			out[k] = map[string]interface{}{"type": "choice", "choice": v.Choice, "confidence": v.Confidence, "probabilities": v.Probabilities}
+			out[k] = map[string]any{"type": "choice", "choice": v.Choice, "confidence": v.Confidence, "probabilities": v.Probabilities}
 		case jev.ScoreAnswer:
-			out[k] = map[string]interface{}{"type": "score", "score": v.Score, "confidence": v.Confidence, "distribution": v.Distribution, "legendRaw": v.RawLegend, "distributionRaw": v.RawDistribution}
+			out[k] = map[string]any{"type": "score", "score": v.Score, "confidence": v.Confidence, "distribution": v.Distribution, "legendRaw": v.RawLegend, "distributionRaw": v.RawDistribution}
 		}
 	}
 	return out
@@ -216,27 +217,5 @@ func (d *Decider) log(dec Decision) {
 
 // AppendDecision writes dec as one line of <stateDir>/jevkit/decisions.jsonl.
 func AppendDecision(stateDir string, dec Decision) error {
-	line, err := json.Marshal(dec)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	path := DecisionsPath(stateDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	l, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer l.Release()
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return jsonl.Append(DecisionsPath(stateDir), dec)
 }

@@ -35,8 +35,8 @@ func TestWatchAndLogFollowersDetachWithoutChangingRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 2)
-	go func() { done <- watchApp.sdlcWatch(ctx, id) }()
-	go func() { done <- logApp.sdlcLogs(ctx, id, logFilters{raw: true, follow: true}) }()
+	go func() { done <- watchApp.watch(ctx, id) }()
+	go func() { done <- logApp.logs(ctx, id, logFilters{raw: true, follow: true}) }()
 	dir := filepath.Join(a.SDLCRunsDir(), id, "logs")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -69,14 +69,14 @@ func TestWatchAndLogFollowersDetachWithoutChangingRun(t *testing.T) {
 
 func TestSDLCStreamSummaryKeepsCursorResultReadable(t *testing.T) {
 	raw := `{"type":"result","result":"I'll inspect the file.\n{\"outcome\":\"planned\",\"content\":\"Replace the comment.\"}"}`
-	got := sdlcStreamSummary("stdout", raw)
+	got := streamSummary("stdout", raw)
 	if got != "result planned: Replace the comment." {
 		t.Fatalf("summary: %q", got)
 	}
-	if got := sdlcStreamSummary("stdout", `{"type":"tool_call","subtype":"started"}`); got != "" {
+	if got := streamSummary("stdout", `{"type":"tool_call","subtype":"started"}`); got != "" {
 		t.Fatalf("tool event duplicated in log tail: %q", got)
 	}
-	if got := sdlcStreamSummary("stdout", `{"type":"text","part":{"type":"text","text":"Checking tests"}}`); got != "assistant: Checking tests" {
+	if got := streamSummary("stdout", `{"type":"text","part":{"type":"text","text":"Checking tests"}}`); got != "assistant: Checking tests" {
 		t.Fatalf("OpenCode text missing from log tail: %q", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestSDLCPauseCauseUsesRecordedInvocationFailure(t *testing.T) {
 	if err := store.AppendDecision(ledger.Decision{RunID: id, Kind: "stage-transition", Choice: "paused", Outcome: "planner-failed"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.sdlcPauseCause(id, context.DeadlineExceeded); got != "worker: invalid structured reply" {
+	if got := a.pauseCause(id, context.DeadlineExceeded); got != "worker: invalid structured reply" {
 		t.Fatalf("pause cause: %q", got)
 	}
 }
@@ -138,14 +138,14 @@ func TestProgressRendererUsesPlainLinesAndColorSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	var plain bytes.Buffer
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &plain, seen: map[string]int{}, last: map[string]string{}}
+	a.progress = &progress{root: r.RunID, out: &plain, seen: map[string]int{}, last: map[string]string{}}
 	a.progressFlush()
 	if !strings.Contains(plain.String(), "planning") || strings.Contains(plain.String(), "\x1b[") {
 		t.Fatalf("plain progress: %q", plain.String())
 	}
 	var colored bytes.Buffer
 	a.Environ = append(a.Environ, "CLICOLOR_FORCE=1")
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &colored, seen: map[string]int{}, last: map[string]string{}}
+	a.progress = &progress{root: r.RunID, out: &colored, seen: map[string]int{}, last: map[string]string{}}
 	a.progressFlush()
 	if !strings.Contains(colored.String(), "\x1b[") {
 		t.Fatalf("forced color missing: %q", colored.String())
@@ -158,7 +158,7 @@ func TestAgentsAddPersistsRoleRubrics(t *testing.T) {
 	if code != app.ExitOK {
 		t.Fatalf("add: %d %q", code, errs)
 	}
-	roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	roster, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil {
 		t.Fatal(err)
 	}

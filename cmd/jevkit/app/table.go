@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// writeTable renders a small table; callers decide whether cells have color.
+// WriteTable renders a small table; callers decide whether cells have color.
 func WriteTable(w io.Writer, headers []string, rows [][]string) {
 	WriteTableAligned(w, headers, rows, nil)
 }
@@ -66,5 +66,5 @@ func WriteTableAligned(w io.Writer, headers []string, rows [][]string, right []b
 
 var ANSISGR = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
-// textWidth ignores SGR color codes so styled cells stay aligned.
+// TextWidth ignores SGR color codes so styled cells stay aligned.
 func TextWidth(s string) int { return utf8.RuneCountInString(ANSISGR.ReplaceAllString(s, "")) }

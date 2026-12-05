@@ -53,6 +53,7 @@ type Question struct {
 	Instructions string          `json:"instructions"`
 	Criteria     json.RawMessage `json:"criteria,omitempty"`
 	CriteriaMode string          `json:"criteriaMode,omitempty"`
+	parsed       *parsedCriteria
 }
 
 // JevQuestions turns registry rubrics into wire questions. Dynamic options are
@@ -70,15 +71,13 @@ func (s *Set) JevQuestions(callTime map[string]map[string]json.RawMessage) (map[
 		}
 		switch q.Type {
 		case "choice", "noul":
-			var declared map[string]string
-			if len(q.Criteria) > 0 {
-				if err := json.Unmarshal(q.Criteria, &declared); err != nil {
-					return nil, err
-				}
+			declared, _, err := q.criteriaValues()
+			if err != nil {
+				return nil, err
 			}
 			criteria := make(map[string]json.RawMessage, len(declared)+len(callTime[id]))
-			for k, v := range declared {
-				criteria[k] = jev.Str(v)
+			for key, value := range declared {
+				criteria[key] = append(json.RawMessage(nil), value...)
 			}
 			for k, v := range callTime[id] {
 				if _, exists := criteria[k]; exists {
@@ -95,13 +94,13 @@ func (s *Set) JevQuestions(callTime map[string]map[string]json.RawMessage) (map[
 				out[id] = jev.NoulQuestion{Instructions: q.Instructions, Criteria: criteria}
 			}
 		case "score":
-			var legend []string
-			if err := json.Unmarshal(q.Criteria, &legend); err != nil {
+			_, legend, err := q.criteriaValues()
+			if err != nil {
 				return nil, err
 			}
 			criteria := make([]json.RawMessage, len(legend))
-			for i, v := range legend {
-				criteria[i] = jev.Str(v)
+			for i, value := range legend {
+				criteria[i] = append(json.RawMessage(nil), value...)
 			}
 			out[id] = jev.ScoreQuestion{Instructions: q.Instructions, Criteria: criteria}
 		default:
@@ -168,21 +167,6 @@ func (r *Registry) IDs() []string {
 	return ids
 }
 
-// Threshold returns a set's "act" or "escalate" threshold.
-func (r *Registry) Threshold(id, which string) (float64, error) {
-	s, ok := r.Set(id)
-	if !ok {
-		return 0, fmt.Errorf("%w: %q", ErrUnknownSet, id)
-	}
-	switch which {
-	case "act":
-		return s.Policy.ActThreshold, nil
-	case "escalate":
-		return s.Policy.EscalateThreshold, nil
-	}
-	return 0, fmt.Errorf("registry: threshold must be act or escalate, got %q", which)
-}
-
 // ErrUnknownSet reports a question set id that is not registered.
 var ErrUnknownSet = errors.New("registry: unknown question set")
 
@@ -244,6 +228,12 @@ func (r *Registry) validate() error {
 			if err := q.validateCriteria(); err != nil {
 				return fmt.Errorf("registry: %s.%s: %w", key, qid, err)
 			}
+			parsed, err := q.parseCriteria()
+			if err != nil {
+				return err
+			}
+			q.parsed = parsed
+			s.Questions[qid] = q
 		}
 	}
 	return nil
@@ -292,4 +282,47 @@ func (q Question) validateCriteria() error {
 		return errors.New("call-time criteria require choice question")
 	}
 	return nil
+}
+
+type parsedCriteria struct {
+	raw, kind string
+	object    map[string]json.RawMessage
+	legend    []json.RawMessage
+}
+
+func (q Question) parseCriteria() (*parsedCriteria, error) {
+	parsed := &parsedCriteria{raw: string(q.Criteria), kind: q.Type}
+	if q.Type == "score" {
+		var labels []string
+		if err := json.Unmarshal(q.Criteria, &labels); err != nil {
+			return nil, err
+		}
+		for _, label := range labels {
+			parsed.legend = append(parsed.legend, jev.Str(label))
+		}
+	} else {
+		var labels map[string]string
+		if len(q.Criteria) > 0 {
+			if err := json.Unmarshal(q.Criteria, &labels); err != nil {
+				return nil, err
+			}
+		}
+		parsed.object = make(map[string]json.RawMessage, len(labels))
+		for key, label := range labels {
+			parsed.object[key] = jev.Str(label)
+		}
+	}
+	return parsed, nil
+}
+func (q Question) criteriaValues() (map[string]json.RawMessage, []json.RawMessage, error) {
+	parsed := q.parsed
+	// Programmatic callers can edit exported questions; only reuse an exact match.
+	if parsed == nil || parsed.raw != string(q.Criteria) || parsed.kind != q.Type {
+		var err error
+		parsed, err = q.parseCriteria()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return parsed.object, parsed.legend, nil
 }

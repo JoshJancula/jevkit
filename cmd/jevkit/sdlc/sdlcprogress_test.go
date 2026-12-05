@@ -28,7 +28,7 @@ func TestProgressRendererKeepsRoutingReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &out}
+	a.progress = &progress{root: r.RunID, out: &out}
 	a.progressFlush()
 	a.progressFlush()
 	got := out.String()
@@ -38,7 +38,7 @@ func TestProgressRendererKeepsRoutingReadable(t *testing.T) {
 	if strings.Contains(got, "run progress:") || !strings.Contains(got, "route: ") || !strings.Contains(got, "…") {
 		t.Fatalf("unreadable progress: %q", got)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(got), "\n") {
 		if len([]rune(line)) > 120 {
 			t.Fatalf("progress line exceeds 120 columns: %q", line)
 		}
@@ -60,7 +60,7 @@ func TestProgressRendererShowsPendingNoKeyRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &out}
+	a.progress = &progress{root: r.RunID, out: &out}
 	a.progressFlush()
 	got := out.String()
 	if !strings.Contains(got, "pending research: specialist decision unavailable: no-key") ||
@@ -83,7 +83,7 @@ func TestProgressRendererExplainsAdvisoryDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a.sdlcProgress = &sdlcProgress{root: r.RunID, out: &out}
+	a.progress = &progress{root: r.RunID, out: &out}
 	a.progressFlush()
 	a.progressFlush()
 	got := out.String()

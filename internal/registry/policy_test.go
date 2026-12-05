@@ -146,8 +146,8 @@ func TestConservativeConfidenceKeepsOriginalDistribution(t *testing.T) {
 		t.Fatalf("decision=%+v error=%v", got, err)
 	}
 	logged := readLog(t, dir)
-	answer := logged[0].Answers["pick"].(map[string]interface{})
-	if answer["confidence"] != float64(0.45) || answer["probabilities"].(map[string]interface{})["b"] != float64(0.44) {
+	answer := logged[0].Answers["pick"].(map[string]any)
+	if answer["confidence"] != float64(0.45) || answer["probabilities"].(map[string]any)["b"] != float64(0.44) {
 		t.Fatalf("raw distribution lost: %+v", answer)
 	}
 	if _, err := d.DecideWithConfidence("t.choice", answers, nil, math.NaN()); !errors.Is(err, ErrNoDecision) {
@@ -277,18 +277,16 @@ func TestConcurrentDecisionLogLinesStayValid(t *testing.T) {
 	d, dir := newDecider(t, "1")
 	const workers, each = 16, 20
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < each; i++ {
+	for range workers {
+		wg.Go(func() {
+			for range each {
 				answers := map[string]jev.Answer{"pick": jev.ChoiceAnswer{Choice: strings.Repeat("a", 1), Confidence: 0.7}}
 				if _, err := d.Decide("t.choice", answers); err != nil {
 					t.Error(err)
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if n := len(readLog(t, dir)); n != workers*each {

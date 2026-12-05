@@ -177,7 +177,7 @@ func TestApplyVerificationResultReturnsToImplementingOnFailure(t *testing.T) {
 		Receipts: []adaptive.CheckReceipt{{CheckID: "c", Passed: false, WorktreeIdentity: "wt"}},
 		Summary:  "boom", FailureSummaryPath: adaptive.ArtifactVerificationSummary,
 	}
-	if err := adaptive.ApplyVerificationResult(&st, rec, time.Now()); err != nil {
+	if err := adaptive.ApplyVerificationResult(&st, rec); err != nil {
 		t.Fatal(err)
 	}
 	if st.Stage != adaptive.Implementing {

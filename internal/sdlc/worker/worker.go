@@ -10,13 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
-	"github.com/JoshJancula/jevkit/internal/agents"
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
-	securityconfig "github.com/JoshJancula/jevkit/internal/security/config"
 )
 
 type Request struct {
@@ -106,65 +107,22 @@ func (e *InvocationFailure) Unwrap() error { return e.Err }
 // Execute uses argv, never a shell. The caller has already checked enrollment
 // and reach, and must persist the returned result against the assignment.
 func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
-	if req.Agent.Via != enrollment.Runtime || req.Agent.Runtime != req.Assignment.Runtime {
-		return Reply{}, fmt.Errorf("worker: assignment is not a matching CLI runtime")
+	if err := preflight(req); err != nil {
+		return Reply{}, err
 	}
-	if req.Assignment.ToolPolicyFingerprint != req.Agent.Tools.Fingerprint() {
-		return Reply{}, fmt.Errorf("worker: agent tool settings changed after assignment")
+	cleanup, err := stageReviewArtifact(&req)
+	if err != nil {
+		return Reply{}, err
 	}
-	if req.Assignment.RuntimeArgsFingerprint != req.Agent.RuntimeArgsFingerprint() {
-		return Reply{}, fmt.Errorf("worker: agent runtimeArgs changed after assignment")
-	}
-	if req.Assignment.Isolated || len(req.Assignment.AgentWriteScopes)+len(req.Assignment.ProjectWriteScopes) > 0 {
-		return Reply{}, fmt.Errorf("worker: requested isolation or write scopes cannot be enforced by CLI adapter")
-	}
-	if !req.Yolo && os.Getenv("JEVKIT_YOLO") != "1" {
-		workspace := req.Workspace
-		if workspace == "" {
-			workspace = req.WorkDir
-		}
-		guard := securityconfig.Guard{Workspace: workspace, AllowRead: req.AllowRead}
-		if violation, ok := guard.CheckWorkDir(req.WorkDir); !ok {
-			return Reply{}, &InvocationFailure{Err: fmt.Errorf("worker: sandbox: %s", violation)}
-		}
-		if violation, ok := guard.Check(req.Task); !ok {
-			return Reply{}, &InvocationFailure{Err: fmt.Errorf("worker: sandbox: %s", violation)}
-		}
-	}
-	// OpenCode cannot read the state directory in its normal project sandbox.
-	// Give it a private, short-lived copy of the review artifact in the project.
-	if req.Agent.Runtime == "opencode" && req.DiffPath != "" {
-		artifact, err := os.CreateTemp(req.WorkDir, ".jevkit-review-*.diff")
-		if err != nil {
-			return Reply{}, fmt.Errorf("worker: stage OpenCode review artifact: %w", err)
-		}
-		defer func() { _ = os.Remove(artifact.Name()) }()
-		if _, err := artifact.WriteString(req.Diff); err != nil {
-			_ = artifact.Close()
-			return Reply{}, fmt.Errorf("worker: write OpenCode review artifact: %w", err)
-		}
-		if err := artifact.Close(); err != nil {
-			return Reply{}, fmt.Errorf("worker: close OpenCode review artifact: %w", err)
-		}
-		req.DiffPath = artifact.Name()
-	}
+	defer cleanup()
 	layout := buildPrompt(req)
 	prompt := layout.Prompt
-	binary, args, err := command(req)
+	binary, args, err := commandWithPrompt(req, prompt)
 	if err != nil {
 		return Reply{}, &InvocationFailure{Err: err}
 	}
-	if req.JevkitHooks || req.JevkitMCP {
-		adapter := agents.Lookup(req.Agent.Runtime)
-		if adapter == nil {
-			return Reply{}, fmt.Errorf("worker: no Jevkit integration adapter for %s", req.Agent.Runtime)
-		}
-		hookInstallMu.Lock()
-		_, err := agents.InstallAgentComponents(adapter, agents.InstallOptions{WorkDir: req.WorkDir, Scope: "project", Binary: req.JevkitBinary}, agents.Components{Hooks: req.JevkitHooks, MCP: req.JevkitMCP})
-		hookInstallMu.Unlock()
-		if err != nil {
-			return Reply{}, fmt.Errorf("worker: install Jevkit integration: %w", err)
-		}
+	if err := installIntegration(req); err != nil {
+		return Reply{}, err
 	}
 	snapshot, err := newWorkspaceSnapshot(ctx, req.WorkDir)
 	if err != nil {
@@ -191,37 +149,7 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 	cmd := exec.CommandContext(ctx, binary, args...)
 	prepareRuntimeCommand(cmd)
 	cmd.Dir = req.WorkDir
-	if req.Yolo || req.SecurityPolicy != "" || req.SDLCRunID != "" || req.JevkitCompaction != nil || req.PromptCache != nil {
-		cmd.Env = os.Environ()
-		if req.Yolo {
-			cmd.Env = append(cmd.Env, "JEVKIT_YOLO=1")
-		}
-		if req.SecurityPolicy != "" {
-			cmd.Env = append(cmd.Env, "JEVKIT_SECURITY_POLICY="+req.SecurityPolicy)
-		}
-		if req.SDLCRunID != "" {
-			cmd.Env = append(cmd.Env, "JEVKIT_SDLC_RUN_ID="+req.SDLCRunID)
-		}
-		if req.JevkitCompaction != nil {
-			value := "0"
-			if *req.JevkitCompaction {
-				value = "1"
-			}
-			cmd.Env = append(cmd.Env, "JEVKIT_COMPACT="+value)
-			hooks := "0"
-			if req.JevkitHooks {
-				hooks = "1"
-			}
-			cmd.Env = append(cmd.Env, "JEVKIT_SDLC_HOOKS="+hooks)
-		}
-		if req.Agent.Runtime == "claude" && req.PromptCache != nil {
-			disable := "1"
-			if *req.PromptCache {
-				disable = "0"
-			}
-			cmd.Env = append(cmd.Env, "DISABLE_PROMPT_CACHING="+disable)
-		}
-	}
+	cmd.Env = buildEnv(req)
 	if req.Compact {
 		first, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]string{"role": "user", "content": "/compact"}})
 		second, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]string{"role": "user", "content": prompt}})
@@ -240,16 +168,14 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 		if err != nil {
 			return Reply{}, err
 		}
+		defer func() { _ = outLog.close() }()
 		errLog, err := newInvocationLog(req, "stderr")
 		if err != nil {
 			return Reply{}, err
 		}
+		defer func() { _ = errLog.close() }()
 		cmd.Stdout = io.MultiWriter(&stdout, toolCalls, outLog)
 		cmd.Stderr = io.MultiWriter(&stderr, errLog)
-		defer func() { _ = outLog.Flush() }()
-		defer func() { _ = errLog.Flush() }()
-		defer func() { _ = outLog.close() }()
-		defer func() { _ = errLog.close() }()
 	}
 	partialUsage := func() Reply {
 		partial := withPromptLayout(failedUsage(req.Agent.Runtime, stdout.Bytes()), layout)
@@ -266,249 +192,15 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 			partial.Outcome = "auth-failed"
 			return partial, nil
 		}
-		return partial, retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: %s exited: %w: %s", req.Agent.Runtime, err, truncate(msg, 500)))
+		return partial, retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: %s exited: %w: %s", req.Agent.Runtime, err, textutil.Truncate(msg, 500)))
 	}
-	raw := stdout.Bytes()
-	if resultPath != "" {
-		raw, err = os.ReadFile(resultPath)
-		if err != nil {
-			return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: read Codex result: %w", err))
-		}
-	}
-	var cursorSessionID string
-	var cursorInput, cursorOutput *int64
-	if req.Agent.Runtime == "cursor" {
-		var found bool
-		raw, cursorSessionID, cursorInput, cursorOutput, found = cursorResult(raw)
-		if !found {
-			return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: Cursor stream ended without a final result; inspect the saved stdout and stderr logs"))
-		}
-	}
-	compactCompleted := false
-	var compactSessionID string
-	var compactInput, compactOutput *int64
-	if req.Agent.Runtime == "claude" && (req.Compact || req.LogDir != "" || req.LiveOutput != nil) {
-		for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
-			var event struct {
-				Type      string `json:"type"`
-				Subtype   string `json:"subtype"`
-				Result    string `json:"result"`
-				SessionID string `json:"session_id"`
-				Usage     struct {
-					InputTokens  int64 `json:"input_tokens"`
-					OutputTokens int64 `json:"output_tokens"`
-				} `json:"usage"`
-			}
-			if json.Unmarshal(line, &event) != nil {
-				continue
-			}
-			if event.Type == "system" && event.Subtype == "compact_boundary" {
-				compactCompleted = true
-			}
-			if event.Type == "result" {
-				raw = []byte(event.Result)
-				compactSessionID = event.SessionID
-				if event.Usage.InputTokens > 0 || event.Usage.OutputTokens > 0 {
-					compactInput, compactOutput = &event.Usage.InputTokens, &event.Usage.OutputTokens
-				}
-			}
-		}
-		if req.Compact && !compactCompleted {
-			return partialUsage(), fmt.Errorf("worker: Claude /compact did not confirm completion: %s", truncate(stderr.String()+" "+stdout.String(), 500))
-		}
-	}
-	if req.Agent.Runtime == "opencode" && req.CaptureSession {
-		var content strings.Builder
-		for _, line := range bytes.Split(raw, []byte{'\n'}) {
-			var event struct {
-				Type      string `json:"type"`
-				SessionID string `json:"sessionID"`
-				Part      struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"part"`
-			}
-			if json.Unmarshal(line, &event) != nil {
-				continue
-			}
-			if event.Part.Type == "text" {
-				content.WriteString(event.Part.Text)
-			}
-		}
-		if content.Len() > 0 {
-			raw = []byte(content.String())
-		} else {
-			return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: OpenCode returned no text reply; inspect saved stdout and stderr logs: %s", truncate(stderr.String(), 250)))
-		}
-	}
-	var sessionID string
-	var inputTokens, outputTokens *int64
-	if req.Agent.Runtime == "antigravity" {
-		for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
-			var event struct {
-				Event          string `json:"event"`
-				ConversationID string `json:"conversation_id"`
-				Result         struct {
-					ConversationID string `json:"conversation_id"`
-					Status         string `json:"status"`
-					Response       string `json:"response"`
-					Usage          struct {
-						InputTokens  int64 `json:"input_tokens"`
-						OutputTokens int64 `json:"output_tokens"`
-					} `json:"usage"`
-				} `json:"result"`
-			}
-			if json.Unmarshal(line, &event) != nil {
-				continue
-			}
-			if event.ConversationID != "" {
-				sessionID = event.ConversationID
-			}
-			if event.Event == "result" {
-				if event.Result.ConversationID != "" {
-					sessionID = event.Result.ConversationID
-				}
-				if event.Result.Status != "SUCCESS" {
-					return partialUsage(), fmt.Errorf("worker: Antigravity result status %s", event.Result.Status)
-				}
-				raw = []byte(event.Result.Response)
-				inputTokens, outputTokens = &event.Result.Usage.InputTokens, &event.Result.Usage.OutputTokens
-			}
-		}
-	}
-	if req.CaptureSession {
-		var envelope struct {
-			Result    json.RawMessage `json:"result"`
-			SessionID string          `json:"session_id"`
-			Usage     struct {
-				InputTokens  int64 `json:"input_tokens"`
-				OutputTokens int64 `json:"output_tokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(stdout.Bytes(), &envelope) == nil {
-			sessionID = envelope.SessionID
-			if len(envelope.Result) > 0 && req.Agent.Runtime == "claude" {
-				var message string
-				if json.Unmarshal(envelope.Result, &message) == nil {
-					raw = []byte(message)
-				}
-			}
-			if envelope.Usage.InputTokens > 0 || envelope.Usage.OutputTokens > 0 {
-				inputTokens, outputTokens = &envelope.Usage.InputTokens, &envelope.Usage.OutputTokens
-			}
-		}
-		if req.Agent.Runtime == "codex" {
-			for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
-				var event struct {
-					Type     string `json:"type"`
-					ThreadID string `json:"thread_id"`
-					Usage    struct {
-						InputTokens  int64 `json:"input_tokens"`
-						OutputTokens int64 `json:"output_tokens"`
-					} `json:"usage"`
-				}
-				if json.Unmarshal(line, &event) != nil {
-					continue
-				}
-				if event.Type == "thread.started" {
-					sessionID = event.ThreadID
-				}
-				if event.Type == "turn.completed" {
-					inputTokens, outputTokens = &event.Usage.InputTokens, &event.Usage.OutputTokens
-				}
-			}
-		}
-		if req.Agent.Runtime == "opencode" {
-			for _, line := range bytes.Split(stdout.Bytes(), []byte{'\n'}) {
-				var event struct {
-					SessionID string `json:"sessionID"`
-					Part      struct {
-						Tokens struct {
-							Input  int64 `json:"input"`
-							Output int64 `json:"output"`
-						} `json:"tokens"`
-					} `json:"part"`
-				}
-				if json.Unmarshal(line, &event) != nil {
-					continue
-				}
-				if event.SessionID != "" {
-					sessionID = event.SessionID
-				}
-				if event.Part.Tokens.Input > 0 || event.Part.Tokens.Output > 0 {
-					inputTokens, outputTokens = &event.Part.Tokens.Input, &event.Part.Tokens.Output
-				}
-			}
-		}
-	}
-	if compactSessionID != "" {
-		sessionID = compactSessionID
-	}
-	if cursorSessionID != "" {
-		sessionID = cursorSessionID
-	}
-	if cursorInput != nil {
-		inputTokens, outputTokens = cursorInput, cursorOutput
-	}
-	if compactInput != nil {
-		inputTokens, outputTokens = compactInput, compactOutput
-	}
-	reply, err := ParseReply(raw)
+	e := execution{ctx: ctx, req: req, snapshot: snapshot, before: before, stdout: &stdout, stderr: &stderr, resultPath: resultPath, layout: layout, toolCalls: toolCalls, partialUsage: partialUsage}
+	reply, err := e.extractReply()
 	if err != nil {
-		return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, err)
+		return reply, err
 	}
-	if !allowedOutcome(req.Assignment.Role, reply.Outcome) {
-		return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, fmt.Errorf("worker: %s reply outcome %q is not allowed; expected %s", req.Assignment.Role, reply.Outcome, strings.Join(allowedOutcomes(req.Assignment.Role), ", ")))
-	}
-	if req.Assignment.Role == "planner" {
-		if err := validatePlannerReply(reply); err != nil {
-			return partialUsage(), retryableIfUnchanged(ctx, snapshot, before, err)
-		}
-		reply = normalizePlannerReply(reply)
-	}
-	reply.SessionID, reply.InputTokens, reply.OutputTokens = sessionID, inputTokens, outputTokens
-	reply.ToolCalls = toolCalls.result()
-	measured := failedUsage(req.Agent.Runtime, stdout.Bytes())
-	if req.Agent.Runtime == "opencode" && measured.InputTokens != nil {
-		reply.InputTokens, reply.OutputTokens = measured.InputTokens, measured.OutputTokens
-	}
-	if measured.CostReported && !reply.CostReported {
-		reply.CostUSD, reply.CostReported = measured.CostUSD, true
-	}
-	applyMeasuredCache(&reply, measured)
-	reply = withPromptLayout(reply, layout)
-	reply.CompactCompleted = compactCompleted
-	after, err := snapshot.capture(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return Reply{}, ctx.Err()
-		}
-		return Reply{}, err
-	}
-	if req.Assignment.Role != "implementer" && before != after {
-		if req.Assignment.Role != "assessor" {
-			return Reply{}, fmt.Errorf("worker: non-implementer workspace drift")
-		}
-		reply.WorkspaceDrift, reply.DriftTruncated, err = snapshot.changedPaths(ctx, before, after)
-		if err != nil {
-			return Reply{}, err
-		}
-	}
-	if reply.Outcome == "changed" {
-		if before == after {
-			return Reply{}, fmt.Errorf("worker: changed outcome has no workspace diff")
-		}
-		reply.Content, err = snapshot.report(ctx, before, after)
-		if err != nil {
-			return Reply{}, err
-		}
-	} else if req.Assignment.Role == "implementer" && before != after {
-		return Reply{}, fmt.Errorf("worker: workspace changed without a changed outcome")
-	}
-	if reply.Outcome == "handoff" && before != after {
-		return Reply{}, fmt.Errorf("worker: handoff changed the workspace")
-	}
-	return reply, nil
+	return e.validateWorkspaceOutcome(reply)
+
 }
 
 // failedUsage extracts counts only from runtime events that explicitly report
@@ -520,38 +212,11 @@ func (CLIExecutor) Execute(ctx context.Context, req Request) (Reply, error) {
 // result (a string) while Antigravity puts an object there. A typed struct
 // field would reject the whole line and drop usage/cost for those runtimes.
 func failedUsage(runtime string, raw []byte) Reply {
+	return usageFromEvents(runtime, decodeStreamEvents(raw))
+}
+func usageFromEvents(runtime string, events []StreamEvent) Reply {
 	var reply Reply
-	for _, line := range bytes.Split(raw, []byte{'\n'}) {
-		var event struct {
-			Type         string          `json:"type"`
-			TotalCostUSD *float64        `json:"total_cost_usd"`
-			Result       json.RawMessage `json:"result"`
-			Part         struct {
-				Cost   *float64 `json:"cost"`
-				Tokens *struct {
-					Input  int64 `json:"input"`
-					Output int64 `json:"output"`
-					Cache  *struct {
-						Read  *int64 `json:"read"`
-						Write *int64 `json:"write"`
-					} `json:"cache"`
-				} `json:"tokens"`
-			} `json:"part"`
-			Usage *struct {
-				Input           *int64 `json:"input_tokens"`
-				Output          *int64 `json:"output_tokens"`
-				InputCamel      *int64 `json:"inputTokens"`
-				OutputCamel     *int64 `json:"outputTokens"`
-				CachedInput     *int64 `json:"cached_input_tokens"`
-				CacheRead       *int64 `json:"cache_read_input_tokens"`
-				CacheCreation   *int64 `json:"cache_creation_input_tokens"`
-				CacheReadCamel  *int64 `json:"cacheReadTokens"`
-				CacheWriteCamel *int64 `json:"cacheWriteTokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(line, &event) != nil {
-			continue
-		}
+	for _, event := range events {
 		if runtime == "opencode" && event.Type == "step_finish" && event.Part.Tokens != nil {
 			if reply.InputTokens == nil {
 				reply.InputTokens, reply.OutputTokens = new(int64), new(int64)
@@ -686,37 +351,22 @@ func firstInt64(values ...*int64) *int64 {
 }
 
 func cursorResult(raw []byte) ([]byte, string, *int64, *int64, bool) {
+	return cursorResultEvents(decodeStreamEvents(raw))
+}
+func cursorResultEvents(events []StreamEvent) ([]byte, string, *int64, *int64, bool) {
 	var content []byte
 	var sessionID string
 	var inputTokens, outputTokens *int64
-	for _, line := range bytes.Split(raw, []byte{'\n'}) {
-		var event struct {
-			Result    string           `json:"result"`
-			SessionID string           `json:"session_id"`
-			Usage     map[string]int64 `json:"usage"`
-		}
-		if json.Unmarshal(line, &event) != nil {
-			continue
-		}
+	for _, event := range events {
 		if event.SessionID != "" {
 			sessionID = event.SessionID
 		}
-		if event.Result != "" {
-			content = []byte(event.Result)
+		if event.ResultText() != "" {
+			content = []byte(event.ResultText())
 			inputTokens, outputTokens = nil, nil
-			for _, key := range []string{"inputTokens", "input_tokens"} {
-				if value, ok := event.Usage[key]; ok {
-					v := value
-					inputTokens = &v
-					break
-				}
-			}
-			for _, key := range []string{"outputTokens", "output_tokens"} {
-				if value, ok := event.Usage[key]; ok {
-					v := value
-					outputTokens = &v
-					break
-				}
+			if event.Usage != nil {
+				inputTokens = firstInt64(event.Usage.InputCamel, event.Usage.Input)
+				outputTokens = firstInt64(event.Usage.OutputCamel, event.Usage.Output)
 			}
 		}
 	}
@@ -734,7 +384,8 @@ func retryableIfUnchanged(ctx context.Context, snapshot *workspaceSnapshot, befo
 	return &InvocationFailure{Err: cause}
 }
 
-func command(req Request) (string, []string, error) {
+func command(req Request) (string, []string, error) { return commandWithPrompt(req, makePrompt(req)) }
+func commandWithPrompt(req Request, prompt string) (string, []string, error) {
 	a := req.Agent
 	if err := a.ValidateTools(); err != nil {
 		return "", nil, err
@@ -748,116 +399,143 @@ func command(req Request) (string, []string, error) {
 	if native && (req.Assignment.ReadOnly || a.ReadOnly) {
 		return "", nil, fmt.Errorf("worker: named agent %q owns its native permissions; Jevkit cannot enforce a read-only assignment without overriding them", a.RuntimeAgent)
 	}
-	bin := a.Binary
-	if bin == "" {
-		switch a.Runtime {
-		case "cursor":
-			bin = "cursor-agent"
-		case "antigravity":
-			bin = "agy"
-		default:
-			bin = a.Runtime
-		}
-	}
-	switch a.Runtime {
-	case "codex":
-		sandbox := "workspace-write"
-		if req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer" {
-			sandbox = "read-only"
-		}
-		args := []string{"exec"}
-		if req.JevkitHooks {
-			args = append(args, "--dangerously-bypass-hook-trust")
-		}
-		if req.SessionID != "" {
-			args = append(args, "resume", req.SessionID)
-			if !userPermissions {
-				args = append(args, "-c", "sandbox_mode="+sandbox)
-			}
-			args = append(args, "--model", a.Model)
-		} else {
-			args = append(args, "--model", a.Model)
-			if !userPermissions {
-				args = append(args, "--sandbox", sandbox)
-			}
-		}
-		if req.CaptureSession {
-			args = append(args, "--json")
-		}
-		args = append(args, extra...)
-		args = append(args, toolArgs(req)...)
-		return bin, args, nil
-	case "claude":
-		args := []string{"-p", "--model", a.Model, "--output-format", "text"}
-		if req.CaptureSession {
-			args[4] = "json"
-		}
-		// The TUI reads the saved log instead of using LiveOutput. Request
-		// Claude's stream whenever logging is enabled so tool events reach
-		// that log while the invocation is still running.
-		if req.Compact || req.LogDir != "" || req.LiveOutput != nil {
-			args[4] = "stream-json"
-			args = append(args, "--verbose")
-		}
-		if req.Compact {
-			args = append(args, "--input-format", "stream-json")
-		}
-		if a.RuntimeAgent != "" {
-			args = append(args, "--agent", a.RuntimeAgent)
-		}
-		if req.SessionID != "" {
-			args = append(args, "--resume", req.SessionID)
-		}
-		if !native && !userPermissions && (req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer") {
-			args = append(args, "--permission-mode", "plan")
-		}
-		args = append(args, extra...)
-		args = append(args, toolArgs(req)...)
-		return bin, args, nil
-	case "cursor":
-		args := []string{"-p", "--output-format", "stream-json", "--model", a.Model}
-		if req.SessionID != "" {
-			args = append(args, "--resume", req.SessionID)
-		}
-		if !userPermissions && (req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer") {
-			args = append(args, "--mode", "ask")
-		}
-		args = append(args, extra...)
-		return bin, append(args, makePrompt(req)), nil
-	case "opencode":
-		if req.Assignment.ReadOnly || a.ReadOnly {
-			return "", nil, fmt.Errorf("worker: OpenCode CLI cannot enforce read-only assignment")
-		}
-		args := []string{"run", "--model", a.Model}
-		if req.CaptureSession {
-			args = append(args, "--format", "json")
-		}
-		if req.SessionID != "" {
-			args = append(args, "--session", req.SessionID)
-		}
-		if a.RuntimeAgent != "" {
-			args = append(args, "--agent", a.RuntimeAgent)
-		}
-		args = append(args, extra...)
-		return bin, append(args, makePrompt(req)), nil
-	case "antigravity":
-		args := []string{"--model", a.Model, "--output-format", "stream-json"}
-		if a.RuntimeAgent != "" {
-			args = append(args, "--agent", a.RuntimeAgent)
-		}
-		if req.SessionID != "" {
-			args = append(args, "--conversation", req.SessionID)
-		}
-		if !native && !userPermissions && (req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer") {
-			args = append(args, "--mode", "plan")
-		} else if !native && !userPermissions {
-			args = append(args, "--mode", "accept-edits", "--dangerously-skip-permissions")
-		}
-		args = append(args, extra...)
-		return bin, append(args, "--print", makePrompt(req)), nil
-	default:
+	info, ok := enrollment.RuntimeInfo(a.Runtime)
+	if !ok {
 		return "", nil, fmt.Errorf("worker: unsupported CLI runtime %q", a.Runtime)
 	}
+	bin := a.Binary
+	if bin == "" {
+		bin = info.Binary
+	}
+	builder, ok := runtimeCommands[a.Runtime]
+	if !ok {
+		return "", nil, fmt.Errorf("worker: unsupported CLI runtime %q", a.Runtime)
+	}
+	return builder(req, prompt, commandOptions{bin, extra, userPermissions, native})
+}
+
+type commandOptions struct {
+	binary                  string
+	extra                   []string
+	userPermissions, native bool
+}
+
+var runtimeCommands = map[string]func(Request, string, commandOptions) (string, []string, error){
+	"codex":       codexCommand,
+	"claude":      claudeCommand,
+	"cursor":      cursorCommand,
+	"opencode":    opencodeCommand,
+	"antigravity": antigravityCommand,
+}
+
+func codexCommand(req Request, prompt string, options commandOptions) (string, []string, error) {
+	a := req.Agent
+	sandbox := "workspace-write"
+	if req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer" {
+		sandbox = "read-only"
+	}
+	args := []string{"exec"}
+	if req.JevkitHooks {
+		args = append(args, "--dangerously-bypass-hook-trust")
+	}
+	if req.SessionID != "" {
+		args = append(args, "resume", req.SessionID)
+		if !options.userPermissions {
+			args = append(args, "-c", "sandbox_mode="+sandbox)
+		}
+		args = append(args, "--model", a.Model)
+	} else {
+		args = append(args, "--model", a.Model)
+		if !options.userPermissions {
+			args = append(args, "--sandbox", sandbox)
+		}
+	}
+	if req.CaptureSession {
+		args = append(args, "--json")
+	}
+	args = append(args, options.extra...)
+	args = append(args, toolArgs(req)...)
+	return options.binary, args, nil
+}
+
+func claudeCommand(req Request, prompt string, options commandOptions) (string, []string, error) {
+	a := req.Agent
+	args := []string{"-p", "--model", a.Model, "--output-format", "text"}
+	if req.CaptureSession {
+		args[4] = "json"
+	}
+	// The TUI reads the saved log instead of using LiveOutput. Request
+	// Claude's stream whenever logging is enabled so tool events reach
+	// that log while the invocation is still running.
+	if req.Compact || req.LogDir != "" || req.LiveOutput != nil {
+		args[4] = "stream-json"
+		args = append(args, "--verbose")
+	}
+	if req.Compact {
+		args = append(args, "--input-format", "stream-json")
+	}
+	if a.RuntimeAgent != "" {
+		args = append(args, "--agent", a.RuntimeAgent)
+	}
+	if req.SessionID != "" {
+		args = append(args, "--resume", req.SessionID)
+	}
+	if !options.native && !options.userPermissions && (req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer") {
+		args = append(args, "--permission-mode", "plan")
+	}
+	args = append(args, options.extra...)
+	args = append(args, toolArgs(req)...)
+	return options.binary, args, nil
+}
+
+func cursorCommand(req Request, prompt string, options commandOptions) (string, []string, error) {
+	a := req.Agent
+	args := []string{"-p", "--output-format", "stream-json", "--model", a.Model}
+	if req.SessionID != "" {
+		args = append(args, "--resume", req.SessionID)
+	}
+	if !options.userPermissions && (req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer") {
+		args = append(args, "--mode", "ask")
+	}
+	args = append(args, options.extra...)
+	return options.binary, append(args, prompt), nil
+}
+
+func opencodeCommand(req Request, prompt string, options commandOptions) (string, []string, error) {
+	a := req.Agent
+	if req.Assignment.ReadOnly || a.ReadOnly {
+		return "", nil, fmt.Errorf("worker: OpenCode CLI cannot enforce read-only assignment")
+	}
+	args := []string{"run", "--model", a.Model}
+	if req.CaptureSession {
+		args = append(args, "--format", "json")
+	}
+	if req.SessionID != "" {
+		args = append(args, "--session", req.SessionID)
+	}
+	if a.RuntimeAgent != "" {
+		args = append(args, "--agent", a.RuntimeAgent)
+	}
+	args = append(args, options.extra...)
+	return options.binary, append(args, prompt), nil
+}
+
+func antigravityCommand(req Request, prompt string, options commandOptions) (string, []string, error) {
+	a := req.Agent
+	args := []string{"--model", a.Model, "--output-format", "stream-json"}
+	if a.RuntimeAgent != "" {
+		args = append(args, "--agent", a.RuntimeAgent)
+	}
+	if req.SessionID != "" {
+		args = append(args, "--conversation", req.SessionID)
+	}
+	if !options.native && !options.userPermissions && (req.Assignment.ReadOnly || a.ReadOnly || req.Assignment.Role != "implementer") {
+		args = append(args, "--mode", "plan")
+	} else if !options.native && !options.userPermissions {
+		args = append(args, "--mode", "accept-edits", "--dangerously-skip-permissions")
+	}
+	args = append(args, options.extra...)
+	return options.binary, append(args, "--print", prompt), nil
 }
 
 func withPromptLayout(reply Reply, layout PromptLayout) Reply {
@@ -881,12 +559,7 @@ func allowedOutcomes(role string) []string {
 }
 
 func allowedOutcome(role, outcome string) bool {
-	for _, allowed := range allowedOutcomes(role) {
-		if outcome == allowed {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowedOutcomes(role), outcome)
 }
 
 func ParseReply(raw []byte) (Reply, error) {
@@ -976,11 +649,4 @@ func authError(s string) bool {
 		}
 	}
 	return false
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }

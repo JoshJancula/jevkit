@@ -9,7 +9,7 @@ Redaction is **pattern based**. A secret or private detail that matches no rule 
 - [HARD and SOFT rules](#hard-and-soft-rules)
 - [Config keys](#config-keys)
 - [Tuning workflow](#tuning-workflow)
-- [Transparency: audit, review and confirm](#transparency-audit-review-and-confirm)
+- [Transparency: audit and review](#transparency-audit-and-review)
 - [Security checklist](#security-checklist)
 
 ## Check your output
@@ -173,16 +173,15 @@ tests:
     must_not_contain: ["corp-build"]
 ```
 
-### review, confirm, review_max, review_ttl
+### review, review_max, review_ttl
 
-User file only, and off by default. See [Transparency](#transparency-audit-review-and-confirm).
+User file only, and off by default. See [Transparency](#transparency-audit-and-review).
 
 ```yaml
 version: 1
 review: true
 review_max: 20
 review_ttl: 24h
-confirm: false
 ```
 
 ### A project file
@@ -210,17 +209,24 @@ Redaction is local, so tune it without any network use:
 3. If something sensitive got through, add a rule, literal or env var (`jevkit redact add --pattern|--literal|--env|--never-send <value>`, with `--project` for the project file). If a harmless value was redacted, add an `allowlist` entry to the user file.
 4. Put the case in `tests:` so it stays fixed.
 5. `jevkit redact check` validates both files, lints them and runs the embedded tests. Run it after every edit, and in CI for the project file.
-6. Once jevkit is in use, `jevkit redact audit` shows which rules fire and how often, and `jevkit redact last` shows exactly what was sent. Rules that fire constantly on harmless text are candidates for an allowlist entry; a rule that never fires may not match your data.
+6. Once jevkit is in use, `jevkit redact audit` shows which rules fire and how often, and `jevkit redact last` shows exactly what was sent. Rules that fire constantly on harmless text are candidates for an allowlist entry; a rule that never fires may not match your data. `jevkit redact purge` deletes both records when you no longer need them.
 
-## Transparency: audit, review and confirm
+## Transparency: audit and review
 
-**Audit log.** Every send appends one line to `<state>/jevkit/redaction-audit.jsonl` (mode 0600): timestamp, agent, question set, bytes before and after, and per-rule hit counts. It stores rule ids and counts only, never matched text or the payload. `jevkit redact audit [--since <when>] [--format json]` summarises it; `--since` takes a duration such as `24h`, days such as `7d`, a date, or an RFC 3339 time. The state directory is `$JEVKIT_STATE_DIR`, else `$XDG_STATE_HOME/jevkit`, else `~/.local/state/jevkit`. If the audit line cannot be written, the send is blocked.
+Every request to Jev, from hooks, MCP tools, SDLC runs and `jevkit ask`, passes through one gate. The gate applies your redaction config one final time, records the send, and only then sends it.
 
-**Review mode.** Off by default, because a stored payload is itself sensitive text. Turn it on with `review: true` in the user file or `JEVKIT_REDACT_REVIEW=1`. It keeps the exact already-redacted payload of the last `review_max` sends (default 20) for `review_ttl` (default 24h, at most 30 days), in a 0600 file, purging expired entries automatically. `jevkit redact last [n]` prints them. Turning review off deletes what was stored.
+**Audit log.** Every send appends one line to `<state>/jevkit/redaction-audit.jsonl` (mode 0600): timestamp, caller, question set, bytes before and after redaction, and per-rule hit counts. It stores rule ids and counts only, never matched text or the payload. `jevkit redact audit [--since <when>] [--format json]` summarises it; `--since` takes a duration such as `24h`, days such as `7d`, a date, or an RFC 3339 time. The state directory is `$JEVKIT_STATE_DIR`, else `$XDG_STATE_HOME/jevkit`, else `~/.local/state/jevkit`. If the audit line cannot be written, the send is blocked.
 
-**Confirm mode.** `confirm: true` (or `JEVKIT_REDACT_CONFIRM=1`) makes interactive sends, such as `jevkit key test` and MCP `jev_ask` calls, show the redacted payload and wait for an explicit yes. Anything else, including end of input, aborts before anything is sent or recorded. Hooks never prompt: they must stay non-interactive, so confirm does not apply to them.
+The old `confirm` setting and `JEVKIT_REDACT_CONFIRM` environment variable have been removed. Remove `confirm` from existing config files; use review mode to inspect sent payloads.
 
-The environment variables override the file in both directions and accept `1/true/yes/on` or `0/false/no/off`.
+**Review mode.** Off by default, because a stored payload is itself sensitive text. Turn it on with `review: true` in the user file or `JEVKIT_REDACT_REVIEW=1` (`0` turns it off, overriding the file). It keeps the exact redacted payload of the last `review_max` sends (default 20) for `review_ttl` (default 24h, at most 30 days), in a 0600 file, purging expired entries automatically. `jevkit redact last [n]` prints them. Turning review off deletes what was stored.
+
+**Purging.** `jevkit redact purge` deletes the audit log and the review store. `--audit` or `--review` limits it to one of them, and `--before <when>` keeps everything newer, taking the same forms as `--since`. It asks for confirmation; pass `--yes` in scripts.
+
+```bash
+jevkit redact purge --audit --before 90d   # drop audit lines older than 90 days
+jevkit redact purge --yes                  # delete both, without asking
+```
 
 ## Security checklist
 
@@ -234,7 +240,6 @@ For anyone handling regulated data (health, financial, personal, export-controll
 - [ ] Write `tests:` for each identifier format, and run `jevkit redact check` in CI.
 - [ ] Feed real command output to `jevkit redact test --diff` before you rely on the config.
 - [ ] Use `placeholder: stable` only if you accept that a repeated placeholder shows a value repeats.
-- [ ] Turn on `confirm: true` for interactive use until you trust the rules.
-- [ ] Review `jevkit redact audit` periodically. Enable `review` only while investigating, and disable it afterwards, since stored payloads are sensitive.
+- [ ] Review `jevkit redact audit` periodically, and purge old records with `jevkit redact purge --before`. Enable `review` only while investigating, and disable it afterwards, since stored payloads are sensitive.
 - [ ] Treat a project file from an untrusted repository as untrusted: it cannot loosen redaction, but read it before you run `jevkit redact check` on it.
 - [ ] Check whether your regulations allow the redacted text to leave your environment at all. Redaction reduces exposure; it does not certify it. If the answer is no, add `never_send` entries or do not enable jevkit for that data.

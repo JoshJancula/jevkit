@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // workspaceSnapshot keeps a private Git index and object store. It captures
@@ -66,7 +68,7 @@ func (s *workspaceSnapshot) output(ctx context.Context, args ...string) ([]byte,
 		if e, ok := err.(*exec.ExitError); ok {
 			detail = string(e.Stderr)
 		}
-		return nil, fmt.Errorf("worker: git %s: %w: %s", strings.Join(args, " "), err, truncate(detail, 300))
+		return nil, fmt.Errorf("worker: git %s: %w: %s", strings.Join(args, " "), err, textutil.Truncate(detail, 300))
 	}
 	return out, nil
 }
@@ -117,7 +119,7 @@ func (s *workspaceSnapshot) dropIgnoredFromIndex(ctx context.Context) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("worker: git update-index --force-remove: %w: %s", err, truncate(stderr.String(), 300))
+		return fmt.Errorf("worker: git update-index --force-remove: %w: %s", err, textutil.Truncate(stderr.String(), 300))
 	}
 	return nil
 }
@@ -128,26 +130,31 @@ const maxPatchPerFile = 16 * 1024
 // report contains only this invocation's changes. Git's normal text diff
 // omits binary payloads; binary files are represented by object hashes.
 func (s *workspaceSnapshot) report(ctx context.Context, before, after string) (string, error) {
-	raw, err := s.output(ctx, "diff", "--name-only", "-z", "--no-renames", before, after)
+	raw, err := s.output(ctx, "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before, after)
 	if err != nil {
 		return "", err
 	}
-	paths := bytes.Split(bytes.TrimSuffix(raw, []byte{0}), []byte{0})
-	if len(raw) == 0 {
-		paths = nil
+	parts := bytes.Split(bytes.TrimSuffix(raw, []byte{0}), []byte{0})
+	type change struct{ path, oldID, newID string }
+	var changes []change
+	for i := 0; i+1 < len(parts); i += 2 {
+		fields := strings.Fields(string(parts[i]))
+		if len(fields) != 5 {
+			return "", fmt.Errorf("worker: invalid raw diff metadata")
+		}
+		oldID, newID := fields[2], fields[3]
+		if strings.Trim(oldID, "0") == "" {
+			oldID = ""
+		}
+		if strings.Trim(newID, "0") == "" {
+			newID = ""
+		}
+		changes = append(changes, change{string(parts[i+1]), oldID, newID})
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Invocation change report\nBefore tree: %s\nAfter tree: %s\nChanged paths: %d\n", before, after, len(paths))
-	for i, rawPath := range paths {
-		path := string(rawPath)
-		oldID, err := s.blobID(ctx, before, path)
-		if err != nil {
-			return "", err
-		}
-		newID, err := s.blobID(ctx, after, path)
-		if err != nil {
-			return "", err
-		}
+	fmt.Fprintf(&b, "Invocation change report\nBefore tree: %s\nAfter tree: %s\nChanged paths: %d\n", before, after, len(changes))
+	for i, change := range changes {
+		path, oldID, newID := change.path, change.oldID, change.newID
 		status := "modified"
 		if oldID == "" {
 			status = "added"
@@ -156,18 +163,18 @@ func (s *workspaceSnapshot) report(ctx context.Context, before, after string) (s
 		}
 		entry := fmt.Sprintf("- %s %q (before %s, after %s)\n", status, path, shortID(oldID), shortID(newID))
 		if b.Len()+len(entry) > maxChangeReport-256 {
-			fmt.Fprintf(&b, "... %d more paths; inspect the workspace.\n", len(paths)-i)
+			fmt.Fprintf(&b, "... %d more paths; inspect the workspace.\n", len(changes)-i)
 			break
 		}
 		b.WriteString(entry)
 	}
 	b.WriteString("\nText patch excerpts (binary payloads omitted):\n")
-	for _, rawPath := range paths {
+	for _, change := range changes {
 		if b.Len() > maxChangeReport-maxPatchPerFile-256 {
 			b.WriteString("[remaining patch excerpts omitted; inspect the changed files]\n")
 			break
 		}
-		path := string(rawPath)
+		path := change.path
 		var patch boundedOutput
 		patch.max = maxPatchPerFile
 		cmd := s.command(ctx, "--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3", before, after, "--", path)
@@ -175,7 +182,7 @@ func (s *workspaceSnapshot) report(ctx context.Context, before, after string) (s
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
-			return "", fmt.Errorf("worker: diff %q: %w: %s", path, err, truncate(stderr.String(), 300))
+			return "", fmt.Errorf("worker: diff %q: %w: %s", path, err, textutil.Truncate(stderr.String(), 300))
 		}
 		b.Write(patch.data)
 		if patch.truncated {
@@ -201,33 +208,11 @@ func (s *workspaceSnapshot) changedPaths(ctx context.Context, before, after stri
 	return paths, len(parts) > limit, nil
 }
 
-func (s *workspaceSnapshot) blobID(ctx context.Context, tree, path string) (string, error) {
-	out, err := s.output(ctx, "ls-tree", "-z", tree, "--", path)
-	if err != nil {
-		return "", err
-	}
-	if len(out) == 0 {
-		return "", nil
-	}
-	meta, _, ok := bytes.Cut(out, []byte{'\t'})
-	if !ok {
-		return "", fmt.Errorf("worker: invalid ls-tree response for %q", path)
-	}
-	parts := strings.Fields(string(meta))
-	if len(parts) != 3 {
-		return "", fmt.Errorf("worker: invalid ls-tree metadata for %q", path)
-	}
-	return parts[2], nil
-}
-
 func shortID(id string) string {
 	if id == "" {
 		return "none"
 	}
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
+	return textutil.ShortHex(id, 12)
 }
 
 type boundedOutput struct {
@@ -238,13 +223,7 @@ type boundedOutput struct {
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
 	n := len(p)
-	take := b.max - len(b.data)
-	if take < 0 {
-		take = 0
-	}
-	if take > n {
-		take = n
-	}
+	take := min(max(b.max-len(b.data), 0), n)
 	b.data = append(b.data, p[:take]...)
 	if take < n {
 		b.truncated = true

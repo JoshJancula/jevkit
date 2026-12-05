@@ -13,21 +13,21 @@ import (
 
 // A run only needs a gate when it is about to assign implementation work.
 // Approval is bound to plan.md, checks.json, and subtasks.json digests.
-func (a *App) sdlcPlanApprovalGate(runID string) (bool, error) {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+func (a *App) planApprovalGate(runID string) (bool, error) {
+	store := a.RunStore(runID)
 	var paused bool
 	err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
 			return err
 		}
-		paused, err = a.sdlcPlanApprovalGateLocked(run, store)
+		paused, err = a.planApprovalGateLocked(run, store)
 		return err
 	})
 	return paused, err
 }
 
-func (a *App) sdlcPlanApprovalGateLocked(run ledger.Run, store *ledger.Store) (bool, error) {
+func (a *App) planApprovalGateLocked(run ledger.Run, store *ledger.Store) (bool, error) {
 	if run.Adaptive == nil || run.Adaptive.Stage != adaptive.Implementing {
 		return false, nil
 	}
@@ -48,7 +48,7 @@ func (a *App) sdlcPlanApprovalGateLocked(run ledger.Run, store *ledger.Store) (b
 			if err := store.WriteRun(run); err != nil {
 				return false, err
 			}
-			if paused, err := a.sdlcCommandAuthorizationGateLocked(run, store, b); err != nil || paused {
+			if paused, err := a.commandAuthorizationGateLocked(run, store, b); err != nil || paused {
 				return paused, err
 			}
 			return false, nil
@@ -75,7 +75,7 @@ func (a *App) sdlcPlanApprovalGateLocked(run ledger.Run, store *ledger.Store) (b
 		st.Pause("plan-required")
 	} else {
 		st.PendingReason = "Review the saved plan.md, proposed checks, and subtask graph before implementation."
-		st.Pause("plan-approval-required")
+		st.Pause(adaptive.OutcomePlanApprovalRequired)
 	}
 	st.PendingPhase = adaptive.Implementing
 	run.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
@@ -89,7 +89,7 @@ func (a *App) sdlcPlanApprovalGateLocked(run ledger.Run, store *ledger.Store) (b
 	return true, nil
 }
 
-func (a *App) sdlcCommandAuthorizationGateLocked(run ledger.Run, store *ledger.Store, b planArtifactBundle) (bool, error) {
+func (a *App) commandAuthorizationGateLocked(run ledger.Run, store *ledger.Store, b planArtifactBundle) (bool, error) {
 	st := run.Adaptive
 	if st == nil {
 		return false, nil
@@ -101,7 +101,7 @@ func (a *App) sdlcCommandAuthorizationGateLocked(run ledger.Run, store *ledger.S
 		return false, app.Failf("run %s has an implementation assignment without command authorization", run.RunID)
 	}
 	st.PendingReason = "Authorize the planner-proposed commands before they can run. --auto alone is not permission. Review checks.json, then use jevkit sdlc resume " + run.RunID + " --authorize-checks"
-	st.Pause("command-authorization-required")
+	st.Pause(adaptive.OutcomeCommandAuthorizationRequired)
 	st.PendingPhase = adaptive.Implementing
 	run.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
 	if err := store.WriteRun(run); err != nil {
@@ -112,15 +112,15 @@ func (a *App) sdlcCommandAuthorizationGateLocked(run ledger.Run, store *ledger.S
 	return true, nil
 }
 
-func (a *App) sdlcApprovePlan(runID string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+func (a *App) approvePlan(runID string) error {
+	store := a.RunStore(runID)
 	initial, err := store.ReadRun()
 	if err != nil {
 		return app.Failf("read run: %v", err)
 	}
-	if initial.Adaptive != nil && initial.Adaptive.Outcome == "child-plan-approval-required" && initial.StageFlow != nil && initial.StageFlow.ChildRunID != "" {
+	if initial.Adaptive != nil && initial.Adaptive.Outcome == adaptive.OutcomeChildPlanApprovalRequired && initial.StageFlow != nil && initial.StageFlow.ChildRunID != "" {
 		childID := initial.StageFlow.ChildRunID
-		child, err := ledger.Open(a.SDLCRunsDir(), childID).ReadRun()
+		child, err := a.RunStore(childID).ReadRun()
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func (a *App) sdlcApprovePlan(runID string) error {
 			return app.Failf("child run %s has no plan approval state", childID)
 		}
 		if child.Adaptive.Stage != adaptive.Done && !planApprovalComplete(child) {
-			if err := a.sdlcApprovePlan(childID); err != nil {
+			if err := a.approvePlan(childID); err != nil {
 				return err
 			}
 		}
@@ -137,7 +137,7 @@ func (a *App) sdlcApprovePlan(runID string) error {
 			if err != nil {
 				return err
 			}
-			if run.Adaptive == nil || run.Adaptive.Outcome != "child-plan-approval-required" || run.StageFlow == nil || run.StageFlow.ChildRunID != childID {
+			if run.Adaptive == nil || run.Adaptive.Outcome != adaptive.OutcomeChildPlanApprovalRequired || run.StageFlow == nil || run.StageFlow.ChildRunID != childID {
 				return app.Failf("run %s changed while approving child plan", runID)
 			}
 			run.Adaptive.Stage = "spawn"
@@ -160,7 +160,7 @@ func (a *App) sdlcApprovePlan(runID string) error {
 		if planApprovalComplete(run) {
 			return app.Usagef("run %s has already approved this plan", runID)
 		}
-		if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome != "plan-approval-required" {
+		if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome != adaptive.OutcomePlanApprovalRequired {
 			return app.Usagef("run %s is paused for %s, not plan approval", runID, run.Adaptive.Outcome)
 		}
 		st := run.Adaptive
@@ -190,8 +190,8 @@ func (a *App) sdlcApprovePlan(runID string) error {
 	})
 }
 
-func (a *App) sdlcAuthorizeChecks(runID string, expectedDigest string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+func (a *App) authorizeChecks(runID string, expectedDigest string) error {
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -217,11 +217,11 @@ func (a *App) sdlcAuthorizeChecks(runID string, expectedDigest string) error {
 		if run.AuthorizedChecksRevision == b.ChecksDigest {
 			return app.Usagef("run %s already authorized these checks", runID)
 		}
-		if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome != "command-authorization-required" && run.Adaptive.Outcome != "plan-approval-required" {
+		if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome != adaptive.OutcomeCommandAuthorizationRequired && run.Adaptive.Outcome != adaptive.OutcomePlanApprovalRequired {
 			return app.Usagef("run %s is paused for %s, not command authorization", runID, run.Adaptive.Outcome)
 		}
 		run.AuthorizedChecksRevision = b.ChecksDigest
-		if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome == "command-authorization-required" {
+		if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome == adaptive.OutcomeCommandAuthorizationRequired {
 			run.Adaptive.Stage = run.Adaptive.PendingPhase
 			run.Adaptive.Outcome = ""
 			run.Adaptive.PendingPhase = ""

@@ -15,9 +15,9 @@ func seedSnapshotFixture(b *testing.B, n int) string {
 	b.Helper()
 	dir := b.TempDir()
 	initGitRepo(b, dir)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		name := filepath.Join(dir, fmt.Sprintf("f-%04d.txt", i))
-		if err := os.WriteFile(name, []byte(fmt.Sprintf("content-%d\n", i)), 0o600); err != nil {
+		if err := os.WriteFile(name, fmt.Appendf(nil, "content-%d\n", i), 0o600); err != nil {
 			b.Fatal(err)
 		}
 	}

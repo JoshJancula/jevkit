@@ -1,6 +1,5 @@
-// Package route wraps registry.Decider with everything internal/sdlc/engine
-// needs to turn an AskJev effect into a JevDecided event: call-time criteria
-// assembly for a select node's candidates and for top-level workflow
+// Package route wraps registry.Decider with what SDLC routing needs: call-time
+// criteria assembly for a stage's candidates and for top-level workflow
 // selection (one assembler serving both, so their criteria have identical
 // shape), bounded and redacted state, and Jev-unavailable/shadow-mode
 // handling that always yields a usable decision — "a run never stalls on the
@@ -15,15 +14,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 )
-
-// Asker is the slice of the jev client route needs.
-type Asker interface {
-	Ask(ctx context.Context, req jev.Request) (*jev.Response, error)
-}
 
 // Config wires a Router. Everything except Now is required.
 type Config struct {
@@ -31,7 +29,7 @@ type Config struct {
 	// Getenv controls JEVKIT_SHADOW, exactly as internal/mcp uses it.
 	Decider *registry.Decider
 	// Client asks Jev.
-	Client Asker
+	Client jev.Asker
 	// Redact scrubs state and call-time rubrics before transport; an error
 	// rejects the call rather than sending unredacted text.
 	Redact func(string) (string, []redact.Hit, error)
@@ -61,7 +59,7 @@ func New(cfg Config) (*Router, error) {
 	return &Router{cfg: cfg}, nil
 }
 
-// Result is what a caller turns into an engine.JevDecided event.
+// Result is a routing decision and whether Jev was reachable.
 type Result struct {
 	Decision  registry.Decision
 	Available bool
@@ -85,6 +83,7 @@ type Result struct {
 // the call was malformed (an unknown question set, criteria supplied where
 // none was needed or omitted where it was, or state that failed redaction).
 func (r *Router) Decide(ctx context.Context, setID, state string, criteria map[string]string) (Result, error) {
+	ctx = audit.Track(ctx)
 	set, ok := r.cfg.Decider.Registry.Set(setID)
 	if !ok {
 		return Result{}, fmt.Errorf("route: unknown question set %q", setID)
@@ -96,20 +95,22 @@ func (r *Router) Decide(ctx context.Context, setID, state string, criteria map[s
 
 	redactedCriteria := make(map[string]string, len(criteria))
 	for id, rubric := range criteria {
-		clean, _, err := r.cfg.Redact(rubric)
+		clean, hits, err := r.cfg.Redact(rubric)
 		if err != nil {
 			return Result{}, fmt.Errorf("route: rubric %q rejected before transport: %w", id, err)
 		}
+		audit.Note(ctx, rubric, clean, hits)
 		redactedCriteria[id] = clean
 	}
 	questions, err := buildQuestions(set, redactedCriteria)
 	if err != nil {
 		return Result{}, err
 	}
-	redacted, _, err := r.cfg.Redact(state)
+	redacted, hits, err := r.cfg.Redact(state)
 	if err != nil {
 		return Result{}, fmt.Errorf("route: state rejected before transport (redaction or size): %w", err)
 	}
+	audit.Note(ctx, state, redacted, hits)
 
 	resp, err := r.cfg.Client.Ask(ctx, jev.Request{QuestionSetID: setID, State: redacted, Questions: questions})
 	if err != nil || resp == nil || len(resp.Answers) == 0 {
@@ -189,7 +190,7 @@ func CriteriaFromRubrics(rubrics map[string]string) map[string]string {
 		if id == "" || rubric == "" {
 			continue
 		}
-		out[id] = Bound(rubric, maxRubricBytes)
+		out[id] = textutil.Bound(rubric, maxRubricBytes, "")
 	}
 	return out
 }

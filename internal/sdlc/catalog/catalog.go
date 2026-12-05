@@ -13,22 +13,9 @@ import (
 
 // Provenance values.
 const (
-	ViaNative  = "native"
-	ViaRuntime = "runtime"
+	ViaNative  = enrollment.Native
+	ViaRuntime = enrollment.Runtime
 )
-
-// enforceableReadOnly lists the runtimes whose worker adapter maps readOnly
-// to a real enforced flag (internal/sdlc/worker's capability matrix): claude
-// via its permission mode, codex via sandbox config, cursor via --mode
-// plan/ask, and Antigravity via --mode plan. OpenCode's read-only behavior is
-// agent-defined, not a flag this package can enforce; Ralph's rule
-// carries over unchanged: never default to a capability you cannot enforce.
-var enforceableReadOnly = map[string]bool{
-	"claude":      true,
-	"codex":       true,
-	"cursor":      true,
-	"antigravity": true,
-}
 
 // Agent is one discovered inventory entry. Rubric is a suggested enrollment
 // rubric; it is not permission to present this ID to Jev.
@@ -135,7 +122,8 @@ func addLedgerEntry(c *Catalog, e LedgerAgent, path string) error {
 	if err != nil {
 		return err
 	}
-	if a.ReadOnly && !enforceableReadOnly[a.Runtime] {
+	runtime, _ := enrollment.RuntimeInfo(a.Runtime)
+	if a.ReadOnly && !runtime.ReadOnly {
 		return fmt.Errorf("sdlc: catalog: agent %q declares readOnly for runtime %q, which has no enforced read-only flag", a.ID, a.Runtime)
 	}
 	c.agents[a.ID] = a

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // CompactCodex runs Codex's native app-server compaction protocol for an
@@ -111,5 +113,5 @@ func CompactCodex(ctx context.Context, binary, workDir, threadID string) error {
 	if err := scan.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("codex compact: app server closed before completion: %s", strings.TrimSpace(truncate(stderr.String(), 300)))
+	return fmt.Errorf("codex compact: app server closed before completion: %s", strings.TrimSpace(textutil.Truncate(stderr.String(), 300)))
 }

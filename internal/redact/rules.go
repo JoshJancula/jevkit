@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Class says whether a rule can be tuned.
@@ -257,7 +258,7 @@ func entropyRule(allow []*regexp.Regexp, re *regexp.Regexp, threshold float64, m
 	}}
 }
 
-// Boundary prefixes used by keepBoundary: a single non-token character.
+// boundary prefixes used by keepBoundary: a single non-token character.
 var boundary = regexp.MustCompile(`^[^A-Za-z0-9_-]`)
 var envBoundary = regexp.MustCompile(`^[^A-Za-z0-9_]`)
 
@@ -297,16 +298,15 @@ func builtinRules(secrets []string, home string, allow map[string][]*regexp.Rege
 	if home != "" && home != "/" {
 		rules = append(rules, literalRule(RuleHomePath, Soft, []string{home}, func(string) string { return "~" }))
 	}
-	entropyRe := regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9+/=_-]{%d,}`, t.minLen))
 	rules = append(rules,
-		regexRule(RuleUserPath, Soft, reUserPath, keepBoundary(regexp.MustCompile(`^[^/]`)), func(string) string { return "~" }, allow[RuleUserPath]),
+		regexRule(RuleUserPath, Soft, reUserPath, keepBoundary(reNotSlash), func(string) string { return "~" }, allow[RuleUserPath]),
 		regexRule(RuleEmail, Soft, reEmail, nil, whole(RuleEmail), allow[RuleEmail]),
 		regexRule(RuleIPv4, Soft, reIPv4, nil, whole(RuleIPv4), allow[RuleIPv4]),
 		regexRule(RuleEnvDump, Soft, reEnvDump, keepBoundary(envBoundary), func(m string) string {
 			name, val, _ := strings.Cut(m, "=")
 			return name + "=" + mark(RuleEnvDump, val)
 		}, allow[RuleEnvDump]),
-		entropyRule(allow[RuleHighEntropy], entropyRe, t.threshold, mark),
+		entropyRule(allow[RuleHighEntropy], entropyToken(t.minLen), t.threshold, mark),
 	)
 	return rules
 }
@@ -321,11 +321,7 @@ type RuleInfo struct {
 
 // Describe returns the documentation for a built-in rule id.
 func Describe(id string) (RuleInfo, bool) {
-	classes := map[string]Class{}
-	for _, r := range Rules() {
-		classes[r.ID] = r.Class
-	}
-	class, ok := classes[id]
+	class, ok := ClassOf(id)
 	if !ok {
 		return RuleInfo{}, false
 	}
@@ -364,4 +360,19 @@ func Describe(id string) (RuleInfo, bool) {
 		sum = "Redacts long random-looking tokens. The defaults keep 40-char git shas; strict mode redacts them."
 	}
 	return RuleInfo{ID: id, Class: class, Pattern: pat, Summary: sum}, true
+}
+
+// reNotSlash keeps the character before a user path that is not part of it.
+var reNotSlash = regexp.MustCompile(`^[^/]`)
+
+// entropyTokens caches the candidate-token regex per minimum length, so
+// building a redactor does not recompile it.
+var entropyTokens sync.Map
+
+func entropyToken(minLen int) *regexp.Regexp {
+	if re, ok := entropyTokens.Load(minLen); ok {
+		return re.(*regexp.Regexp)
+	}
+	re, _ := entropyTokens.LoadOrStore(minLen, regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9+/=_-]{%d,}`, minLen)))
+	return re.(*regexp.Regexp)
 }

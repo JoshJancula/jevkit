@@ -2,6 +2,7 @@ package compact
 
 import (
 	"math"
+	"slices"
 
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -10,8 +11,8 @@ import (
 var locusOrder = []string{"throughout", "first-failure", "scattered", "tail", "head", "nowhere"}
 var outcomeOrder = []string{"unknown", "interrupted", "blocked-environment", "partial-failure", "failure", "success-with-warnings", "no-op", "success"}
 var kindOrder = []string{"data-query", "log-stream", "migration-schema", "deploy-infra", "other", "test-run", "build-compile", "typecheck", "lint-format", "dependency-install", "help-usage", "version-probe"}
-var validOutcomes = map[string]bool{"success": true, "success-with-warnings": true, "no-op": true, "partial-failure": true, "failure": true, "blocked-environment": true, "interrupted": true, "unknown": true}
-var validKinds = map[string]bool{"test-run": true, "build-compile": true, "typecheck": true, "lint-format": true, "dependency-install": true, "migration-schema": true, "deploy-infra": true, "data-query": true, "log-stream": true, "help-usage": true, "version-probe": true, "other": true}
+var validOutcomes = choiceValues(outcomeOrder)
+var validKinds = choiceValues(kindOrder)
 
 func choiceAnswer(answers map[string]jev.Answer, key string, valid map[string]bool) (jev.ChoiceAnswer, bool) {
 	a, ok := answers[key].(jev.ChoiceAnswer)
@@ -44,8 +45,8 @@ func cumulativeOrderedChoice(a jev.ChoiceAnswer, order []string, threshold float
 			return "", 0, false
 		}
 	}
-	for i := len(order) - 1; i >= 0; i-- {
-		label := order[i]
+	for i, label := range slices.Backward(order) {
+
 		mass := 0.0
 		for _, candidate := range order[i:] {
 			p := a.Probabilities[candidate]
@@ -106,26 +107,10 @@ func strongNoul(answers map[string]jev.Answer, key string, threshold float64) (y
 }
 
 func triageDisposition(answers map[string]jev.Answer, decision registry.Decision, threshold float64, exit int, authoritative, pointer bool, markerCount, middleMarkers int) (locus, outcome, kind string, level int, ok bool) {
-	la, lok := choiceAnswer(answers, "evidence_locus", map[string]bool{"throughout": true, "first-failure": true, "scattered": true, "tail": true, "head": true, "nowhere": true})
-	oa, ook := choiceAnswer(answers, "outcome", validOutcomes)
-	ka, kok := choiceAnswer(answers, "content_kind", validKinds)
-	ba, bok := answers["retention_budget"].(jev.ScoreAnswer)
-	if !lok || !ook || !kok || !bok || decision.Decision == registry.Fallback {
-		return "", "", "", 5, false
-	}
-	locus, ok = cumulativeLocus(la, threshold)
+	locus, outcome, kind, level, ok = triageAnswers(answers, decision, threshold)
 	if !ok {
 		return "", "", "", 5, false
 	}
-	outcome, _, ok = cumulativeOrderedChoice(oa, outcomeOrder, threshold)
-	if !ok {
-		return "", "", "", 5, false
-	}
-	kind, _, ok = cumulativeOrderedChoice(ka, kindOrder, threshold)
-	if !ok {
-		return "", "", "", 5, false
-	}
-	level = budgetLevel(ba)
 	if authoritative && exit != 0 && (outcome == "success" || outcome == "no-op" || outcome == "success-with-warnings") {
 		return "", "", "", 5, false
 	}
@@ -181,4 +166,39 @@ func triageDisposition(answers map[string]jev.Answer, decision registry.Decision
 		locus = "throughout"
 	}
 	return locus, outcome, kind, level, true
+}
+
+func triageAnswers(answers map[string]jev.Answer, decision registry.Decision, threshold float64) (locus, outcome, kind string, level int, ok bool) {
+	la, lok := choiceAnswer(answers, "evidence_locus", validLoci)
+	oa, ook := choiceAnswer(answers, "outcome", validOutcomes)
+	ka, kok := choiceAnswer(answers, "content_kind", validKinds)
+	ba, bok := answers["retention_budget"].(jev.ScoreAnswer)
+	if !lok || !ook || !kok || !bok || decision.Decision == registry.Fallback {
+		return "", "", "", 5, false
+	}
+	locus, ok = cumulativeLocus(la, threshold)
+	if !ok {
+		return "", "", "", 5, false
+	}
+	outcome, _, ok = cumulativeOrderedChoice(oa, outcomeOrder, threshold)
+	if !ok {
+		return "", "", "", 5, false
+	}
+	kind, _, ok = cumulativeOrderedChoice(ka, kindOrder, threshold)
+	if !ok {
+		return "", "", "", 5, false
+	}
+	level = budgetLevel(ba)
+
+	return locus, outcome, kind, level, true
+}
+
+var validLoci = choiceValues(locusOrder)
+
+func choiceValues(values []string) map[string]bool {
+	out := make(map[string]bool, len(values))
+	for _, value := range values {
+		out[value] = true
+	}
+	return out
 }

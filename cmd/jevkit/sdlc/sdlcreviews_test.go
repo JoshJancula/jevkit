@@ -82,8 +82,8 @@ func (f *concurrentReviewExecutor) Execute(ctx context.Context, req worker.Reque
 func collaborativeReviewRoster(t *testing.T, a *App) {
 	t.Helper()
 	fakeSDLCReach(a)
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxConcurrent: 3\n")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxConcurrent: 3\n")
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: builder, roles: [implementer], rubric: Build., via: runtime, runtime: codex, model: b}
@@ -120,7 +120,7 @@ func seedAssessingRun(t *testing.T, a *App, runID string, quorum, maxConcurrent 
 		Receipts: []adaptive.CheckReceipt{{
 			CheckID: "ok", Passed: true, CandidateFingerprint: "diff", WorktreeIdentity: "wt",
 		}},
-	}, a.Clock()); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	store := ledger.Open(a.SDLCRunsDir(), runID)
@@ -160,9 +160,9 @@ func TestParallelAssessorsLaunchConcurrently(t *testing.T) {
 	a.SdlcExecutor = exec
 
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(context.Background(), id) }()
+	go func() { done <- a.drive(context.Background(), id) }()
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case <-gate:
 		case <-time.After(2 * time.Second):
@@ -201,7 +201,7 @@ func TestParallelAssessorEarlyCancellationChargesUsage(t *testing.T) {
 	a.SdlcExecutor = exec
 
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(context.Background(), id) }()
+	go func() { done <- a.drive(context.Background(), id) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -289,7 +289,7 @@ func TestParallelAssessorRestartLaunchesPending(t *testing.T) {
 		defaultR: worker.Reply{Outcome: "approved"},
 	}
 	a.SdlcExecutor = exec
-	if err := a.sdlcDrive(context.Background(), id); err != nil {
+	if err := a.drive(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	if exec.started.Load() != 2 {
@@ -324,7 +324,7 @@ func TestParallelAssessorCandidateInvalidationDropsStaleReviews(t *testing.T) {
 	if err := ledger.Open(a.SDLCRunsDir(), id).WriteArtifact("patch.diff", []byte("diff --git a/a b/a\n+new\n")); err != nil {
 		t.Fatal(err)
 	}
-	err := a.sdlcRecordResult(id, adaptive.Result{
+	err := a.recordResult(id, adaptive.Result{
 		InvocationID: "ra", AgentID: "reviewer-a", Outcome: "approved", Revision: "diff", CostUSD: 0.05,
 	}, "", nil)
 	if err != nil {
@@ -360,8 +360,8 @@ func TestParallelSpecialistsLaunchTogether(t *testing.T) {
 			"codex": {Write: true, ReadOnly: true}, "cursor": {Write: true}, "opencode": {Write: true, ReadOnly: true},
 		}}
 	}
-	testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxConcurrent: 3\nspecialistMode: advisory\n")
-	testkit.WriteFile(t, a.sdlcRosterPath(), `version: 1
+	testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxConcurrent: 3\nspecialistMode: advisory\n")
+	testkit.WriteFile(t, a.rosterPath(), `version: 1
 agents:
   - {id: planner, roles: [planner], rubric: Plan., via: runtime, runtime: codex, model: p}
   - {id: builder, roles: [implementer], rubric: Build., via: runtime, runtime: cursor, model: b}
@@ -395,8 +395,11 @@ agents:
 	_ = store.WriteArtifact("patch.diff", []byte("diff --git a/a b/a\n+line\n"))
 
 	gate := make(chan struct{}, 2)
+	release := make(chan struct{})
 	exec := &concurrentReviewExecutor{
-		gate: gate,
+		gate:    gate,
+		release: release,
+		blockOn: map[string]bool{"qa-agent": true, "sec-agent": true},
 		byAgent: map[string]worker.Reply{
 			"qa-agent":  {Outcome: "approved"},
 			"sec-agent": {Outcome: "approved"},
@@ -404,24 +407,28 @@ agents:
 		defaultR: worker.Reply{Outcome: "approved"},
 	}
 	a.SdlcExecutor = exec
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(context.Background(), id) }()
-	for i := 0; i < 2; i++ {
+	go func() { done <- a.drive(ctx, id) }()
+	// Keep both specialists in flight until the driver has started both.
+	for range 2 {
 		select {
 		case <-gate:
 		case err := <-done:
 			t.Fatalf("drive ended early: %v started=%d", err, exec.started.Load())
-		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
 			t.Fatalf("specialists did not overlap; started=%d", exec.started.Load())
 		}
 	}
+	close(release)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("drive hung")
+	case <-ctx.Done():
+		t.Fatalf("drive did not finish after releasing specialists: %v", ctx.Err())
 	}
 	if exec.maxSeen.Load() < 2 {
 		t.Fatalf("expected concurrent specialists, max=%d reqs=%v", exec.maxSeen.Load(), agentIDs(exec))
@@ -462,7 +469,7 @@ func TestParallelReviewsDoNotAdvanceWhilePending(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- a.sdlcDrive(ctx, id) }()
+	go func() { done <- a.drive(ctx, id) }()
 	// Wait for both reviews to be running rather than for a fixed time:
 	// slow CI runners under -race can take longer than any guess.
 	for deadline := time.Now().Add(5 * time.Second); exec.started.Load() < 2; time.Sleep(5 * time.Millisecond) {

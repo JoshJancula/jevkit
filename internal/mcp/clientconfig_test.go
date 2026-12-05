@@ -2,8 +2,6 @@ package mcp
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -56,29 +54,5 @@ func TestMergeConfigRejectsBadShapes(t *testing.T) {
 		if _, _, err := MergeConfig([]byte(in), "jevkit", ""); err == nil {
 			t.Errorf("%q: want error", in)
 		}
-	}
-}
-
-func TestWriteConfigFileIdempotent(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "sub", ".mcp.json")
-	if changed, err := WriteConfigFile(p, "jevkit", ""); err != nil || !changed {
-		t.Fatalf("create changed=%v err=%v", changed, err)
-	}
-	first, _ := os.ReadFile(p)
-	if changed, err := WriteConfigFile(p, "jevkit", ""); err != nil || changed {
-		t.Fatalf("second changed=%v err=%v", changed, err)
-	}
-	second, _ := os.ReadFile(p)
-	if string(first) != string(second) {
-		t.Error("file changed on second merge")
-	}
-	if err := os.WriteFile(p, []byte("not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := WriteConfigFile(p, "jevkit", ""); err == nil {
-		t.Error("invalid existing file must not be overwritten")
-	}
-	if b, _ := os.ReadFile(p); string(b) != "not json" {
-		t.Error("invalid file was clobbered")
 	}
 }

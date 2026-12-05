@@ -39,7 +39,7 @@ func TestHostAndCLIModesDoNotPromoteNativeOrSelf(t *testing.T) {
 	if got := Eligible(p, r, cli, Requirement{Role: "planner"}); len(got) != 1 || got[0].Agent.ID != "cli" {
 		t.Fatalf("CLI candidates=%v", got)
 	}
-	host := Reach{Driver: "host", Self: true, Native: map[string]HostCapability{"planner": {Write: true}}, Runtimes: cli.Runtimes}
+	host := Reach{Driver: "host", Self: true, Native: map[string]RuntimeCapability{"planner": {Write: true}}, Runtimes: cli.Runtimes}
 	if got := Eligible(p, r, host, Requirement{Role: "planner"}); len(got) != 3 {
 		t.Fatalf("host candidates=%v", got)
 	}
@@ -52,11 +52,11 @@ func TestHostAndCLIModesDoNotPromoteNativeOrSelf(t *testing.T) {
 func TestHostCannotClaimUnsupportedRestrictions(t *testing.T) {
 	p := DefaultPolicy()
 	r := Roster{Version: 1, Agents: []Agent{{ID: "n", Roles: []string{"assessor"}, Rubric: "review", Via: Native, Subagent: "n", ReadOnly: true, Isolated: true}}}
-	reach := Reach{Driver: "host", Native: map[string]HostCapability{"n": {Write: true}}}
+	reach := Reach{Driver: "host", Native: map[string]RuntimeCapability{"n": {Write: true}}}
 	if got := Eligible(p, r, reach, Requirement{Role: "assessor", ReadOnly: true, Isolated: true}); len(got) != 0 {
 		t.Fatalf("unsupported restrictions claimed: %v", got)
 	}
-	reach.Native["n"] = HostCapability{ReadOnly: true, Isolated: true}
+	reach.Native["n"] = RuntimeCapability{ReadOnly: true, Isolated: true}
 	if got := Eligible(p, r, reach, Requirement{Role: "assessor", ReadOnly: true, Isolated: true}); len(got) != 1 {
 		t.Fatalf("supported restrictions filtered: %v", got)
 	}

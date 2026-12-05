@@ -2,16 +2,16 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"golang.org/x/term"
@@ -19,16 +19,16 @@ import (
 
 // One input pump survives repeated live views and the cooked-mode approval
 // prompt. Otherwise the view's old stdin reader can consume the user's answer.
-func (a *App) sdlcTTYInput() <-chan byte {
-	if a.sdlcInputBytes == nil {
-		a.sdlcInputBytes = make(chan byte, 128)
+func (a *App) tTYInput() <-chan byte {
+	if a.inputBytes == nil {
+		a.inputBytes = make(chan byte, 128)
 		go func() {
-			defer close(a.sdlcInputBytes)
+			defer close(a.inputBytes)
 			var b [1]byte
 			for {
 				n, err := a.Stdin.Read(b[:])
 				if n > 0 {
-					a.sdlcInputBytes <- b[0]
+					a.inputBytes <- b[0]
 				}
 				if err != nil || n == 0 {
 					return
@@ -36,23 +36,15 @@ func (a *App) sdlcTTYInput() <-chan byte {
 			}
 		}()
 	}
-	return a.sdlcInputBytes
+	return a.inputBytes
 }
 
-const (
-	sdlcKeyUp = 256 + iota
-	sdlcKeyDown
-	sdlcKeyLeft
-	sdlcKeyRight
-	sdlcKeyEscape
-)
-
-func (a *App) sdlcReadKey(ctx context.Context) (int, error) {
-	input := a.sdlcTTYInput()
+func (a *App) readKey(ctx context.Context) (int, error) {
+	input := a.tTYInput()
 	read := func(timeout time.Duration) (byte, bool, error) {
-		if a.sdlcHasPending {
-			a.sdlcHasPending = false
-			return a.sdlcPendingByte, true, nil
+		if a.hasPending {
+			a.hasPending = false
+			return a.pendingByte, true, nil
 		}
 		var timer <-chan time.Time
 		if timeout > 0 {
@@ -72,49 +64,33 @@ func (a *App) sdlcReadKey(ctx context.Context) (int, error) {
 			return 0, false, nil
 		}
 	}
-	b, _, err := read(0)
-	if err != nil || b != 0x1b {
-		return int(b), err
-	}
-	lead, ok, err := read(80 * time.Millisecond)
-	if err != nil {
-		return 0, err
-	}
-	if !ok {
-		return sdlcKeyEscape, nil
-	}
-	if lead != '[' && lead != 'O' {
-		a.sdlcPendingByte = lead
-		a.sdlcHasPending = true
-		return sdlcKeyEscape, nil
-	}
-	for i := 0; i < 16; i++ {
-		part, ok, err := read(80 * time.Millisecond)
+	var decoder keyDecoder
+	timeout := time.Duration(0)
+	for {
+		b, ok, err := read(timeout)
 		if err != nil {
 			return 0, err
 		}
 		if !ok {
-			return sdlcKeyEscape, nil
+			return keyEscape, nil
 		}
-		switch part {
-		case 'A':
-			return sdlcKeyUp, nil
-		case 'B':
-			return sdlcKeyDown, nil
-		case 'C':
-			return sdlcKeyRight, nil
-		case 'D':
-			return sdlcKeyLeft, nil
+		key, complete := decoder.feed(b)
+		if decoder.hasPending {
+			a.pendingByte, a.hasPending = decoder.pending, true
 		}
-		if part >= '@' && part <= '~' {
-			break
+		if complete {
+			return key, nil
 		}
+		if decoder.state == 0 {
+			return 0, nil
+		}
+		timeout = 80 * time.Millisecond
 	}
-	return 0, nil
+
 }
 
-func (a *App) sdlcApprovalTarget(rootID string) (string, ledger.Run, error) {
-	run, err := ledger.Open(a.SDLCRunsDir(), rootID).ReadRun()
+func (a *App) approvalTarget(rootID string) (string, ledger.Run, error) {
+	run, err := a.RunStore(rootID).ReadRun()
 	if err != nil {
 		return "", ledger.Run{}, err
 	}
@@ -122,22 +98,22 @@ func (a *App) sdlcApprovalTarget(rootID string) (string, ledger.Run, error) {
 		return "", ledger.Run{}, app.Failf("run %s has no adaptive state", rootID)
 	}
 	switch run.Adaptive.Outcome {
-	case "plan-approval-required":
+	case adaptive.OutcomePlanApprovalRequired:
 		return rootID, run, nil
-	case "child-plan-approval-required":
+	case adaptive.OutcomeChildPlanApprovalRequired:
 		if run.StageFlow == nil || run.StageFlow.ChildRunID == "" {
 			return "", ledger.Run{}, app.Failf("run %s has no child plan", rootID)
 		}
 		childID := run.StageFlow.ChildRunID
-		child, err := ledger.Open(a.SDLCRunsDir(), childID).ReadRun()
+		child, err := a.RunStore(childID).ReadRun()
 		return childID, child, err
 	default:
 		return "", ledger.Run{}, nil
 	}
 }
 
-func (a *App) sdlcShowPlan(rootID string) error {
-	targetID, run, err := a.sdlcApprovalTarget(rootID)
+func (a *App) showPlan(rootID string) error {
+	targetID, run, err := a.approvalTarget(rootID)
 	if err != nil {
 		return err
 	}
@@ -149,7 +125,7 @@ func (a *App) sdlcShowPlan(rootID string) error {
 		a.WorkDir = run.WorkDir
 		defer func() { a.WorkDir = old }()
 	}
-	store := ledger.Open(a.SDLCRunsDir(), targetID)
+	store := a.RunStore(targetID)
 	st := run.Adaptive
 	b, err := ensurePlanSideArtifacts(store, st, st.MaxConcurrent, remainingAssignmentBudget(run))
 	if err != nil {
@@ -161,11 +137,7 @@ func (a *App) sdlcShowPlan(rootID string) error {
 	if err := store.WriteRun(run); err != nil {
 		return err
 	}
-	cfg, err := config.Load(a.LoadOptions())
-	if err != nil {
-		return err
-	}
-	redactor, err := cfg.Redactor()
+	_, redactor, err := a.Redaction(nil)
 	if err != nil {
 		return err
 	}
@@ -176,22 +148,22 @@ func (a *App) sdlcShowPlan(rootID string) error {
 	_, _ = fmt.Fprintf(a.Stdout, "\n%s\n", a.Styled(a.Stdout, app.ANSICyan, "PLAN FOR APPROVAL"))
 	_, _ = fmt.Fprintf(a.Stdout, "  Run:  %s\n  File: %s/artifacts/plan.md\n\n", ttyClean(targetID), store.Dir)
 	_, _ = fmt.Fprintln(a.Stdout, a.Styled(a.Stdout, app.ANSICyan, strings.Repeat("─", 72)))
-	for _, line := range strings.Split(clean.Text, "\n") {
+	for line := range strings.SplitSeq(clean.Text, "\n") {
 		_, _ = fmt.Fprintln(a.Stdout, ttySafeLine(line))
 	}
 	_, _ = fmt.Fprintln(a.Stdout, a.Styled(a.Stdout, app.ANSICyan, strings.Repeat("─", 72)))
 	extras := a.formatPlanApprovalExtras(b, st.MaxConcurrent)
-	for _, line := range strings.Split(strings.TrimRight(extras, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(extras, "\n"), "\n") {
 		_, _ = fmt.Fprintln(a.Stdout, ttySafeLine(line))
 	}
 	return nil
 }
 
-func (a *App) sdlcAskPlanDecision(ctx context.Context, rootID string) (string, string, error) {
-	if err := a.sdlcShowPlan(rootID); err != nil {
+func (a *App) askPlanDecision(ctx context.Context, rootID string) (string, string, error) {
+	if err := a.showPlan(rootID); err != nil {
 		return "", "", err
 	}
-	if input, ok := a.Stdin.(*os.File); ok && term.IsTerminal(int(input.Fd())) {
+	if input, ok := a.Stdin.(*os.File); ok && app.IsTerminal(input) {
 		old, err := term.MakeRaw(int(input.Fd()))
 		if err != nil {
 			return "", "", err
@@ -200,53 +172,53 @@ func (a *App) sdlcAskPlanDecision(ctx context.Context, rootID string) (string, s
 	}
 	selected := 0
 	_, _ = fmt.Fprint(a.Stdout, "\r\n")
-	a.sdlcRenderReviewMenu(selected, false)
+	a.renderReviewMenu(selected, false)
 	for {
-		key, err := a.sdlcReadKey(ctx)
+		key, err := a.readKey(ctx)
 		if err != nil {
 			return "", "", err
 		}
 		switch key {
-		case sdlcKeyUp, sdlcKeyLeft:
+		case keyUp, keyLeft:
 			selected = (selected + 2) % 3
-			a.sdlcRenderReviewMenu(selected, true)
-		case sdlcKeyDown, sdlcKeyRight:
+			a.renderReviewMenu(selected, true)
+		case keyDown, keyRight:
 			selected = (selected + 1) % 3
-			a.sdlcRenderReviewMenu(selected, true)
-		case sdlcKeyEscape, 3, 4:
-			a.sdlcClearReviewMenu()
+			a.renderReviewMenu(selected, true)
+		case keyEscape, 3, 4:
+			a.clearReviewMenu()
 			return "leave", "", nil
 		case '\r', '\n':
 			switch selected {
 			case 0:
-				a.sdlcClearReviewMenu()
+				a.clearReviewMenu()
 				return "approve", "", nil
 			case 1:
-				feedback, err := a.sdlcEditPlanFeedback(ctx)
+				feedback, err := a.editPlanFeedback(ctx)
 				if err != nil {
 					return "", "", err
 				}
 				if feedback != "" {
-					a.sdlcClearReviewMenu()
+					a.clearReviewMenu()
 					return "changes", feedback, nil
 				}
 			case 2:
-				a.sdlcClearReviewMenu()
+				a.clearReviewMenu()
 				return "leave", "", nil
 			}
 		}
 	}
 }
 
-func (a *App) sdlcClearReviewMenu() {
+func (a *App) clearReviewMenu() {
 	_, _ = fmt.Fprint(a.Stdout, "\r\x1b[4A\x1b[J")
 }
 
-func (a *App) sdlcRenderReviewMenu(selected int, redraw bool) {
+func (a *App) renderReviewMenu(selected int, redraw bool) {
 	if redraw {
 		_, _ = fmt.Fprint(a.Stdout, "\r\x1b[4A\x1b[J")
 	}
-	_, _ = fmt.Fprint(a.Stdout, ttyFit(a.Styled(a.Stdout, app.ANSICyan, "Review the plan  ↑/↓ to move · Enter to select"), a.sdlcFeedbackBoxWidth()), "\r\n")
+	_, _ = fmt.Fprint(a.Stdout, ttyFit(a.Styled(a.Stdout, app.ANSICyan, "Review the plan  ↑/↓ to move · Enter to select"), a.feedbackBoxWidth()), "\r\n")
 	labels := []string{"Approve and continue", "Request changes", "Leave paused"}
 	for i, label := range labels {
 		marker := "  "
@@ -258,9 +230,9 @@ func (a *App) sdlcRenderReviewMenu(selected int, redraw bool) {
 	}
 }
 
-func (a *App) sdlcFeedbackBoxWidth() int {
+func (a *App) feedbackBoxWidth() int {
 	width := 70
-	if out, ok := a.Stdout.(*os.File); ok && term.IsTerminal(int(out.Fd())) {
+	if out, ok := a.Stdout.(*os.File); ok && app.IsTerminal(out) {
 		if columns, _, err := term.GetSize(int(out.Fd())); err == nil {
 			width = min(width, max(12, columns-2))
 		}
@@ -269,7 +241,7 @@ func (a *App) sdlcFeedbackBoxWidth() int {
 }
 
 // The cursor stays inside the field; each keystroke repaints the same four rows.
-func (a *App) sdlcRenderFeedbackBox(feedback string, width int, redraw, empty bool) {
+func (a *App) renderFeedbackBox(feedback string, width int, redraw, empty bool) {
 	if redraw {
 		_, _ = fmt.Fprint(a.Stdout, "\r\x1b[1A\x1b[J")
 	}
@@ -294,17 +266,17 @@ func (a *App) sdlcRenderFeedbackBox(feedback string, width int, redraw, empty bo
 	_, _ = fmt.Fprintf(a.Stdout, "\x1b[3A\r\x1b[%dC", 2+len(visible))
 }
 
-func (a *App) sdlcEditPlanFeedback(ctx context.Context) (string, error) {
-	width := a.sdlcFeedbackBoxWidth()
+func (a *App) editPlanFeedback(ctx context.Context) (string, error) {
+	width := a.feedbackBoxWidth()
 	var feedback string
-	a.sdlcRenderFeedbackBox(feedback, width, false, false)
+	a.renderFeedbackBox(feedback, width, false, false)
 	for {
-		key, err := a.sdlcReadKey(ctx)
+		key, err := a.readKey(ctx)
 		if err != nil {
 			return "", err
 		}
 		switch key {
-		case sdlcKeyEscape, 3, 4:
+		case keyEscape, 3, 4:
 			_, _ = fmt.Fprint(a.Stdout, "\r\x1b[1A\x1b[J")
 			return "", nil
 		case '\r', '\n':
@@ -312,40 +284,32 @@ func (a *App) sdlcEditPlanFeedback(ctx context.Context) (string, error) {
 				_, _ = fmt.Fprint(a.Stdout, "\r\x1b[1A\x1b[J")
 				return clean, nil
 			}
-			a.sdlcRenderFeedbackBox(feedback, width, true, true)
-		case 0x7f, 0x08:
-			if feedback != "" {
-				_, size := utf8.DecodeLastRuneInString(feedback)
-				feedback = feedback[:len(feedback)-size]
-				a.sdlcRenderFeedbackBox(feedback, width, true, false)
-			}
+			a.renderFeedbackBox(feedback, width, true, true)
 		default:
-			if key >= ' ' && key <= 255 && key != 0x7f {
-				if len(feedback) < 16*1024 {
-					feedback += string([]byte{byte(key)})
-					a.sdlcRenderFeedbackBox(feedback, width, true, false)
-				}
+			if next, changed := editLine([]byte(feedback), key, 16*1024); changed {
+				feedback = string(next)
+				a.renderFeedbackBox(feedback, width, true, false)
 			}
 		}
 	}
 }
 
-func (a *App) sdlcInteractiveDrive(ctx context.Context, rootID string, drive func() error, oneStep bool) error {
+func (a *App) interactiveDrive(ctx context.Context, rootID string, drive func() error, oneStep bool) error {
 	var driveErr error
 	for {
-		targetID, _, err := a.sdlcApprovalTarget(rootID)
+		targetID, _, err := a.approvalTarget(rootID)
 		if err != nil {
 			driveErr = err
 			break
 		}
 		if targetID == "" {
-			driveErr = a.sdlcWatchLoop(ctx, rootID, drive, func(strategy string) error {
-				return a.sdlcDashboardRetry(ctx, rootID, strategy)
+			driveErr = a.watchLoop(ctx, rootID, drive, func(strategy string) error {
+				return a.dashboardRetry(ctx, rootID, strategy)
 			})
 			if driveErr != nil {
 				break
 			}
-			targetID, _, err = a.sdlcApprovalTarget(rootID)
+			targetID, _, err = a.approvalTarget(rootID)
 			if err != nil {
 				driveErr = err
 				break
@@ -354,7 +318,7 @@ func (a *App) sdlcInteractiveDrive(ctx context.Context, rootID string, drive fun
 				break
 			}
 		}
-		choice, feedback, err := a.sdlcAskPlanDecision(ctx, rootID)
+		choice, feedback, err := a.askPlanDecision(ctx, rootID)
 		if err == io.EOF {
 			break
 		}
@@ -364,9 +328,9 @@ func (a *App) sdlcInteractiveDrive(ctx context.Context, rootID string, drive fun
 		}
 		switch choice {
 		case "approve":
-			driveErr = a.sdlcApprovePlan(rootID)
+			driveErr = a.approvePlan(rootID)
 		case "changes":
-			driveErr = a.sdlcRequestPlanChanges(rootID, feedback)
+			driveErr = a.requestPlanChanges(rootID, feedback)
 		case "leave":
 			goto done
 		}
@@ -374,44 +338,44 @@ func (a *App) sdlcInteractiveDrive(ctx context.Context, rootID string, drive fun
 			break
 		}
 		if oneStep {
-			drive = func() error { return a.sdlcDashboardWorker().sdlcDrive(ctx, rootID) }
+			drive = func() error { return a.dashboardWorker().drive(ctx, rootID) }
 		} else {
-			drive = func() error { return a.sdlcDashboardWorker().sdlcDriveUntilDone(ctx, rootID) }
+			drive = func() error { return a.dashboardWorker().driveUntilDone(ctx, rootID) }
 		}
 	}
 done:
-	a.sdlcFinalSummary(a.Stdout, rootID, driveErr)
+	a.finalSummary(a.Stdout, rootID, driveErr)
 	if driveErr == nil {
-		return a.sdlcReviewFollowup(ctx, rootID)
+		return a.reviewFollowup(ctx, rootID)
 	}
 	return driveErr
 }
 
-func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
-	targetID, _, err := a.sdlcApprovalTarget(rootID)
+func (a *App) requestPlanChanges(rootID, feedback string) error {
+	targetID, _, err := a.approvalTarget(rootID)
 	if err != nil {
 		return err
 	}
 	if targetID == "" || strings.TrimSpace(feedback) == "" {
 		return app.Usagef("a pending plan and a change request are required")
 	}
-	store := ledger.Open(a.SDLCRunsDir(), targetID)
+	store := a.RunStore(targetID)
 	if err := store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
 			return err
 		}
-		if run.Adaptive == nil || run.Adaptive.Stage != adaptive.Paused || run.Adaptive.Outcome != "plan-approval-required" || len(run.Adaptive.Assignments) != 0 {
+		if run.Adaptive == nil || run.Adaptive.Stage != adaptive.Paused || run.Adaptive.Outcome != adaptive.OutcomePlanApprovalRequired || len(run.Adaptive.Assignments) != 0 {
 			return app.Usagef("run %s is not awaiting plan feedback", targetID)
 		}
 		plan, err := store.ReadArtifact("plan.md")
-		if err != nil || fmt.Sprintf("%x", sha256.Sum256(plan)) != run.Adaptive.PlanRevision {
+		if err != nil || textutil.SHA256Hex(plan) != run.Adaptive.PlanRevision {
 			return app.Failf("saved plan.md changed during review; start a new run")
 		}
 		if run.StageFlow != nil {
 			planner := ""
-			for i := len(run.StageFlow.Transitions) - 1; i >= 0; i-- {
-				stage, ok := run.StageFlow.Workflow.StageByID(run.StageFlow.Transitions[i].Stage)
+			for _, v := range slices.Backward(run.StageFlow.Transitions) {
+				stage, ok := run.StageFlow.Workflow.StageByID(v.Stage)
 				if ok && stage.Work != nil && stage.Work.Role == "planner" {
 					planner = stage.ID
 					break
@@ -445,13 +409,13 @@ func (a *App) sdlcRequestPlanChanges(rootID, feedback string) error {
 	if targetID == rootID {
 		return nil
 	}
-	parentStore := ledger.Open(a.SDLCRunsDir(), rootID)
+	parentStore := a.RunStore(rootID)
 	return parentStore.WithRunLock(func() error {
 		parent, err := parentStore.ReadRun()
 		if err != nil {
 			return err
 		}
-		if parent.Adaptive == nil || parent.Adaptive.Outcome != "child-plan-approval-required" || parent.StageFlow == nil || parent.StageFlow.ChildRunID != targetID {
+		if parent.Adaptive == nil || parent.Adaptive.Outcome != adaptive.OutcomeChildPlanApprovalRequired || parent.StageFlow == nil || parent.StageFlow.ChildRunID != targetID {
 			return app.Failf("parent run %s changed while requesting plan changes", rootID)
 		}
 		parent.Adaptive.Stage, parent.Adaptive.Outcome = "spawn", ""

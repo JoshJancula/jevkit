@@ -31,11 +31,6 @@ type Capabilities struct {
 	PostTool bool
 	// Stop is true when HandleStop may block or continue a stop event.
 	Stop bool
-	// OutputReplace is true when PostTool can replace model-visible output.
-	OutputReplace bool
-	// PreToolRewrite is true when PreTool can rewrite the shell command into
-	// `jevkit exec -- ...`.
-	PreToolRewrite bool
 }
 
 // Request is one stdin payload delivered to an adapter.
@@ -74,6 +69,9 @@ type FilePreview struct {
 
 // InstallOptions configures Install/Uninstall of an agent's hook config.
 type InstallOptions struct {
+	// MCPPath and MCPName override the client file and server key for an
+	// explicitly selected generic client config.
+	MCPPath, MCPName string
 	// WorkDir is the project root (project-scoped config).
 	WorkDir string
 	// ConfigDir is the user config home (user-scoped config).

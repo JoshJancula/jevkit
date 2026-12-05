@@ -4,18 +4,14 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/JoshJancula/jevkit/internal/breaker"
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/keystore"
 	securityconfig "github.com/JoshJancula/jevkit/internal/security/config"
 )
 
-// Asker is the slice of the jev client `key test` uses.
-type Asker interface {
-	Ask(ctx context.Context, req jev.Request) (*jev.Response, error)
-}
-
-// store is the injected keystore, or one built from the app's directories.
+// Store is the injected keystore, or one built from the app's directories.
 func (a *App) Store() *keystore.Store {
 	if a.Keystore != nil {
 		return a.Keystore
@@ -36,14 +32,29 @@ func (a *App) keyring() keystore.Keyring {
 	return keystore.OSKeyring{}
 }
 
-func (a *App) JevClient(cfg jev.Config, key func() (string, error)) Asker {
-	if a.NewJev != nil {
-		return a.RecordJev(a.NewJev(cfg, key), cfg)
-	}
-	return a.RecordJev(jev.New(cfg, key), cfg)
+// JevClient builds the client every Jev call goes through: usage recording
+// plus the redaction gate (see gateJev).
+func (a *App) JevClient(cfg jev.Config, key func() (string, error)) jev.Asker {
+	return a.GuardedJevClient(cfg, key, nil)
 }
 
-func (a *App) CompactionClient(ctx context.Context) (compact.Asker, *compact.Policy) {
+// GuardedJevClient is JevClient with a circuit breaker that stops calls
+// while Jev keeps failing. br may be nil.
+func (a *App) GuardedJevClient(cfg jev.Config, key func() (string, error), br *breaker.Breaker) jev.Asker {
+	var client jev.Asker
+	if a.NewJev != nil {
+		client = a.NewJev(cfg, key)
+	} else {
+		c := jev.New(cfg, key)
+		if br != nil {
+			c.Breaker = br
+		}
+		client = c
+	}
+	return a.gateJev(a.RecordJev(client, cfg), key)
+}
+
+func (a *App) CompactionClient(ctx context.Context) (jev.Asker, *compact.Policy) {
 	key, _, err := a.Store().Resolve(ctx)
 	if err != nil {
 		return nil, nil
@@ -74,7 +85,7 @@ func (a *App) CompactionPolicyPath(path string, project bool) string {
 	return filepath.Join(a.ConfigDir, "compaction.yaml")
 }
 
-func (a *App) SecurityAsker(ctx context.Context) Asker {
+func (a *App) SecurityAsker(ctx context.Context) jev.Asker {
 	if a.Getenv("JEVKIT_TRANSPORT") == jev.TransportFixture {
 		cfg, err := a.JevConfig()
 		if err != nil {

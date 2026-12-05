@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
 
 	"github.com/spf13/cobra"
 
@@ -35,8 +36,8 @@ func (a *App) askTypeCmd(kind string) *cobra.Command {
 		Example: askExample(kind),
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if format != "text" && format != "json" {
-				return app.Usagef("--format must be text or json")
+			if err := app.ValidateFormat(format); err != nil {
+				return err
 			}
 			resolvedState, err := resolveRichText(a, "state", "state-json", "state-file", state, stateJSON, stateFile)
 			if err != nil {
@@ -190,8 +191,8 @@ func (a *App) askRequestCmd() *cobra.Command {
 			if strings.TrimSpace(file) == "" {
 				return app.Usagef("--file is required (a path, or - for stdin)")
 			}
-			if format != "text" && format != "json" {
-				return app.Usagef("--format must be text or json")
+			if err := app.ValidateFormat(format); err != nil {
+				return err
 			}
 			return a.askRequest(cmd.Context(), file, model, format)
 		},
@@ -305,6 +306,8 @@ func decodeCriteriaArray(raw, label string) ([]json.RawMessage, error) {
 }
 
 func (a *App) ask(ctx context.Context, kind, state, instructions string, criteria askCriteria, format string) error {
+	ctx = audit.Track(ctx)
+	ctx = audit.WithSubjects(ctx, "jevkit ask "+kind)
 	cfg, ok := a.LoadConfig("ask")
 	if !ok {
 		return app.CodeErr(app.ExitFail)
@@ -316,15 +319,15 @@ func (a *App) ask(ctx context.Context, kind, state, instructions string, criteri
 	if err != nil {
 		return app.Failf("redaction failed")
 	}
-	state, err = app.RedactText(r, state)
+	state, err = app.RedactText(ctx, r, state)
 	if err != nil {
 		return app.Failf("redaction failed")
 	}
-	instructions, err = app.RedactText(r, instructions)
+	instructions, err = app.RedactText(ctx, r, instructions)
 	if err != nil {
 		return app.Failf("redaction failed")
 	}
-	redact := func(s string) (string, error) { return app.RedactText(r, s) }
+	redact := func(s string) (string, error) { return app.RedactText(ctx, r, s) }
 	q := map[string]jev.Question{}
 	switch kind {
 	case "noul":
@@ -371,6 +374,8 @@ func (a *App) ask(ctx context.Context, kind, state, instructions string, criteri
 }
 
 func (a *App) askRequest(ctx context.Context, path, modelOverride, format string) error {
+	ctx = audit.Track(ctx)
+	ctx = audit.WithSubjects(ctx, "jevkit ask request", path)
 	cfg, ok := a.LoadConfig("ask")
 	if !ok {
 		return app.CodeErr(app.ExitFail)
@@ -610,11 +615,11 @@ func noulCriteria(r *redact.Redactor, redact func(string) (string, error), c ask
 }
 
 func (a *App) printAnswer(kind string, answer jev.Answer, format string) error {
-	if answerKind(answer) != kind {
+	if answer.Kind() != kind {
 		return app.Failf("ask failed: answer type does not match %s", kind)
 	}
 	if format == "json" {
-		payload := map[string]any{"type": kind, "answer": answerJSON(answer)}
+		payload := map[string]any{"type": kind, "answer": jev.AnswerJSON(answer)}
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return app.Failf("could not format answer")
@@ -661,19 +666,6 @@ func (a *App) printResponse(resp *jev.Response, format string) error {
 	return nil
 }
 
-func answerKind(answer jev.Answer) string {
-	switch answer.(type) {
-	case jev.NoulAnswer:
-		return "noul"
-	case jev.ChoiceAnswer:
-		return "choice"
-	case jev.ScoreAnswer:
-		return "score"
-	default:
-		return ""
-	}
-}
-
 func (a *App) writeAnswerText(prefix string, answer jev.Answer) {
 	switch v := answer.(type) {
 	case jev.NoulAnswer:
@@ -707,28 +699,8 @@ func sortedFloatKeys(m map[string]float64) []string {
 	return keys
 }
 
-func answerJSON(answer jev.Answer) map[string]any {
-	switch v := answer.(type) {
-	case jev.NoulAnswer:
-		return map[string]any{"noul": v.Noul}
-	case jev.ScoreAnswer:
-		out := map[string]any{"score": v.Score, "confidence": v.Confidence}
-		if len(v.Legend) > 0 {
-			out["legend"] = v.Legend
-		}
-		if len(v.Distribution) > 0 {
-			out["distribution"] = v.Distribution
-		}
-		return out
-	case jev.ChoiceAnswer:
-		return map[string]any{"choice": v.Choice, "confidence": v.Confidence, "probabilities": v.Probabilities}
-	default:
-		return map[string]any{"value": fmt.Sprint(answer)}
-	}
-}
-
 func namedAnswerJSON(answer jev.Answer) map[string]any {
-	out := answerJSON(answer)
-	out["type"] = answerKind(answer)
+	out := jev.AnswerJSON(answer)
+	out["type"] = answer.Kind()
 	return out
 }

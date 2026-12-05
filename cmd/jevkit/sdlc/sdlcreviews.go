@@ -13,16 +13,16 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
 
-// sdlcDriveParallelReviews reserves eligible read-only assessor/specialist
+// driveParallelReviews reserves eligible read-only assessor/specialist
 // slots up to the shared run-tree concurrency cap, launches them together
 // against the same candidate revision and verification receipts, and cancels
 // excess work when a decisive rejection or quorum result lands.
-func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error {
+func (a *App) driveParallelReviews(ctx context.Context, runID string) error {
 	if a.outputMu == nil {
 		a.outputMu = &sync.Mutex{}
 	}
-	store := ledger.Open(a.SDLCRunsDir(), runID)
-	policy, _, err := a.sdlcEnrollment()
+	store := a.RunStore(runID)
+	policy, _, err := a.enrollment()
 	if err != nil {
 		return app.Failf("%v", err)
 	}
@@ -57,7 +57,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 			}
 			break
 		}
-		assignment, err := a.sdlcAssignNext(ctx, runID)
+		assignment, err := a.assignNext(ctx, runID)
 		if err != nil {
 			return err
 		}
@@ -93,11 +93,8 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 	var firstErr error
 	var wg sync.WaitGroup
 	for _, assignment := range pending {
-		assignment := assignment
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			err := a.sdlcExecuteAssignment(reviewCtx, runID, assignment)
+		wg.Go(func() {
+			err := a.executeAssignment(reviewCtx, runID, assignment)
 			fresh, readErr := store.ReadRun()
 			siblingDecision := readErr == nil && fresh.Adaptive != nil && !fresh.Adaptive.ParallelReviews()
 			if siblingDecision {
@@ -111,7 +108,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 			// invocation failures must still fail the drive.
 			if siblingDecision && reviewCtx.Err() != nil && ctx.Err() == nil &&
 				(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-				_ = a.sdlcNoteCancelledReview(runID, assignment, "cancelled after decisive review decision")
+				_ = a.noteCancelledReview(runID, assignment, "cancelled after decisive review decision")
 				a.progressFlush()
 				return
 			}
@@ -121,7 +118,7 @@ func (a *App) sdlcDriveParallelReviews(ctx context.Context, runID string) error 
 			}
 			mu.Unlock()
 			cancel()
-		}()
+		})
 	}
 	wg.Wait()
 	a.progressFlush()
@@ -201,8 +198,8 @@ func (a *App) reviewAdmitCap(run ledger.Run, policy enrollment.Policy) (int, err
 	return capN, nil
 }
 
-func (a *App) sdlcNoteCancelledReview(runID string, assignment adaptive.Assignment, reason string) error {
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+func (a *App) noteCancelledReview(runID string, assignment adaptive.Assignment, reason string) error {
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -227,7 +224,7 @@ func (a *App) sdlcNoteCancelledReview(runID string, assignment adaptive.Assignme
 			Invocation: assignment.InvocationID, Reason: reason,
 		})
 		return a.recordDecision(store, ledger.Decision{
-			RunID: runID, Kind: "invocation-outcome", Stage: assignment.Role,
+			RunID: runID, Kind: ledger.KindInvocationOutcome, Stage: assignment.Role,
 			Invocation: assignment.InvocationID, Runtime: assignment.Runtime,
 			Trigger: assignment.AgentID, Choice: "cancelled", Outcome: run.Adaptive.Stage,
 			Detail: reason, Next: "usage already incurred remains charged",
@@ -235,12 +232,12 @@ func (a *App) sdlcNoteCancelledReview(runID string, assignment adaptive.Assignme
 	})
 }
 
-func (a *App) sdlcIgnoreStaleReview(store *ledger.Store, runID string, run *ledger.Run, result adaptive.Result, reason string) error {
+func (a *App) ignoreStaleReview(store *ledger.Store, runID string, run *ledger.Run, result adaptive.Result, reason string) error {
 	if err := a.completeBudget(run, result.InvocationID, false, result.CostUSD); err != nil {
 		return err
 	}
 	_ = a.recordDecision(store, ledger.Decision{
-		RunID: runID, Kind: "invocation-outcome", Stage: run.Adaptive.Stage,
+		RunID: runID, Kind: ledger.KindInvocationOutcome, Stage: run.Adaptive.Stage,
 		Invocation: result.InvocationID, Trigger: result.AgentID, Choice: "cancelled",
 		Outcome: run.Adaptive.Stage, Detail: reason + "; outcome was " + result.Outcome,
 		Next: "usage already incurred remains charged",

@@ -3,21 +3,21 @@ package sdlc
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	usagecmd "github.com/JoshJancula/jevkit/cmd/jevkit/usage"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/usage"
 )
 
-// sdlcFinalSummary reads the saved run tree after the driver stops. It is
+// finalSummary reads the saved run tree after the driver stops. It is
 // printed after the alternate screen closes so the outcome stays in scrollback.
-func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
-	runs, err := a.sdlcTree(rootID)
+func (a *App) finalSummary(out io.Writer, rootID string, driveErr error) {
+	runs, err := a.tree(rootID)
 	if err != nil || len(runs) == 0 {
 		cause := "Saved run not found."
 		if err != nil {
@@ -60,7 +60,7 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		}
 	}
 	if stage == adaptive.Paused {
-		cause := a.sdlcPauseCause(rootID, driveErr)
+		cause := a.pauseCause(rootID, driveErr)
 		if cause == "" {
 			cause = outcome
 		}
@@ -71,23 +71,23 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		_, _ = fmt.Fprintf(out, "  Note:     %s\n", summaryText(a, driveErr.Error()))
 	}
 	if root.Adaptive != nil && root.RequirePlanApproval && root.Adaptive.PlanRevision != "" && !planApprovalComplete(root) {
-		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", ledger.Open(a.SDLCRunsDir(), rootID).Dir+"/artifacts/plan.md")
+		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", a.RunStore(rootID).Dir+"/artifacts/plan.md")
 	}
-	if root.Adaptive != nil && root.Adaptive.Outcome == "command-authorization-required" {
-		_, _ = fmt.Fprintf(out, "  Checks:   %s\n", ledger.Open(a.SDLCRunsDir(), rootID).Dir+"/artifacts/checks.json")
+	if root.Adaptive != nil && root.Adaptive.Outcome == adaptive.OutcomeCommandAuthorizationRequired {
+		_, _ = fmt.Fprintf(out, "  Checks:   %s\n", a.RunStore(rootID).Dir+"/artifacts/checks.json")
 	}
-	if root.Adaptive != nil && root.Adaptive.Outcome == "child-plan-approval-required" && root.StageFlow != nil {
-		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", ledger.Open(a.SDLCRunsDir(), root.StageFlow.ChildRunID).Dir+"/artifacts/plan.md")
+	if root.Adaptive != nil && root.Adaptive.Outcome == adaptive.OutcomeChildPlanApprovalRequired && root.StageFlow != nil {
+		_, _ = fmt.Fprintf(out, "  Plan:     %s\n", a.RunStore(root.StageFlow.ChildRunID).Dir+"/artifacts/plan.md")
 	}
 
 	var actions []ledger.Decision
 	for _, run := range runs {
-		decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions()
+		decisions, err := a.RunStore(run.RunID).ReadDecisions()
 		if err != nil {
 			continue
 		}
 		for _, d := range decisions {
-			if d.Kind == "invocation-outcome" || (d.Kind == "stage-transition" && d.Trigger == "workflow question") {
+			if d.Kind == ledger.KindInvocationOutcome || (d.Kind == ledger.KindStageTransition && d.Trigger == "workflow question") {
 				actions = append(actions, d)
 			}
 		}
@@ -97,7 +97,7 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 	if len(actions) == 0 {
 		var events []ledger.Event
 		for _, run := range runs {
-			items, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadEvents()
+			items, err := a.RunStore(run.RunID).ReadEvents()
 			if err == nil {
 				events = append(events, items...)
 			}
@@ -132,11 +132,11 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		case adaptive.Assessing:
 			role = "assessor"
 		}
-		if d.Kind == "stage-transition" {
+		if d.Kind == ledger.KindStageTransition {
 			role = "question " + role
 		}
 		actor := ""
-		if d.Kind == "invocation-outcome" && d.Trigger != "" {
+		if d.Kind == ledger.KindInvocationOutcome && d.Trigger != "" {
 			actor = " " + d.Trigger
 		}
 		line := fmt.Sprintf("%s%s: %s", role, actor, d.Choice)
@@ -148,7 +148,7 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 		_, _ = fmt.Fprintf(out, "    %s\n", summaryText(a, line))
 	}
 	if stage == adaptive.Done && outcome == "answer" {
-		a.sdlcSummaryAnswer(out, actions)
+		a.summaryAnswer(out, actions)
 	}
 
 	_, _ = fmt.Fprintln(out, "\n"+a.Styled(out, app.ANSICyan, "  Token usage by runtime and model:"))
@@ -165,26 +165,26 @@ func (a *App) sdlcFinalSummary(out io.Writer, rootID string, driveErr error) {
 			}
 		}
 	}
-	a.sdlcUsageTable(out, runs, linked)
+	a.usageTable(out, runs, linked)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "    Jev usage file unavailable; Jev rows may be missing.")
 	}
-	_, _ = fmt.Fprintf(out, "\n  %s     %s\n", a.Styled(out, app.ANSICyan, "Next:"), summaryText(a, a.sdlcRecoveryNext(root, rootID)))
+	_, _ = fmt.Fprintf(out, "\n  %s     %s\n", a.Styled(out, app.ANSICyan, "Next:"), summaryText(a, a.recoveryNext(root, rootID)))
 	_, _ = fmt.Fprintf(out, "  %s     jevkit sdlc logs %s\n", a.Styled(out, app.ANSICyan, "Logs:"), rootID)
 }
 
 // An answer run's useful result lives in an invocation artifact. Show it in
 // shell scrollback after the live view closes, with the same redaction and
 // terminal-control filtering used for other agent text.
-func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
+func (a *App) summaryAnswer(out io.Writer, actions []ledger.Decision) {
 	const displayLimit = 64 << 10
-	for i := len(actions) - 1; i >= 0; i-- {
-		d := actions[i]
-		if d.Kind != "invocation-outcome" || d.Choice != "answer" || d.Invocation == "" {
+	for _, d := range slices.Backward(actions) {
+
+		if d.Kind != ledger.KindInvocationOutcome || d.Choice != "answer" || d.Invocation == "" {
 			continue
 		}
 		artifact := "responses/" + d.Invocation + ".txt"
-		data, err := ledger.Open(a.SDLCRunsDir(), d.RunID).ReadArtifact(artifact)
+		data, err := a.RunStore(d.RunID).ReadArtifact(artifact)
 		if err != nil || strings.TrimSpace(string(data)) == "" {
 			continue
 		}
@@ -192,11 +192,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 		if truncated {
 			data = data[:displayLimit]
 		}
-		cfg, err := config.Load(a.LoadOptions())
-		if err != nil {
-			break
-		}
-		redactor, err := cfg.Redactor()
+		_, redactor, err := a.Redaction(nil)
 		if err != nil {
 			break
 		}
@@ -205,7 +201,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 			break
 		}
 		_, _ = fmt.Fprintln(out, "\n  Answer:")
-		for _, line := range strings.Split(strings.TrimRight(clean.Text, "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimRight(clean.Text, "\n"), "\n") {
 			_, _ = fmt.Fprintf(out, "    %s\n", ttySafeLine(line))
 		}
 		if truncated {
@@ -216,7 +212,7 @@ func (a *App) sdlcSummaryAnswer(out io.Writer, actions []ledger.Decision) {
 	_, _ = fmt.Fprintln(out, "\n  Answer: Saved agent response unavailable; inspect the run logs and artifacts.")
 }
 
-func (a *App) sdlcUsageTable(out io.Writer, runs []ledger.Run, linked []usage.Record) {
+func (a *App) usageTable(out io.Writer, runs []ledger.Run, linked []usage.Record) {
 	type binding struct{ runtime, model string }
 	groups := map[binding]*usagecmd.RuntimeTotals{}
 	for _, run := range runs {
@@ -306,10 +302,10 @@ func (a *App) sdlcUsageTable(out io.Writer, runs []ledger.Run, linked []usage.Re
 }
 
 func summaryText(a *App, value string) string {
-	return shortProgressText(ttyClean(a.sdlcRedactedDisplay(value)), 150)
+	return shortProgressText(ttyClean(a.redactedDisplay(value)), 150)
 }
 
-func sdlcSummaryNext(run ledger.Run, rootID string) string {
+func summaryNext(run ledger.Run, rootID string) string {
 	if run.Adaptive == nil {
 		return "Inspect the saved run and logs."
 	}
@@ -318,19 +314,19 @@ func sdlcSummaryNext(run ledger.Run, rootID string) string {
 	case adaptive.Done:
 		return "Review the saved logs and artifacts if needed."
 	case adaptive.Paused:
-		if st.Outcome == "child-plan-approval-required" {
+		if st.Outcome == adaptive.OutcomeChildPlanApprovalRequired {
 			return "Review the child plan, then run: jevkit sdlc resume " + rootID + " --approve-plan"
 		}
-		if st.Outcome == "plan-approval-required" {
+		if st.Outcome == adaptive.OutcomePlanApprovalRequired {
 			return "Review plan.md, checks.json, and subtasks.json, then run: jevkit sdlc resume " + rootID + " --approve-plan"
 		}
-		if st.Outcome == "command-authorization-required" {
+		if st.Outcome == adaptive.OutcomeCommandAuthorizationRequired {
 			return "Review checks.json, then run: jevkit sdlc resume " + rootID + " --authorize-checks"
 		}
-		if st.Outcome == "automatic-child-paused" && run.AutoChildRunID != "" {
+		if st.Outcome == adaptive.OutcomeAutomaticChildPaused && run.AutoChildRunID != "" {
 			return "Inspect child " + run.AutoChildRunID + ", then resume the parent: jevkit sdlc resume " + rootID
 		}
-		if st.Outcome == "review-workspace-drift" || st.Outcome == "review-recovery-invalid" {
+		if st.Outcome == adaptive.OutcomeReviewWorkspaceDrift || st.Outcome == adaptive.OutcomeReviewRecoveryInvalid {
 			return "Reassess the changed workspace: jevkit sdlc resume " + rootID + " --retry-failed"
 		}
 		if st.Outcome == adaptive.OutcomeVerificationEnvironment {

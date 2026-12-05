@@ -60,7 +60,7 @@ stages:
 
 func TestCustomWorkflowChoiceRunsBuiltInBugfix(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	a.Environ = append(a.Environ, "JEVKIT_TRANSPORT=fixture")
 	stageTestRoster(t, a)
 	fj.Resp = &jev.Response{Answers: map[string]jev.Answer{"route": jev.ChoiceAnswer{Choice: "fix", Confidence: .98}}}
@@ -242,7 +242,7 @@ func TestCustomWorkflowRequiresEverySpawnOutcome(t *testing.T) {
 func TestCustomWorkflowSpawnDepthIsBounded(t *testing.T) {
 	a := newApp(t)
 	stageTestRoster(t, a)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		name := fmt.Sprintf("flow-%d", i)
 		next := fmt.Sprintf("flow-%d", i+1)
 		if i == 4 {

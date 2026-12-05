@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
@@ -22,7 +24,6 @@ type fanoutReservation struct {
 	id         string
 	assignment adaptive.Assignment
 	workspace  string
-	mode       string
 	agent      enrollment.Agent
 }
 
@@ -54,7 +55,7 @@ func (a *App) approvedFanoutGraph(run ledger.Run, store *ledger.Store) (adaptive
 		}
 		return adaptive.SubtaskGraph{}, "", false, err
 	}
-	digest := adaptive.DigestHex(raw)
+	digest := textutil.SHA256Hex(raw)
 	if run.RequirePlanApproval && run.ApprovedSubtasksRevision != digest {
 		return adaptive.SubtaskGraph{}, "", false, fmt.Errorf("subtasks.json digest no longer matches approval")
 	}
@@ -118,7 +119,7 @@ func (a *App) reconcileFanout(store *ledger.Store, run *ledger.Run, now time.Tim
 		}
 		live = append(live, adaptive.LiveLease{SubtaskID: id, LeaseOwner: st.LeaseOwner, PID: st.PID, Alive: alive})
 	}
-	return store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	return store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		_ = s.Reconcile(live, now)
 		*run = *r
 		run.Fanout = s
@@ -150,13 +151,16 @@ func (a *App) pauseFanout(store *ledger.Store, runID, reason string) error {
 	})
 }
 
-// sdlcDriveFanout runs the durable supervisor scheduler for an approved graph.
-func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) (handled bool, err error) {
+// driveFanout runs the durable supervisor scheduler for an approved graph.
+func (a *App) driveFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) (handled bool, err error) {
 	graph, digest, ok, err := a.approvedFanoutGraph(run, store)
 	if err != nil || !ok {
 		return false, err
 	}
-	policy, _, err := a.sdlcEnrollment()
+	if err := a.checkDriveQuota(ctx, runID); err != nil {
+		return true, err
+	}
+	policy, _, err := a.enrollment()
 	if err != nil {
 		return true, app.Failf("%v", err)
 	}
@@ -180,14 +184,14 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 	}
 	if run.Fanout.IntegrationPending || (run.Fanout.AllTerminal() && run.Fanout.HasFailures() && (run.Integration == nil || run.Integration.Status == "")) {
 		a.Outf("run %s: fan-out complete; running supervisor integration\n", runID)
-		return true, a.sdlcIntegrateFanout(ctx, runID, store, run)
+		return true, a.integrateFanout(ctx, runID, store, run)
 	}
 	if run.Fanout.AllTerminal() && run.Fanout.HasFailures() {
 		if run.Integration != nil && (run.Integration.Status == adaptive.IntegrationStatusRepair || run.Integration.Status == adaptive.IntegrationStatusPaused) {
 			a.Outf("run %s: integration %s — %s\n", runID, run.Integration.Status, run.Integration.Summary)
 			return true, nil
 		}
-		return true, a.pauseFanout(store, runID, "fanout-subtask-failed")
+		return true, a.pauseFanout(store, runID, adaptive.OutcomeFanoutSubtaskFailed)
 	}
 
 	remaining, err := a.treeRemaining(run, policy)
@@ -224,11 +228,11 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 			a.Outf("run %s: fan-out has %d in-flight subtask(s)\n", runID, run.Fanout.InFlight())
 			return true, nil
 		}
-		reason := "fanout-budget-exhausted"
+		reason := adaptive.OutcomeFanoutBudgetExhausted
 		if remaining <= 0 {
 			reason = "run-time-exhausted"
 		} else if !costOK {
-			reason = "cost-budget-exhausted"
+			reason = adaptive.OutcomeCostBudgetExhausted
 		}
 		return true, a.pauseFanout(store, runID, reason)
 	}
@@ -295,7 +299,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 		decision := adaptive.DecideIsolation(wantParallel, writable, readOnlyEnforced, worktreeOK, run.Fanout.WritableInFlight() || fanoutHasWritable(reserved))
 		if decision.Mode == adaptive.WorkspaceUnavailable {
 			if len(reserved) == 0 && run.Fanout.InFlight() == 0 {
-				_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+				_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 					s.Pause(decision.Reason)
 					return nil
 				})
@@ -314,7 +318,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 			dest := filepath.Join(store.Dir, "workspaces", id+"-"+assignment.InvocationID)
 			ws, werr := creator.Create(ctx, a.WorkDir, run.Fanout.SourceRevision, dest)
 			if werr != nil {
-				_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+				_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 					s.Pause("worktree-create-failed: " + werr.Error())
 					return nil
 				})
@@ -344,7 +348,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 				if len(reserved) > 0 {
 					break
 				}
-				return true, a.pauseFanout(store, runID, "fanout-budget-exhausted")
+				return true, a.pauseFanout(store, runID, adaptive.OutcomeFanoutBudgetExhausted)
 			}
 			if strings.Contains(err.Error(), "is ") {
 				run, _ = store.ReadRun()
@@ -352,7 +356,7 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 			}
 			return true, app.Failf("reserve %s: %v", id, err)
 		}
-		reserved = append(reserved, fanoutReservation{id: id, assignment: assignment, workspace: workspace, mode: decision.Mode, agent: choice.Agent})
+		reserved = append(reserved, fanoutReservation{id: id, assignment: assignment, workspace: workspace, agent: choice.Agent})
 		a.Outf("  fan-out %s: %s via %s (%s)\n", id, choice.Agent.ID, choice.Agent.Runtime, decision.Mode)
 		run, _ = store.ReadRun()
 	}
@@ -361,26 +365,8 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 		return true, nil
 	}
 
-	var wg sync.WaitGroup
-	errCh := make(chan error, len(reserved))
-	for _, r := range reserved {
-		r := r
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errCh <- a.runFanoutSubtask(ctx, runID, store, r.id, r.assignment, r.agent, r.workspace, r.mode)
-		}()
-	}
-	wg.Wait()
-	close(errCh)
-	var first error
-	for e := range errCh {
-		if e != nil && first == nil {
-			first = e
-		}
-	}
-	if first != nil {
-		return true, first
+	if err := a.executeFanout(ctx, runID, store, reserved); err != nil {
+		return true, err
 	}
 	run, err = store.ReadRun()
 	if err != nil {
@@ -388,13 +374,13 @@ func (a *App) sdlcDriveFanout(ctx context.Context, runID string, store *ledger.S
 	}
 	if run.Fanout != nil && (run.Fanout.IntegrationPending || (run.Fanout.AllTerminal() && run.Fanout.HasFailures() && (run.Integration == nil || run.Integration.Status == ""))) {
 		a.Outf("run %s: fan-out complete; running supervisor integration\n", runID)
-		return true, a.sdlcIntegrateFanout(ctx, runID, store, run)
+		return true, a.integrateFanout(ctx, runID, store, run)
 	}
 	if run.Fanout != nil && run.Fanout.AllTerminal() && run.Fanout.HasFailures() {
 		if run.Integration != nil && (run.Integration.Status == adaptive.IntegrationStatusRepair || run.Integration.Status == adaptive.IntegrationStatusPaused) {
 			return true, nil
 		}
-		return true, a.pauseFanout(store, runID, "fanout-subtask-failed")
+		return true, a.pauseFanout(store, runID, adaptive.OutcomeFanoutSubtaskFailed)
 	}
 	return true, nil
 }
@@ -408,16 +394,16 @@ func fanoutHasWritable(reserved []fanoutReservation) bool {
 	return false
 }
 
-func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.Store, subtaskID string, assignment adaptive.Assignment, agent enrollment.Agent, workspace, mode string) error {
+func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.Store, subtaskID string, assignment adaptive.Assignment, agent enrollment.Agent, workspace string) error {
 	now := a.Clock()
-	_ = store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	_ = store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		return s.MarkRunning(subtaskID, os.Getpid(), now)
 	})
 	req := worker.Request{
 		Agent: agent, Assignment: assignment, Task: "", WorkDir: workspace, Workspace: workspace,
 		AllowRead: nil, Yolo: a.Yolo || app.Truthy(a.Getenv("JEVKIT_YOLO")), SecurityPolicy: a.SecurityPolicy,
 		SDLCRunID: runID,
-		LogDir:    store.Dir + "/logs", LogTailBytes: a.sdlcLogTailBytes(),
+		LogDir:    store.Dir + "/logs", LogTailBytes: a.logTailBytes(),
 	}
 	run, err := store.ReadRun()
 	if err != nil {
@@ -431,20 +417,24 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 	if plan, err := store.ReadArtifact(adaptive.ArtifactPlan); err == nil {
 		req.Plan = string(plan)
 	}
+	pol, err := a.policy()
+	if err != nil {
+		return err
+	}
 	if agent.Via == enrollment.Runtime {
-		strategy, sessionID, sessionErr := a.chooseSession(ctx, store, run, assignment, mustPolicy(a).SessionStrategy)
+		strategy, sessionID, sessionErr := a.chooseSession(ctx, store, run, assignment, pol.SessionStrategy)
 		if sessionErr != nil {
 			return a.pauseSessionRecovery(runID, assignment, sessionErr)
 		}
 		req.SessionID, req.CaptureSession = sessionID, true
 		req.Compact = strategy == "compact" && agent.Runtime == "claude"
 	}
-	a.sdlcPromptCacheDecision(ctx, store, run, &req)
+	a.promptCacheDecision(ctx, store, run, &req)
 	executor := a.SdlcExecutor
 	if executor == nil {
 		executor = worker.CLIExecutor{}
 	}
-	invokeCtx, cancel := context.WithTimeout(ctx, a.invocationTimeout(run, mustPolicy(a)))
+	invokeCtx, cancel := context.WithTimeout(ctx, a.invocationTimeout(run, pol))
 	stop, err := a.budgetActivity(ctx, run, assignment.InvocationID)
 	if err != nil {
 		cancel()
@@ -481,7 +471,7 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 		return ctx.Err()
 	case res := <-done:
 		if rec, ok := review.PendingRun(a.StateHome(), runID); ok {
-			return a.sdlcPauseInjectionReview(runID, rec.ID)
+			return a.pauseInjectionReview(runID, rec.ID)
 		}
 		if res.err != nil {
 			if res.reply.SessionID != "" || res.reply.InputTokens != nil || res.reply.OutputTokens != nil || res.reply.ToolCalls != nil || res.reply.CostReported {
@@ -524,28 +514,55 @@ func (a *App) runFanoutSubtask(ctx context.Context, runID string, store *ledger.
 		return err
 	}
 	_ = a.completeFanout(store, subtaskID, assignment, status, result, usage)
-	_ = mode
 	return nil
 }
 
-func mustPolicy(a *App) enrollment.Policy {
-	p, _, err := a.sdlcEnrollment()
-	if err != nil {
-		return enrollment.DefaultPolicy()
+// policy loads the project SDLC policy. Budget, timeout and session
+// enforcement must use it so a broken policy file stops the run instead of
+// silently applying default limits.
+
+// policyOrDefault is policy for display only, where showing default limits
+// beats showing nothing.
+func (a *App) policyOrDefault() enrollment.Policy {
+	if p, err := a.policy(); err == nil {
+		return p
 	}
-	return p
+	return enrollment.DefaultPolicy()
 }
 
 func (a *App) completeFanout(store *ledger.Store, subtaskID string, assignment adaptive.Assignment, status string, result adaptive.Result, usage *adaptive.SubtaskUsage) error {
 	now := a.Clock()
-	return store.UpdateFanout(now, func(r *ledger.Run, s *adaptive.Schedule) error {
+	return store.ReserveFanoutSlot(now, func(r *ledger.Run, s *adaptive.Schedule) error {
 		if err := s.Complete(subtaskID, status, result, usage, now); err != nil {
 			return err
 		}
 		if status == adaptive.SubtaskTimedOut {
-			r.Adaptive.Pause("invocation-timeout")
-			s.PauseReason = "invocation-timeout"
+			r.Adaptive.Pause(adaptive.OutcomeInvocationTimeout)
+			s.PauseReason = adaptive.OutcomeInvocationTimeout
 		}
 		return a.completeBudget(r, assignment.InvocationID, result.Outcome == "changed", result.CostUSD)
 	})
+}
+
+func (a *App) executeFanout(ctx context.Context, runID string, store *ledger.Store, reserved []fanoutReservation) error {
+	var wg sync.WaitGroup
+	errCh := make(chan error, len(reserved))
+	for _, r := range reserved {
+		wg.Go(func() {
+			errCh <- a.runFanoutSubtask(ctx, runID, store, r.id, r.assignment, r.agent, r.workspace)
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	var first error
+	for e := range errCh {
+		if e != nil && first == nil {
+			first = e
+		}
+	}
+	if first != nil {
+		return first
+	}
+
+	return nil
 }

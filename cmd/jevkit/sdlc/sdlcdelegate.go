@@ -14,19 +14,19 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/spec"
 )
 
-func (a *App) sdlcDelegationAllowed(p enrollment.Policy) (bool, error) {
-	if a.sdlcDelegateChoice != nil {
-		return *a.sdlcDelegateChoice, nil
+func (a *App) delegationAllowed(p enrollment.Policy) (bool, error) {
+	if a.delegateChoice != nil {
+		return *a.delegateChoice, nil
 	}
 	return p.AdaptiveBuiltinDelegation == "on", nil
 }
 
-func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, error) {
+func (a *App) maybeDelegate(ctx context.Context, run ledger.Run) (bool, error) {
 	if !run.DelegateBuiltins || run.StageFlow != nil || run.Adaptive == nil || run.Adaptive.Stage != adaptive.Implementing || run.Adaptive.PlanRevision == "" {
 		return false, nil
 	}
-	store := ledger.Open(a.SDLCRunsDir(), run.RunID)
-	p, _, err := a.sdlcEnrollment()
+	store := a.RunStore(run.RunID)
+	p, _, err := a.enrollment()
 	if err != nil {
 		return false, err
 	}
@@ -38,14 +38,14 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 		return false, err
 	}
 	if remaining <= 0 {
-		run.Adaptive.Pause("run-time-budget-exhausted")
+		run.Adaptive.Pause(adaptive.OutcomeRunTimeBudgetExhausted)
 		_ = store.WriteRun(run)
 		return true, app.Failf("run %s paused: %s", run.RunID, run.Adaptive.Outcome)
 	}
 	if run.AutoChildRunID != "" {
 		return a.driveAutoChild(ctx, run)
 	}
-	if child, err := ledger.Open(a.SDLCRunsDir(), run.RunID+"-a1").ReadRun(); err == nil && child.ParentRunID == run.RunID {
+	if child, err := a.RunStore(run.RunID + "-a1").ReadRun(); err == nil && child.ParentRunID == run.RunID {
 		run.AutoChildRunID = child.RunID
 		run.AutoDecisionDone = true
 		if err := store.WriteRun(run); err != nil {
@@ -56,7 +56,7 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 	if run.AutoDecisionDone {
 		return false, nil
 	}
-	if run.Depth >= sdlcMaxChildDepth {
+	if run.Depth >= maxChildDepth {
 		return false, nil
 	}
 	ancestors := map[string]bool{}
@@ -66,7 +66,7 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 			break
 		}
 		var err error
-		r, err = ledger.Open(a.SDLCRunsDir(), r.ParentRunID).ReadRun()
+		r, err = a.RunStore(r.ParentRunID).ReadRun()
 		if err != nil {
 			return false, err
 		}
@@ -86,7 +86,7 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 		delegation.Candidates = append(delegation.Candidates, ledger.Candidate{ID: name})
 	}
 	if chosen == "" {
-		router, err := a.sdlcRouter()
+		router, err := a.router()
 		if err != nil {
 			return a.continueDelegation(run, store, "router unavailable")
 		}
@@ -131,7 +131,7 @@ func (a *App) sdlcMaybeDelegate(ctx context.Context, run ledger.Run) (bool, erro
 		return true, app.Failf("run %s paused: %s", run.RunID, run.Adaptive.Outcome)
 	}
 	childID := run.RunID + "-a1"
-	childStore := ledger.Open(a.SDLCRunsDir(), childID)
+	childStore := a.RunStore(childID)
 	if err := a.createSpawnChild(run, chosen, "Implement the parent plan", childID, childStore); err != nil {
 		run.Adaptive.Pause("workflow-start-failed")
 		_ = store.WriteRun(run)
@@ -189,16 +189,16 @@ func (a *App) continueDelegation(run ledger.Run, store *ledger.Store, reason str
 }
 
 func (a *App) driveAutoChild(ctx context.Context, parent ledger.Run) (bool, error) {
-	childStore := ledger.Open(a.SDLCRunsDir(), parent.AutoChildRunID)
+	childStore := a.RunStore(parent.AutoChildRunID)
 	child, err := childStore.ReadRun()
 	if err != nil {
 		return true, err
 	}
 	if child.Adaptive.Stage != adaptive.Done && child.Adaptive.Stage != adaptive.Paused {
-		if err := a.sdlcDrive(ctx, child.RunID); err != nil {
+		if err := a.drive(ctx, child.RunID); err != nil {
 			if latest, readErr := childStore.ReadRun(); readErr == nil && latest.Adaptive != nil && latest.Adaptive.Stage == adaptive.Paused {
-				parent.Adaptive.Pause("automatic-child-paused")
-				_ = ledger.Open(a.SDLCRunsDir(), parent.RunID).WriteRun(parent)
+				parent.Adaptive.Pause(adaptive.OutcomeAutomaticChildPaused)
+				_ = a.RunStore(parent.RunID).WriteRun(parent)
 			}
 			return true, err
 		}
@@ -208,8 +208,8 @@ func (a *App) driveAutoChild(ctx context.Context, parent ledger.Run) (bool, erro
 		}
 	}
 	if child.Adaptive.Stage == adaptive.Paused {
-		parent.Adaptive.Pause("automatic-child-paused")
-		_ = ledger.Open(a.SDLCRunsDir(), parent.RunID).WriteRun(parent)
+		parent.Adaptive.Pause(adaptive.OutcomeAutomaticChildPaused)
+		_ = a.RunStore(parent.RunID).WriteRun(parent)
 		return true, app.Failf("run %s paused: automatic child %s", parent.RunID, child.RunID)
 	}
 	if child.Adaptive.Stage != adaptive.Done {
@@ -220,7 +220,7 @@ func (a *App) driveAutoChild(ctx context.Context, parent ledger.Run) (bool, erro
 	parent.Adaptive.EstimatedCostUSD += child.Adaptive.EstimatedCostUSD
 	for _, name := range []string{"plan.md", "patch.diff"} {
 		if data, err := childStore.ReadArtifact(name); err == nil {
-			if err := ledger.Open(a.SDLCRunsDir(), parent.RunID).WriteArtifact(name, data); err != nil {
+			if err := a.RunStore(parent.RunID).WriteArtifact(name, data); err != nil {
 				return true, err
 			}
 		}
@@ -241,5 +241,5 @@ func (a *App) driveAutoChild(ctx context.Context, parent ledger.Run) (bool, erro
 		parent.Adaptive.Outcome = child.Adaptive.Outcome
 	}
 	parent.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
-	return true, ledger.Open(a.SDLCRunsDir(), parent.RunID).WriteRun(parent)
+	return true, a.RunStore(parent.RunID).WriteRun(parent)
 }

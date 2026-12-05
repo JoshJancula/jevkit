@@ -3,8 +3,14 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"strings"
+
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
+	"github.com/JoshJancula/jevkit/internal/jev"
 
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -32,13 +38,18 @@ var claudePostPassthrough = []byte("{}")
 // Non-zero exits fire PostToolUseFailure without tool_response, so this
 // adapter only replaces successful Bash output. Compaction assumes exit 0.
 type Claude struct {
+	runtimeBase
+	// Redactor and NeverSend apply the user's redaction config to
+	// compaction requests; nil uses the built-in rules.
+	Redactor  *redact.Redactor
+	NeverSend *redactconfig.NeverSend
 	// Getenv reads process env; nil means os.Getenv. Gates:
 	// JEVKIT_COMPACT=1 enables compaction; JEVKIT_COMPACT_SHADOW=1 passes through.
 	Getenv func(string) string
 	// ThresholdBytes overrides the compact threshold; zero uses the default.
 	ThresholdBytes int
 	// Asker is the optional jev ranked-line tier; nil is deterministic-only.
-	Asker compact.Asker
+	Asker jev.Asker
 	// StateDir is forwarded to compact shadow logging (unused when shadow
 	// passthrough skips compaction).
 	StateDir        string
@@ -60,9 +71,8 @@ func (c *Claude) Name() string { return ClaudeName }
 
 func (c *Claude) Capabilities() Capabilities {
 	return Capabilities{
-		PreTool:       true,
-		PostTool:      true,
-		OutputReplace: true,
+		PreTool:  true,
+		PostTool: true,
 	}
 }
 
@@ -96,10 +106,6 @@ func (c *Claude) HandlePreTool(ctx context.Context, req Request) (Response, erro
 	return Response{Body: c.Passthrough(EventPreTool)}, nil
 }
 
-func (c *Claude) HandleStop(ctx context.Context, req Request) (Response, error) {
-	return Response{Body: c.Passthrough(EventStop)}, nil
-}
-
 // HandlePostTool compacts PostToolUse:Bash tool_response when jev compaction
 // is enabled, the combined output is above the size threshold, and shadow mode
 // is off. Everything else fails open with `{}`.
@@ -112,34 +118,14 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 	if !strings.EqualFold(payload.HookEventName, "PostToolUse") {
 		return passthrough, nil
 	}
+	var pointer string
 	if c.Security != nil && c.Security.Injection.Mode != "off" {
-		body := claudeResponseText(payload.ToolResponseRaw)
-		if body != "" {
-			key, workspace := hookSession(req.Raw, ClaudeName)
-			pointer, err := storeRawResult(c.StateDir, ClaudeName, body)
-			if err == nil {
-				input := payload.ToolInput.Command
-				if input == "" {
-					input = string(payload.ToolInputRaw)
-				}
-				if rec, halt := scanToolOutput(ctx, c.Security, c.SecurityDecider, ClaudeName, payload.ToolName, input, body, workspace, key, pointer); halt {
-					extra := map[string]any{}
-					if payload.ToolName == "Bash" {
-						if updated, e := marshalClaudeUpdatedOutput(reviewNotice(rec.ID), "", payload.ToolResponse); e == nil {
-							var fields map[string]any
-							_ = json.Unmarshal(updated, &fields)
-							for k, v := range fields {
-								extra[k] = v
-							}
-						}
-					}
-					if strings.HasPrefix(payload.ToolName, "mcp__") {
-						extra["hookSpecificOutput"] = map[string]any{"hookEventName": "PostToolUse", "updatedMCPToolOutput": reviewNotice(rec.ID)}
-					}
-					return Response{Body: stopBody(rec.ID, extra), Deny: true, Outcome: OutcomeHalt}, nil
-				}
-			}
+		if body := claudeResponseText(payload.ToolResponseRaw); body != "" {
+			pointer, _ = StoreRawResult(c.StateDir, ClaudeName, body)
 		}
+	}
+	if response, halt := c.scanPostTool(ctx, req, payload, pointer); halt {
+		return response, nil
 	}
 	if !c.compactEnabled() || payload.ToolName != "Bash" {
 		return passthrough, nil
@@ -151,9 +137,12 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 	command := payload.ToolInput.Command
 	stdout := payload.ToolResponse.Stdout
 	stderr := payload.ToolResponse.Stderr
-	pointer, err := storeRawResult(c.StateDir, ClaudeName, joinToolStreams(stdout, stderr))
-	if err != nil {
-		return passthrough, nil
+	if pointer == "" {
+		var err error
+		pointer, err = StoreRawResult(c.StateDir, ClaudeName, joinToolStreams(stdout, stderr))
+		if err != nil {
+			return passthrough, nil
+		}
 	}
 	// Spike confirmed PostToolUse has no exit code; success-only path uses 0.
 	const exitStatus = 0
@@ -167,8 +156,10 @@ func (c *Claude) HandlePostTool(ctx context.Context, req Request) (Response, err
 		Runtime:           ClaudeName,
 		AuthoritativeExit: false,
 		Policy:            c.Policy,
+		Redactor:          c.Redactor,
+		NeverSend:         c.NeverSend,
 	}
-	_, result := compact.JevCompact(command, stdout, stderr, exitStatus, c.Asker, opts)
+	_, result := compact.JevCompact(ctx, command, stdout, stderr, exitStatus, c.Asker, opts)
 	if !result.Compacted || c.shadow() {
 		return passthrough, nil
 	}
@@ -267,4 +258,35 @@ func (c *Claude) compactEnabled() bool {
 
 func (c *Claude) shadow() bool {
 	return compactEnvEnabled(c.getenv, "JEVKIT_COMPACT_SHADOW")
+}
+
+func (c *Claude) scanPostTool(ctx context.Context, req Request, payload claudePostPayload, pointer string) (Response, bool) {
+	if c.Security != nil && c.Security.Injection.Mode != "off" {
+		body := claudeResponseText(payload.ToolResponseRaw)
+		if body != "" {
+			key, workspace := hookSession(req.Raw, ClaudeName)
+			if pointer != "" {
+				input := payload.ToolInput.Command
+				if input == "" {
+					input = string(payload.ToolInputRaw)
+				}
+				if rec, halt := scanToolOutput(ctx, c.Security, c.SecurityDecider, ClaudeName, payload.ToolName, input, body, workspace, key, pointer); halt {
+					extra := map[string]any{}
+					if payload.ToolName == "Bash" {
+						if updated, e := marshalClaudeUpdatedOutput(reviewNotice(rec.ID), "", payload.ToolResponse); e == nil {
+							var fields map[string]any
+							_ = json.Unmarshal(updated, &fields)
+							maps.Copy(extra, fields)
+						}
+					}
+					if strings.HasPrefix(payload.ToolName, "mcp__") {
+						extra["hookSpecificOutput"] = map[string]any{"hookEventName": "PostToolUse", "updatedMCPToolOutput": reviewNotice(rec.ID)}
+					}
+					return Response{Body: stopBody(rec.ID, extra), Deny: true, Outcome: OutcomeHalt}, true
+				}
+			}
+		}
+	}
+
+	return Response{}, false
 }

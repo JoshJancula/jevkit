@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/security"
 	securityconfig "github.com/JoshJancula/jevkit/internal/security/config"
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // MaxVerificationLogBytes caps each check's stored stdout+stderr locally.
@@ -56,18 +59,22 @@ type VerifyResult struct {
 // This is the candidate's actual worktree identity, distinct from patch.diff's
 // bounded report hash. When the workspace is not a Git worktree, a stable
 // nogit fingerprint of the resolved path is returned so verification can still
-// bind receipts (mutation detection is unavailable without Git).
+// bind receipts (mutation detection is unavailable without Git). A Git failure
+// inside a worktree is an error: a fallback identity there would read as the
+// candidate changing.
 func CaptureWorktreeIdentity(ctx context.Context, workspace string) (string, error) {
 	snap, err := newWorkspaceSnapshot(ctx, workspace)
 	if err != nil {
-		return nogitWorktreeIdentity(workspace), nil
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && bytes.Contains(exit.Stderr, []byte("not a git repository")) {
+			return nogitWorktreeIdentity(workspace), nil
+		}
+		return "", err
 	}
 	defer snap.close()
-	id, err := snap.capture(ctx)
-	if err != nil {
-		return nogitWorktreeIdentity(workspace), nil
-	}
-	return id, nil
+	return snap.capture(ctx)
 }
 
 func nogitWorktreeIdentity(workspace string) string {
@@ -75,8 +82,7 @@ func nogitWorktreeIdentity(workspace string) string {
 	if err != nil {
 		abs = workspace
 	}
-	sum := sha256.Sum256([]byte("nogit\x00" + abs))
-	return "nogit:" + fmt.Sprintf("%x", sum[:16])
+	return "nogit:" + textutil.SHA256Hex([]byte("nogit\x00" + abs))[:32]
 }
 
 // RunVerification executes authorized argv checks against the exact candidate
@@ -165,75 +171,16 @@ func RunVerification(ctx context.Context, req VerifyRequest) (VerifyResult, erro
 			continue
 		}
 
-		before := worktreeID
-		if len(rec.Receipts) > 0 {
-			before, err = capture(ctx, req.Workspace)
-			if err != nil {
-				return VerifyResult{}, fmt.Errorf("worker: capture worktree before %q: %w", id, err)
-			}
-			if before != worktreeID {
-				rec.Invalidated = true
-				allPassed = false
-				rec.Status = adaptive.VerificationStatusInvalidated
-				rec.Summary = "candidate changed before check " + id
-				break
-			}
+		receipt, failure, environment, err := runOneCheck(ctx, req, c, rec, worktreeID, at, prefix, maxOut, runArgv)
+		if err != nil {
+			return VerifyResult{}, err
 		}
-
-		timeout := time.Duration(c.TimeoutSeconds) * time.Second
-		result, runErr := runArgv(ctx, security.ArgvRequest{
-			Argv:             append([]string(nil), c.Argv...),
-			WorkingDir:       c.WorkingDir,
-			Timeout:          timeout,
-			Workspace:        req.Workspace,
-			AllowRead:        append([]string(nil), req.AllowRead...),
-			MaxOutputBytes:   maxOut,
-			ChecksDigest:     req.ChecksDigest,
-			AuthorizedDigest: req.AuthorizedDigest,
-			Security:         req.Security,
-		})
-
-		outPath, outDigest, writeErr := writeVerificationLog(req.LogDir, prefix, id, c.Argv, result, at, req)
-		if writeErr != nil {
-			return VerifyResult{}, writeErr
-		}
-
-		receipt := adaptive.CheckReceipt{
-			CheckID:              id,
-			CommandIdentity:      commandIdentity(c.Argv),
-			Argv:                 append([]string(nil), c.Argv...),
-			PlanDigest:           rec.PlanDigest,
-			ChecksDigest:         rec.ChecksDigest,
-			CandidateFingerprint: rec.CandidateFingerprint,
-			WorktreeIdentity:     worktreeID,
-			At:                   at,
-			ExitCode:             result.ExitCode,
-			TimedOut:             result.TimedOut,
-			OutputPath:           outPath,
-			OutputDigest:         outDigest,
-			DurationMS:           result.Duration.Milliseconds(),
-		}
-		switch {
-		case runErr != nil && !result.TimedOut && result.ExitCode == 0:
-			receipt.Passed = false
-			receipt.Detail = runErr.Error()
-			allPassed = false
-			failBits = append(failBits, fmt.Sprintf("%s: %s (log: %s)", id, runErr.Error(), outPath))
-		case result.TimedOut || result.ExitCode != 0:
-			receipt.Passed = false
-			if result.TimedOut {
-				receipt.Detail = "timed out"
-			} else {
-				receipt.Detail = fmt.Sprintf("exit %d", result.ExitCode)
-			}
-			allPassed = false
-			failBits = append(failBits, fmt.Sprintf("%s: %s (log: %s)", id, receipt.Detail, outPath))
-		default:
-			receipt.Passed = true
-		}
+		outPath := receipt.OutputPath
 		if !receipt.Passed {
-			if env := classifyEnvironmentFailure(c.Argv, result, runErr); env != "" {
-				envBits = append(envBits, env)
+			allPassed = false
+			failBits = append(failBits, failure)
+			if environment != "" {
+				envBits = append(envBits, environment)
 			} else {
 				candidateFailures++
 			}
@@ -243,7 +190,7 @@ func RunVerification(ctx context.Context, req VerifyRequest) (VerifyResult, erro
 		if capErr != nil {
 			return VerifyResult{}, fmt.Errorf("worker: capture worktree after %q: %w", id, capErr)
 		}
-		if after != before {
+		if after != worktreeID {
 			receipt.Passed = false
 			receipt.Invalidated = true
 			receipt.Detail = "verification command changed the candidate worktree"
@@ -262,41 +209,7 @@ func RunVerification(ctx context.Context, req VerifyRequest) (VerifyResult, erro
 		rec.Receipts = append(rec.Receipts, receipt)
 	}
 
-	rec.AllPassed = allPassed && !rec.Invalidated
-	if rec.Status == "" {
-		if rec.AllPassed {
-			rec.Status = adaptive.VerificationStatusPassed
-			rec.Summary = "all authorized checks passed"
-		} else {
-			rec.Status = adaptive.VerificationStatusFailed
-			rec.Summary = strings.Join(failBits, "; ")
-			if rec.Summary == "" {
-				rec.Summary = "one or more checks failed"
-			}
-		}
-	}
-
-	if !rec.AllPassed && !rec.Invalidated && candidateFailures == 0 && len(envBits) > 0 {
-		rec.EnvironmentFailure = strings.Join(envBits, "; ")
-	}
-
-	summary := rec.Summary
-	summaryPath := ""
-	if !rec.AllPassed {
-		summaryPath = adaptive.ArtifactVerificationSummary
-		body := rec.Summary
-		if len(failBits) > 0 {
-			body = rec.Summary + "\n" + strings.Join(failBits, "\n")
-		}
-		summary = BoundVerificationSummary(body, summaryPath, MaxVerificationSummaryBytes)
-	}
-	rec.FailureSummaryPath = summaryPath
-	return VerifyResult{
-		Record:         rec,
-		FailureSummary: summary,
-		AllPassed:      rec.AllPassed,
-		Invalidated:    rec.Invalidated,
-	}, nil
+	return summarizeVerification(rec, allPassed, failBits, envBits, candidateFailures), nil
 }
 
 func manualReceipt(c adaptive.Check, req VerifyRequest, worktreeID, at string) adaptive.CheckReceipt {
@@ -314,23 +227,15 @@ func manualReceipt(c adaptive.Check, req VerifyRequest, worktreeID, at string) a
 }
 
 func commandIdentity(argv []string) string {
-	raw, err := json.Marshal(argv)
-	if err != nil {
-		sum := sha256.Sum256([]byte(strings.Join(argv, "\x00")))
-		return fmt.Sprintf("%x", sum[:])
-	}
-	sum := sha256.Sum256(raw)
-	return fmt.Sprintf("%x", sum[:])
+	raw, _ := json.Marshal(argv) // a []string always marshals
+	return textutil.SHA256Hex(raw)
 }
 
 func writeVerificationLog(logDir, prefix, checkID string, argv []string, result security.ArgvResult, at string, req VerifyRequest) (relPath, digest string, err error) {
-	relPath = filepath.ToSlash(filepath.Join(prefix, checkID+".log"))
-	payload := append(append([]byte{}, result.Stdout...), result.Stderr...)
-	sum := sha256.Sum256(payload)
-	digest = fmt.Sprintf("%x", sum[:])
 	if logDir == "" {
-		return relPath, digest, nil
+		return "", "", nil
 	}
+	relPath = filepath.ToSlash(filepath.Join(prefix, checkID+".log"))
 	safe := filepath.Base(checkID)
 	if safe != checkID || strings.ContainsAny(checkID, `/\\`) {
 		return "", "", fmt.Errorf("worker: invalid check id %q", checkID)
@@ -367,6 +272,102 @@ func writeVerificationLog(logDir, prefix, checkID string, argv []string, result 
 	if err := os.WriteFile(filepath.Join(logDir, safe+".log"), data, 0o600); err != nil {
 		return "", "", fmt.Errorf("worker: write verification log: %w", err)
 	}
-	sum = sha256.Sum256(data)
-	return relPath, fmt.Sprintf("%x", sum[:]), nil
+	return relPath, textutil.SHA256Hex(data), nil
+}
+
+func runOneCheck(ctx context.Context, req VerifyRequest, c adaptive.Check, rec adaptive.VerificationRecord, worktreeID, at, prefix string, maxOut int, runArgv func(context.Context, security.ArgvRequest) (security.ArgvResult, error)) (adaptive.CheckReceipt, string, string, error) {
+	id := strings.TrimSpace(c.ID)
+	var failure, environment string
+	timeout := time.Duration(c.TimeoutSeconds) * time.Second
+	result, runErr := runArgv(ctx, security.ArgvRequest{
+		Argv:             append([]string(nil), c.Argv...),
+		WorkingDir:       c.WorkingDir,
+		Timeout:          timeout,
+		Workspace:        req.Workspace,
+		AllowRead:        append([]string(nil), req.AllowRead...),
+		MaxOutputBytes:   maxOut,
+		ChecksDigest:     req.ChecksDigest,
+		AuthorizedDigest: req.AuthorizedDigest,
+		Security:         req.Security,
+	})
+
+	outPath, outDigest, writeErr := writeVerificationLog(req.LogDir, prefix, id, c.Argv, result, at, req)
+	if writeErr != nil {
+		return adaptive.CheckReceipt{}, "", "", writeErr
+	}
+
+	receipt := adaptive.CheckReceipt{
+		CheckID:              id,
+		CommandIdentity:      commandIdentity(c.Argv),
+		Argv:                 append([]string(nil), c.Argv...),
+		PlanDigest:           rec.PlanDigest,
+		ChecksDigest:         rec.ChecksDigest,
+		CandidateFingerprint: rec.CandidateFingerprint,
+		WorktreeIdentity:     worktreeID,
+		At:                   at,
+		ExitCode:             result.ExitCode,
+		TimedOut:             result.TimedOut,
+		OutputPath:           outPath,
+		OutputDigest:         outDigest,
+		DurationMS:           result.Duration.Milliseconds(),
+	}
+	switch {
+	case runErr != nil && !result.TimedOut && result.ExitCode == 0:
+		receipt.Passed = false
+		receipt.Detail = runErr.Error()
+		failure = fmt.Sprintf("%s: %s (log: %s)", id, runErr.Error(), outPath)
+	case result.TimedOut || result.ExitCode != 0:
+		receipt.Passed = false
+		if result.TimedOut {
+			receipt.Detail = "timed out"
+		} else {
+			receipt.Detail = fmt.Sprintf("exit %d", result.ExitCode)
+		}
+		failure = fmt.Sprintf("%s: %s (log: %s)", id, receipt.Detail, outPath)
+	default:
+		receipt.Passed = true
+	}
+	if !receipt.Passed {
+		if env := classifyEnvironmentFailure(c.Argv, result, runErr); env != "" {
+			environment = env
+		}
+	}
+	return receipt, failure, environment, nil
+}
+func summarizeVerification(rec adaptive.VerificationRecord, allPassed bool, failBits, envBits []string, candidateFailures int) VerifyResult {
+	rec.AllPassed = allPassed && !rec.Invalidated
+	if rec.Status == "" {
+		if rec.AllPassed {
+			rec.Status = adaptive.VerificationStatusPassed
+			rec.Summary = "all authorized checks passed"
+		} else {
+			rec.Status = adaptive.VerificationStatusFailed
+			rec.Summary = strings.Join(failBits, "; ")
+			if rec.Summary == "" {
+				rec.Summary = "one or more checks failed"
+			}
+		}
+	}
+
+	if !rec.AllPassed && !rec.Invalidated && candidateFailures == 0 && len(envBits) > 0 {
+		rec.EnvironmentFailure = strings.Join(envBits, "; ")
+	}
+
+	summary := rec.Summary
+	summaryPath := ""
+	if !rec.AllPassed {
+		summaryPath = adaptive.ArtifactVerificationSummary
+		body := rec.Summary
+		if len(failBits) > 0 {
+			body = rec.Summary + "\n" + strings.Join(failBits, "\n")
+		}
+		summary = BoundVerificationSummary(body, summaryPath, MaxVerificationSummaryBytes)
+	}
+	rec.FailureSummaryPath = summaryPath
+	return VerifyResult{
+		Record:         rec,
+		FailureSummary: summary,
+		AllPassed:      rec.AllPassed,
+		Invalidated:    rec.Invalidated,
+	}
 }

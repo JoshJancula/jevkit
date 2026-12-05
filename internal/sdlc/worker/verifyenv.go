@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/security"
 )
 
@@ -65,8 +67,5 @@ func firstLineAround(output string, idx int) string {
 		line = output[start : idx+end]
 	}
 	line = strings.TrimSpace(line)
-	if len(line) > 200 {
-		line = line[:200] + "…"
-	}
-	return line
+	return textutil.Ellipsis(line, 200)
 }

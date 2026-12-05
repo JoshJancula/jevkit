@@ -2,7 +2,6 @@ package sdlc
 
 import (
 	"fmt"
-	"os"
 	"sort"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -11,28 +10,22 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func (a *App) sdlcUsageCmd() *cobra.Command {
+func (a *App) usageCmd() *cobra.Command {
 	return &cobra.Command{Use: "usage [run-id]", Short: "show measured agent usage for a run tree or all saved runs", Args: cobra.MaximumNArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		var runs []ledger.Run
 		if len(args) == 1 {
 			var err error
-			runs, err = a.sdlcTree(args[0])
+			runs, err = a.tree(args[0])
 			if err != nil {
 				return err
 			}
 		} else {
-			entries, err := os.ReadDir(a.SDLCRunsDir())
+			saved, err := a.LoadRuns()
 			if err != nil {
 				return err
 			}
-			for _, e := range entries {
-				if !e.IsDir() || !app.RunIDPattern.MatchString(e.Name()) {
-					continue
-				}
-				r, err := ledger.Open(a.SDLCRunsDir(), e.Name()).ReadRun()
-				if err == nil {
-					runs = append(runs, r)
-				}
+			for _, run := range saved {
+				runs = append(runs, run)
 			}
 			sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt < runs[j].CreatedAt })
 		}

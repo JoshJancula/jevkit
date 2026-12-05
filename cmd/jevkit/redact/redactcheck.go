@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"gopkg.in/yaml.v3"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
@@ -35,11 +37,13 @@ type layerFile struct {
 	} `yaml:"allowlist"`
 }
 
-func (a *App) redactCheck(args []string) int {
-	fs := a.NewFlagSet("redact check")
-	if _, code, done := app.ParseFlags(fs, args); done {
-		return code
-	}
+func (a *App) redactCheckCmd() *cobra.Command {
+	c := &cobra.Command{Use: "check", Short: "validate, lint and run the embedded tests"}
+	c.RunE = func(_ *cobra.Command, _ []string) error { return app.CodeErr(a.redactCheck()) }
+	return c
+}
+
+func (a *App) redactCheck() int {
 	cfg, ok := a.LoadConfig("redact check")
 	if !ok {
 		return app.ExitFail

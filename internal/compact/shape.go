@@ -6,12 +6,10 @@ import (
 )
 
 var (
-	gitDiffHeaderRE = regexp.MustCompile(`^diff --git `)
-	gitDiffHunkRE   = regexp.MustCompile(`^@@\s`)
-	gitDiffStatRE   = regexp.MustCompile(`^\s+(.+?)\s+\|\s+(\d+)\s+([+-]+)\s*$`)
-	grepStyleRE     = regexp.MustCompile(`^(.+?)(?::(\d+))?:(.+)$`)
-	lsLongRE        = regexp.MustCompile(`^[-drwxlstSugT.@+]+\s+`)
-	treeLineRE      = regexp.MustCompile("^[|\\\\`\\-\\s]*[|`\\\\]")
+	gitDiffStatRE = regexp.MustCompile(`^\s+(.+?)\s+\|\s+(\d+)\s+([+-]+)\s*$`)
+	grepStyleRE   = regexp.MustCompile(`^(.+?)(?::(\d+))?:(.+)$`)
+	lsLongRE      = regexp.MustCompile(`^[-drwxlstSugT.@+]+\s+`)
+	treeLineRE    = regexp.MustCompile("^[|\\\\`\\-\\s]*[|`\\\\]")
 )
 
 func fraction(lines []string, pred func(string) bool, frac float64) bool {
@@ -24,42 +22,35 @@ func fraction(lines []string, pred func(string) bool, frac float64) bool {
 	return float64(n) >= float64(len(lines))*frac
 }
 
-func shapeGitDiff(text string) bool {
-	for _, l := range splitLines(text) {
-		if gitDiffHeaderRE.MatchString(l) || gitDiffHunkRE.MatchString(l) || gitDiffStatRE.MatchString(l) {
+func shapeGitDiff(lines []string) bool {
+	for _, l := range lines {
+		if strings.HasPrefix(l, "diff --git ") || strings.HasPrefix(l, "@@ ") || strings.HasPrefix(l, "@@\t") || gitDiffStatRE.MatchString(l) {
 			return true
 		}
 	}
 	return false
 }
 
-func shapeGrep(text string) bool {
-	lines := splitLines(text)
+func shapeGrep(lines []string) bool {
 	return len(lines) >= 3 && fraction(lines, grepStyleRE.MatchString, 0.7)
 }
 
-func shapePathList(text string) bool {
-	var lines []string
-	for _, l := range splitLines(text) {
+func shapePathList(lines []string) bool {
+	var nonEmpty []string
+	for _, l := range lines {
 		if l = strings.TrimSpace(l); l != "" {
-			lines = append(lines, l)
+			nonEmpty = append(nonEmpty, l)
 		}
 	}
-	if len(lines) < 5 {
-		return false
-	}
-	return fraction(lines, func(l string) bool {
-		return strings.HasPrefix(l, "./") || strings.HasPrefix(l, "/") || strings.Contains(l, "/")
-	}, 0.8)
+	// "./x" and "/x" both contain "/".
+	return len(nonEmpty) >= 5 && fraction(nonEmpty, func(l string) bool { return strings.Contains(l, "/") }, 0.8)
 }
 
-func shapeTree(text string) bool {
-	lines := splitLines(text)
+func shapeTree(lines []string) bool {
 	return len(lines) >= 5 && fraction(lines, treeLineRE.MatchString, 0.5)
 }
 
-func shapeLSLong(text string) bool {
-	lines := splitLines(text)
+func shapeLSLong(lines []string) bool {
 	return len(lines) >= 5 && fraction(lines, lsLongRE.MatchString, 0.6)
 }
 
@@ -71,10 +62,11 @@ func detectSourceShape(text string) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
+	lines := splitLines(text)
 	var hits []string
 	for _, d := range []struct {
 		family string
-		fn     func(string) bool
+		fn     func([]string) bool
 	}{
 		{FamilyGitDiff, shapeGitDiff},
 		{FamilyGrep, shapeGrep},
@@ -82,7 +74,7 @@ func detectSourceShape(text string) string {
 		{FamilyLS, shapeLSLong},
 		{FamilyFind, shapePathList},
 	} {
-		if d.fn(text) {
+		if d.fn(lines) {
 			hits = append(hits, d.family)
 		}
 	}

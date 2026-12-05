@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,12 +92,6 @@ func RunArgv(ctx context.Context, req ArgvRequest) (ArgvResult, error) {
 		dir = filepath.Join(workspace, filepath.Clean(wd))
 	}
 	commandLine := strings.Join(req.Argv, " ")
-	if req.UseShell {
-		commandLine = req.Argv[0]
-		if len(req.Argv) > 1 {
-			commandLine = strings.Join(req.Argv, " ")
-		}
-	}
 	cfg := req.Security
 	if cfg == nil {
 		cfg, err = config.Builtin(config.LoadOptions{WorkDir: workspace})
@@ -155,8 +148,7 @@ func RunArgv(ctx context.Context, req ArgvRequest) (ArgvResult, error) {
 		return result, fmt.Errorf("security: command timed out after %s", timeout)
 	}
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			result.ExitCode = exitErr.ExitCode()
 			return result, nil
 		}
@@ -208,6 +200,3 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 func (b *limitedBuffer) Bytes() []byte {
 	return append([]byte(nil), b.buf.Bytes()...)
 }
-
-// Discard unused io import guard — limitedBuffer is an io.Writer.
-var _ io.Writer = (*limitedBuffer)(nil)

@@ -56,7 +56,8 @@ var (
 // and windowing never drop them from a run and hoist them out of elided
 // regions.
 func shouldPreserve(line string) bool {
-	return preserveRE.MatchString(line) || summaryRE.MatchString(line) || errorRE.MatchString(line)
+	// errorRE matches a subset of preserveRE, so it needs no separate test.
+	return preserveRE.MatchString(line) || summaryRE.MatchString(line)
 }
 
 func classOf(line string) *patternClass {
@@ -72,26 +73,24 @@ func classOf(line string) *patternClass {
 // omission marker and returns how many lines each class dropped. Preserved
 // lines are never part of a run. Stack traces keep their first two frames.
 func CollapseRuns(lines []string) ([]string, map[string]int) {
+	// Classify each line once; a preserved line belongs to no class.
+	classes := make([]*patternClass, len(lines))
+	for i, line := range lines {
+		if !shouldPreserve(line) {
+			classes[i] = classOf(line)
+		}
+	}
 	var out []string
 	omitted := map[string]int{}
 	for i := 0; i < len(lines); {
-		line := lines[i]
-		if shouldPreserve(line) {
-			out = append(out, line)
-			i++
-			continue
-		}
-		cls := classOf(line)
+		cls := classes[i]
 		if cls == nil {
-			out = append(out, line)
+			out = append(out, lines[i])
 			i++
 			continue
 		}
 		start := i
-		for i < len(lines) && !shouldPreserve(lines[i]) {
-			if c := classOf(lines[i]); c == nil || c.id != cls.id {
-				break
-			}
+		for i < len(lines) && classes[i] == cls {
 			i++
 		}
 		run := i - start

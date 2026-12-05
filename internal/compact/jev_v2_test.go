@@ -74,7 +74,7 @@ func TestV2RejectsMissingOrMismatchedRawPointer(t *testing.T) {
 	original := strings.Repeat("compiling module 1234567890\n", 300)
 	for _, pointer := range []string{filepath.Join(t.TempDir(), "missing.log"), rawFixture(t, "different output")} {
 		a := &decidingAsker{}
-		got, result := JevCompact("custom-build", original, "", 0, a, JevOptions{Enabled: true, RawPointer: pointer, ThresholdBytes: 200})
+		got, result := JevCompact(context.Background(), "custom-build", original, "", 0, a, JevOptions{Enabled: true, RawPointer: pointer, ThresholdBytes: 200})
 		if got.Body != original || result.Compacted || len(a.requests) != 0 {
 			t.Fatalf("unretrievable original was compacted: %+v", result)
 		}
@@ -92,7 +92,7 @@ func TestV2CumulativeMassPassesRegistryThreshold(t *testing.T) {
 		"middle_omission_safe": jev.NoulAnswer{Noul: 0.99},
 	}}
 	a := &fakeAsker{resp: answer}
-	got, result := JevCompact("custom-build", original, "", 0, a, JevOptions{Enabled: true, RawPointer: rawFixture(t, original), ThresholdBytes: 200, AuthoritativeExit: true})
+	got, result := JevCompact(context.Background(), "custom-build", original, "", 0, a, JevOptions{Enabled: true, RawPointer: rawFixture(t, original), ThresholdBytes: 200, AuthoritativeExit: true})
 	if !got.Used || !result.Compacted || !strings.Contains(got.Body, "SUMMARY: complete") || len(a.reqs) != 1 {
 		t.Fatalf("cumulative mass not used: %+v, calls=%d", result, len(a.reqs))
 	}
@@ -109,7 +109,7 @@ func TestV2NowhereRetainsSummaryOutsideTwoLineTail(t *testing.T) {
 		"middle_omission_safe": jev.NoulAnswer{Noul: 0.99},
 	}}
 	a := &fakeAsker{resp: answer}
-	got, _ := JevCompact("custom-build", original, "", 0, a, JevOptions{Enabled: true, RawPointer: rawFixture(t, original), ThresholdBytes: 200, AuthoritativeExit: true})
+	got, _ := JevCompact(context.Background(), "custom-build", original, "", 0, a, JevOptions{Enabled: true, RawPointer: rawFixture(t, original), ThresholdBytes: 200, AuthoritativeExit: true})
 	if !strings.Contains(got.Body, "SUMMARY: complete") {
 		t.Fatalf("success summary was omitted: %s", got.Body)
 	}
@@ -117,7 +117,7 @@ func TestV2NowhereRetainsSummaryOutsideTwoLineTail(t *testing.T) {
 
 func TestV2SalientRegistryFallbackUsesDeterministicResult(t *testing.T) {
 	var source strings.Builder
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		fmt.Fprintf(&source, "detail chunk %d lorem ipsum dolor sit amet abcdefghijklmnopqrstuvwxyz\n", i)
 	}
 	source.WriteString("ERROR: middle failure\n")
@@ -126,7 +126,7 @@ func TestV2SalientRegistryFallbackUsesDeterministicResult(t *testing.T) {
 	}
 	source.WriteString("SUMMARY: failure\n")
 	a := &decidingAsker{badSalient: true}
-	got, result := JevCompact("custom-build", source.String(), "", 1, a, JevOptions{Enabled: true, ThresholdBytes: 200, RawPointer: rawFixture(t, source.String()), AuthoritativeExit: true})
+	got, result := JevCompact(context.Background(), "custom-build", source.String(), "", 1, a, JevOptions{Enabled: true, ThresholdBytes: 200, RawPointer: rawFixture(t, source.String()), AuthoritativeExit: true})
 	if len(a.requests) != 2 || got.Used || !result.Compacted {
 		t.Fatalf("salient fallback not honored: result=%+v calls=%d", result, len(a.requests))
 	}
@@ -135,12 +135,12 @@ func TestV2SalientRegistryFallbackUsesDeterministicResult(t *testing.T) {
 func TestV2TailRedactsAndUsesOneCall(t *testing.T) {
 	secret := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 	var source strings.Builder
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		fmt.Fprintf(&source, "compiling unit %d with token=%s\n", i, secret)
 	}
 	source.WriteString("SUMMARY: build successful\n")
 	a := &decidingAsker{}
-	got, result := JevCompact("build --token="+secret, source.String(), "", 0, a, JevOptions{Enabled: true, ThresholdBytes: 200, RawPointer: rawFixture(t, source.String()), AuthoritativeExit: true})
+	got, result := JevCompact(context.Background(), "build --token="+secret, source.String(), "", 0, a, JevOptions{Enabled: true, ThresholdBytes: 200, RawPointer: rawFixture(t, source.String()), AuthoritativeExit: true})
 	if !result.Compacted || !got.Used || len(a.requests) != 1 {
 		t.Fatalf("result=%+v used=%t calls=%d", result, got.Used, len(a.requests))
 	}
@@ -154,7 +154,7 @@ func TestV2TailRedactsAndUsesOneCall(t *testing.T) {
 
 func TestV2ScatteredUsesTwoCallsAndOriginalTags(t *testing.T) {
 	var source strings.Builder
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		fmt.Fprintf(&source, "detail chunk %d lorem ipsum dolor sit amet abcdefghijklmnopqrstuvwxyz\n", i)
 	}
 	source.WriteString("ERROR: middle failure\n")
@@ -163,7 +163,7 @@ func TestV2ScatteredUsesTwoCallsAndOriginalTags(t *testing.T) {
 	}
 	source.WriteString("SUMMARY: failure\n")
 	a := &decidingAsker{}
-	got, _ := JevCompact("custom-build", source.String(), "", 1, a, JevOptions{Enabled: true, ThresholdBytes: 200, RawPointer: rawFixture(t, source.String()), AuthoritativeExit: true})
+	got, _ := JevCompact(context.Background(), "custom-build", source.String(), "", 1, a, JevOptions{Enabled: true, ThresholdBytes: 200, RawPointer: rawFixture(t, source.String()), AuthoritativeExit: true})
 	if len(a.requests) != 2 || a.requests[1].QuestionSetID != "compaction.salient-lines.v2" {
 		t.Fatalf("calls=%d", len(a.requests))
 	}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 
+	"github.com/JoshJancula/jevkit/internal/fsutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/spf13/cobra"
 )
@@ -30,7 +32,7 @@ func (a *App) modelSetCmd() *cobra.Command {
 			if err := os.MkdirAll(a.ConfigDir, 0o700); err != nil {
 				return app.Failf("create config directory: %v", err)
 			}
-			if err := app.WriteAtomic(path, []byte(model+"\n"), 0o600); err != nil {
+			if err := fsutil.WriteFile(path, []byte(model+"\n"), 0o600); err != nil {
 				return app.Failf("save model setting: %v", err)
 			}
 			a.Outf("Saved Jev model %s.\n", model)

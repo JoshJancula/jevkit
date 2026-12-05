@@ -69,7 +69,7 @@ const mcpSession = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 func replies(t *testing.T, out string) map[int]map[string]any {
 	t.Helper()
 	got := map[int]map[string]any{}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(line), &m); err != nil {
 			t.Fatalf("stdout is not JSON-RPC: %q", line)
@@ -106,7 +106,7 @@ func TestMCPStartServesToolsOverStdio(t *testing.T) {
 
 func TestMCPStartWithoutKeyIsSoftUnavailable(t *testing.T) {
 	a, _, fj := cliApp(t)
-	a.NewJev = func(jev.Config, func() (string, error)) app.Asker { return fj }
+	a.NewJev = func(jev.Config, func() (string, error)) jev.Asker { return fj }
 	code, out, errs := runMCP(t, a, mcpSession)
 	if code != app.ExitOK {
 		t.Fatalf("exit %d\nstderr: %s", code, errs)

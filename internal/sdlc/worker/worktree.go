@@ -13,12 +13,11 @@ import (
 // A Git worktree alone is not a security sandbox; callers must still enforce
 // enrolled scopes and runtime isolation claims separately.
 type IsolatedWorkspace struct {
-	Path       string
-	Mode       string
-	BaseRev    string
-	RepoRoot   string
-	Worktree   bool
-	SecurityOK bool // true only when a runtime/enforcement layer is also active
+	Path     string
+	Mode     string
+	BaseRev  string
+	RepoRoot string
+	Worktree bool
 }
 
 // WorktreeCreator creates and removes isolated Git worktrees. Tests inject fakes.
@@ -52,11 +51,10 @@ func (GitWorktreeCreator) Create(ctx context.Context, repoRoot, baseRev, dest st
 	}
 	rev := strings.TrimSpace(baseRev)
 	if rev == "" {
-		out, err := exec.CommandContext(ctx, "git", "rev-parse", "HEAD").CombinedOutput()
-		if err != nil {
-			return IsolatedWorkspace{}, fmt.Errorf("worker: resolve HEAD: %w (%s)", err, strings.TrimSpace(string(out)))
+		var err error
+		if rev, err = ResolveSourceRevision(ctx, repoRoot); err != nil {
+			return IsolatedWorkspace{}, err
 		}
-		rev = strings.TrimSpace(string(out))
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return IsolatedWorkspace{}, err
@@ -75,8 +73,6 @@ func (GitWorktreeCreator) Create(ctx context.Context, repoRoot, baseRev, dest st
 		BaseRev:  rev,
 		RepoRoot: repoRoot,
 		Worktree: true,
-		// Git worktree is a write boundary only — not a sandbox.
-		SecurityOK: false,
 	}, nil
 }
 

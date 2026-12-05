@@ -1,7 +1,6 @@
 package adaptive
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -180,17 +179,9 @@ func BoundGraphConcurrency(g SubtaskGraph, maxConcurrent, remainingAssignments i
 		g.Parallelize = false
 		return g
 	}
-	eff := ready
-	if limit < eff {
-		eff = limit
-	}
+	eff := min(limit, ready)
 	g.EffectiveConcurrency = eff
 	return g
-}
-
-// DigestHex returns the lowercase hex SHA-256 of data.
-func DigestHex(data []byte) string {
-	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // HasArgvChecks reports whether any check would execute a command.
@@ -239,9 +230,6 @@ func rejectSubtaskGraph(g *SubtaskGraph) string {
 			if p == "" || p == "." || p == "/" || p == "*" || p == "**" || strings.Contains(p, "..") {
 				return "unbounded owned path scope"
 			}
-			if other, ok := owned[p]; ok && other != id {
-				return "ambiguous ownership"
-			}
 			for prev, owner := range owned {
 				if owner != id && pathsOverlap(prev, p) {
 					return "ambiguous ownership"
@@ -263,7 +251,7 @@ func rejectSubtaskGraph(g *SubtaskGraph) string {
 			if _, ok := ids[dep]; !ok {
 				return "missing dependencies"
 			}
-			if dep == st.ID {
+			if dep == strings.TrimSpace(st.ID) {
 				return "cycles"
 			}
 		}
@@ -305,7 +293,10 @@ func hasAnyDeps(subtasks []Subtask) bool {
 func hasCycle(subtasks []Subtask) bool {
 	deps := map[string][]string{}
 	for _, st := range subtasks {
-		deps[st.ID] = append([]string(nil), st.DependsOn...)
+		id := strings.TrimSpace(st.ID)
+		for _, dep := range st.DependsOn {
+			deps[id] = append(deps[id], strings.TrimSpace(dep))
+		}
 	}
 	const (
 		white = 0

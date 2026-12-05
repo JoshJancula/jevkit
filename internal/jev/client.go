@@ -3,8 +3,6 @@ package jev
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 const maxResponseBytes = 4 << 20
@@ -205,7 +205,7 @@ func (c *Client) post(ctx context.Context, key string, body []byte) (int, []byte
 // sha256-<hex of wire body>.json when there is no set id. A fixture may hold
 // a "sequence" of steps indexed by attempt (last step repeats).
 func (c *Client) replayFixture(req Request, body []byte, attempt int) (int, []byte, *Error) {
-	name := "sha256-" + hexSum(body)
+	name := "sha256-" + textutil.SHA256Hex(body)
 	if req.QuestionSetID != "" {
 		if !questionSetIDSafe.MatchString(req.QuestionSetID) {
 			return 0, nil, &Error{Code: CodeRejected, Reason: "fixture-missing"}
@@ -240,11 +240,6 @@ func (c *Client) replayFixture(req Request, body []byte, attempt int) (int, []by
 	delete(fx, "sequence")
 	out, _ := json.Marshal(fx)
 	return status, out, nil
-}
-
-func hexSum(b []byte) string {
-	s := sha256.Sum256(b)
-	return hex.EncodeToString(s[:])
 }
 
 func backoff(attempt int) time.Duration { return time.Duration(1<<attempt) * time.Second }

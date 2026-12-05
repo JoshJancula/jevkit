@@ -19,10 +19,10 @@ func TestReviewAdmissionExhaustionPausesWithoutSpinning(t *testing.T) {
 			a := newApp(t)
 			a.Stdout = io.Discard
 			collaborativeReviewRoster(t, a)
-			testkit.WriteFile(t, a.sdlcPolicyPath(), "version: 1\nmaxConcurrent: 3\nmaxEstimatedCostUsd: 10\n")
+			testkit.WriteFile(t, a.policyPath(), "version: 1\nmaxConcurrent: 3\nmaxEstimatedCostUsd: 10\n")
 			id := "exhausted-" + budget
 			r := seedAssessingRun(t, a, id, 2, 2)
-			policy, _, err := a.sdlcEnrollment()
+			policy, _, err := a.enrollment()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -43,7 +43,7 @@ func TestReviewAdmissionExhaustionPausesWithoutSpinning(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			if err := a.sdlcDriveUntilDone(ctx, id); err == nil || ctx.Err() != nil {
+			if err := a.driveUntilDone(ctx, id); err == nil || ctx.Err() != nil {
 				t.Fatalf("expected a concrete blocker before deadline, got %v", err)
 			}
 			saved, err := store.ReadRun()
@@ -59,7 +59,7 @@ func TestReviewAdmissionDoesNotSubtractReservationsTwice(t *testing.T) {
 	collaborativeReviewRoster(t, a)
 	r := seedAssessingRun(t, a, "review-reservations", 3, 3)
 	r.Adaptive.Assignments["first"] = adaptive.Assignment{InvocationID: "first", AgentID: "reviewer-a", Binding: "runtime:cursor:ra::", Role: "assessor", Revision: "diff"}
-	policy, _, err := a.sdlcEnrollment()
+	policy, _, err := a.enrollment()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,10 +91,10 @@ func TestDecisiveFeedbackSurvivesLateReviewAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	findings := "Fix the parser guard.\n" + strings.Repeat("details\n", 2000)
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: "reject", AgentID: "reject", Outcome: "changes-required", Revision: "diff"}, "responses/reject.txt", []byte(findings)); err != nil {
+	if err := a.recordResult(id, adaptive.Result{InvocationID: "reject", AgentID: "reject", Outcome: "changes-required", Revision: "diff"}, "responses/reject.txt", []byte(findings)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: "late", AgentID: "late", Outcome: "approved", Revision: "diff"}, "responses/late.txt", []byte("looks fine")); err != nil {
+	if err := a.recordResult(id, adaptive.Result{InvocationID: "late", AgentID: "late", Outcome: "approved", Revision: "diff"}, "responses/late.txt", []byte("looks fine")); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.WriteArtifact("last-assessment.md", []byte("looks fine")); err != nil {
@@ -104,7 +104,7 @@ func TestDecisiveFeedbackSurvivesLateReviewAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	note := sdlcRepairContext(store, *saved.Adaptive)
+	note := repairContext(store, *saved.Adaptive)
 	if !strings.Contains(note, "Fix the parser guard") || !strings.Contains(note, "responses/reject.txt") || strings.Contains(note, "looks fine") {
 		t.Fatalf("wrong decisive feedback: %s", note)
 	}
@@ -112,7 +112,7 @@ func TestDecisiveFeedbackSurvivesLateReviewAndRestart(t *testing.T) {
 		t.Fatal("feedback was not bounded")
 	}
 	saved.Adaptive.DiffRevision = "new-diff"
-	if strings.Contains(sdlcRepairContext(store, *saved.Adaptive), "Fix the parser guard") {
+	if strings.Contains(repairContext(store, *saved.Adaptive), "Fix the parser guard") {
 		t.Fatal("stale feedback supplied to a new candidate")
 	}
 }
@@ -131,7 +131,7 @@ func TestUnchangedHostReportDoesNotChargeRevisionOrScheduleSpecialists(t *testin
 	if err := store.WriteRun(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: "repair", AgentID: "builder", Outcome: "changed", Revision: "diff"}, "", nil); err != nil {
+	if err := a.recordResult(id, adaptive.Result{InvocationID: "repair", AgentID: "builder", Outcome: "changed", Revision: "diff"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := store.ReadRun()

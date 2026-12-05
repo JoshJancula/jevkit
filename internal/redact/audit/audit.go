@@ -1,25 +1,19 @@
 // Package audit is the transparency layer for what leaves the machine: an
 // append-only audit log of counts (never content), an opt-in store of the
-// exact redacted payloads of recent sends, and an optional confirm step.
+// exact redacted payloads of recent sends.
 package audit
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/jsonl"
 )
 
 // FileName is the audit log's name inside the state directory.
 const FileName = "redaction-audit.jsonl"
-
-// maxLine bounds one audit line when reading.
-const maxLine = 1 << 20
 
 // Record is one audit line. It carries rule ids and counts only: never
 // matched content, and never the payload.
@@ -35,7 +29,6 @@ type Record struct {
 // Log is an append-only JSONL file, 0600 in a 0700 directory.
 type Log struct {
 	Path string
-	mu   sync.Mutex
 }
 
 // clean keeps a caller-supplied label short and free of anything but
@@ -59,60 +52,19 @@ func (l *Log) Append(rec Record) error {
 	if rec.Hits == nil {
 		rec.Hits = map[string]int{}
 	}
-	line, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(l.Path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return jsonl.Append(l.Path, rec)
 }
 
 // Read returns the records at or after since (zero means all) in file order.
 // Lines that do not parse are counted in skipped rather than failing the read.
 func Read(path string, since time.Time) (recs []Record, skipped int, err error) {
-	f, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return nil, 0, nil
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
-	for sc.Scan() {
-		if len(strings.TrimSpace(sc.Text())) == 0 {
-			continue
+	all, skipped, err := jsonl.Read[Record](path)
+	for _, r := range all {
+		if since.IsZero() || !r.Time.Before(since) {
+			recs = append(recs, r)
 		}
-		var r Record
-		if json.Unmarshal(sc.Bytes(), &r) != nil {
-			skipped++
-			continue
-		}
-		if !since.IsZero() && r.Time.Before(since) {
-			continue
-		}
-		recs = append(recs, r)
 	}
-	return recs, skipped, sc.Err()
+	return recs, skipped, err
 }
 
 // Summary aggregates records.
@@ -120,8 +72,8 @@ type Summary struct {
 	Sends        int            `json:"sends"`
 	BytesBefore  int            `json:"bytes_before"`
 	BytesAfter   int            `json:"bytes_after"`
-	First        time.Time      `json:"first,omitempty"`
-	Last         time.Time      `json:"last,omitempty"`
+	First        time.Time      `json:"first"`
+	Last         time.Time      `json:"last"`
 	Agents       map[string]int `json:"agents"`
 	QuestionSets map[string]int `json:"question_sets"`
 	Hits         map[string]int `json:"hits"`

@@ -126,7 +126,7 @@ func (k *FakeKeyring) Delete(service, account string) error {
 	return nil
 }
 
-// fakeJev records calls and returns a canned result.
+// FakeJev records calls and returns a canned result.
 type FakeJev struct {
 	Calls int
 	Keys  []string
@@ -135,8 +135,8 @@ type FakeJev struct {
 	Req   jev.Request
 }
 
-func (f *FakeJev) factory(t *testing.T) func(jev.Config, func() (string, error)) app.Asker {
-	return func(_ jev.Config, key func() (string, error)) app.Asker {
+func (f *FakeJev) factory(t *testing.T) func(jev.Config, func() (string, error)) jev.Asker {
+	return func(_ jev.Config, key func() (string, error)) jev.Asker {
 		k, err := key()
 		if err != nil {
 			t.Fatalf("key func: %v", err)
@@ -158,7 +158,7 @@ func (f *FakeJev) Ask(_ context.Context, req jev.Request) (*jev.Response, error)
 	return &jev.Response{}, nil
 }
 
-// cliApp is newApp plus a fake keychain and jev client.
+// CLIApp is newApp plus a fake keychain and jev client.
 func CLIApp(t *testing.T) (*app.App, *FakeKeyring, *FakeJev) {
 	t.Helper()
 	a := NewApp(t)

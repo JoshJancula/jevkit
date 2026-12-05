@@ -17,7 +17,6 @@ import (
 	"github.com/JoshJancula/jevkit/internal/security"
 	securityconfig "github.com/JoshJancula/jevkit/internal/security/config"
 	"github.com/JoshJancula/jevkit/internal/security/review"
-	"golang.org/x/term"
 )
 
 func (a *App) securityCmd() *cobra.Command {
@@ -84,7 +83,7 @@ func (a *App) securityReviewCmd() *cobra.Command {
 	c := &cobra.Command{Use: "review <id>", Short: "inspect and resolve one prompt-injection review", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		if yes {
 			f, ok := a.Stdin.(*os.File)
-			if !ok || !term.IsTerminal(int(f.Fd())) {
+			if !ok || !app.IsTerminal(f) {
 				return app.Failf("--yes requires an interactive TTY")
 			}
 		}
@@ -102,7 +101,7 @@ func (a *App) securityReviewCmd() *cobra.Command {
 				return err
 			}
 			shown := false
-			if f, ok := a.Stdout.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+			if f, ok := a.Stdout.(*os.File); ok && app.IsTerminal(f) {
 				pager := exec.Command("less", "-R")
 				pager.Stdin = strings.NewReader(string(raw))
 				pager.Stdout = a.Stdout
@@ -120,7 +119,7 @@ func (a *App) securityReviewCmd() *cobra.Command {
 			return app.Failf("choose allow or deny")
 		}
 		f, tty := a.Stdin.(*os.File)
-		if !tty || !term.IsTerminal(int(f.Fd())) {
+		if !tty || !app.IsTerminal(f) {
 			return app.Failf("review resolution requires an interactive TTY")
 		}
 		action := ""

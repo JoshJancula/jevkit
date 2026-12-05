@@ -17,7 +17,7 @@ const helperEnv = "BREAKER_TEST_HELPER_DIR"
 func TestMain(m *testing.M) {
 	if dir := os.Getenv(helperEnv); dir != "" {
 		b := New(dir)
-		for i := 0; i < 30; i++ {
+		for range 30 {
 			switch os.Getenv("BREAKER_TEST_OP") {
 			case "success":
 				b.RecordSuccess()
@@ -139,7 +139,7 @@ func TestUnwritableStateDirIsBestEffort(t *testing.T) {
 
 func TestNoTempFilesLeftBehind(t *testing.T) {
 	b := New(t.TempDir())
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.RecordFailure("x")
 		b.RecordSuccess()
 	}
@@ -172,14 +172,12 @@ func TestFilePerms(t *testing.T) {
 func TestConcurrentGoroutinesNoLostUpdates(t *testing.T) {
 	dir := t.TempDir()
 	var wg sync.WaitGroup
-	for i := 0; i < 40; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 40 {
+		wg.Go(func() {
 			b := New(dir) // separate instances, as separate processes would have
 			b.RecordFailure("http-500")
 			b.IsOpen()
-		}()
+		})
 	}
 	wg.Wait()
 	s := New(dir).Load()
@@ -191,7 +189,7 @@ func TestConcurrentGoroutinesNoLostUpdates(t *testing.T) {
 func TestConcurrentOpenAndSuccessNeverReopens(t *testing.T) {
 	dir := t.TempDir()
 	var wg sync.WaitGroup
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		wg.Add(2)
 		go func() { defer wg.Done(); New(dir).RecordSuccess() }()
 		go func() { defer wg.Done(); New(dir).Open("http-401") }()
@@ -206,7 +204,7 @@ func TestConcurrentProcessesNeverSeeTornState(t *testing.T) {
 	dir := t.TempDir()
 	New(dir).RecordFailure("x") // consecutive=1, closed
 	var cmds []*exec.Cmd
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		c := exec.Command(os.Args[0])
 		c.Env = append(os.Environ(), helperEnv+"="+dir)
 		if err := c.Start(); err != nil {

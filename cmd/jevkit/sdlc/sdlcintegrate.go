@@ -3,7 +3,9 @@ package sdlc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +18,11 @@ import (
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
-// sdlcIntegrateFanout is the supervisor-owned step that collects subtask patches,
+// integrateFanout is the supervisor-owned step that collects subtask patches,
 // validates scopes/overlaps/stale bases, applies in merge order (preserving
 // user dirty files), and advances the aggregate candidate. Subtasks never mark
 // the run complete.
-func (a *App) sdlcIntegrateFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) error {
+func (a *App) integrateFanout(ctx context.Context, runID string, store *ledger.Store, run ledger.Run) error {
 	if run.Fanout == nil {
 		return app.Failf("fan-out schedule missing for integration")
 	}
@@ -30,7 +32,11 @@ func (a *App) sdlcIntegrateFanout(ctx context.Context, runID string, store *ledg
 		return nil
 	}
 
-	if err := a.budgetGate(&run, mustPolicy(a), "work"); err != nil {
+	pol, perr := a.policy()
+	if perr != nil {
+		return perr
+	}
+	if err := a.budgetGate(&run, pol, "work"); err != nil {
 		return err
 	}
 	stop, err := a.budgetActivity(ctx, run, runID+"/integration")
@@ -87,7 +93,7 @@ func (a *App) sdlcIntegrateFanout(ctx context.Context, runID string, store *ledg
 	}
 
 	byID := adaptive.ContributionsByID(contribs)
-	if err := a.applyIntegrationPaths(ctx, rec, byID); err != nil {
+	if err := a.applyIntegrationPaths(rec, byID); err != nil {
 		rec.Status = adaptive.IntegrationStatusPaused
 		rec.Summary = "apply failed: " + err.Error()
 		rec.Decisions = append(rec.Decisions, adaptive.IntegrationDecision{
@@ -156,7 +162,7 @@ func (a *App) persistIntegration(store *ledger.Store, runID string, rec adaptive
 	return nil
 }
 
-func (a *App) applyIntegrationPaths(ctx context.Context, rec adaptive.IntegrationRecord, byID map[string]adaptive.SubtaskContribution) error {
+func (a *App) applyIntegrationPaths(rec adaptive.IntegrationRecord, byID map[string]adaptive.SubtaskContribution) error {
 	for _, pa := range rec.PathPlan {
 		if pa.Action != "apply" {
 			continue
@@ -168,23 +174,31 @@ func (a *App) applyIntegrationPaths(ctx context.Context, rec adaptive.Integratio
 		}
 		src := filepath.Join(c.Workspace, filepath.FromSlash(pa.Path))
 		dst := filepath.Join(a.WorkDir, filepath.FromSlash(pa.Path))
+		info, err := os.Stat(src)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Deleted in the worktree. Dirty project paths are planned as
+			// preserve-dirty, never apply, so this never removes local edits.
+			_ = os.Remove(dst)
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read %s from worktree: %w", pa.Path, err)
+		}
 		data, err := os.ReadFile(src)
 		if err != nil {
-			if os.IsNotExist(err) {
-				// Deletion in worktree: remove from project only if present and not dirty-preserved.
-				_ = os.Remove(dst)
-				continue
-			}
 			return fmt.Errorf("read %s from worktree: %w", pa.Path, err)
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
+		if err := os.WriteFile(dst, data, info.Mode().Perm()); err != nil {
+			return err
+		}
+		// WriteFile only applies the mode when it creates the file.
+		if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
 			return err
 		}
 	}
-	_ = ctx
 	return nil
 }
 
@@ -216,14 +230,14 @@ func changedPathsFromReport(content string) []string {
 		seen[p] = true
 		paths = append(paths, p)
 	}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "- ") && strings.Contains(line, `"`) {
 			// - modified "path" (before ..., after ...)
-			if i := strings.Index(line, `"`); i >= 0 {
-				rest := line[i+1:]
-				if j := strings.Index(rest, `"`); j >= 0 {
-					add(rest[:j])
+			if _, after, ok := strings.Cut(line, `"`); ok {
+				rest := after
+				if before, _, ok := strings.Cut(rest, `"`); ok {
+					add(before)
 				}
 			}
 			continue
@@ -253,21 +267,27 @@ func listDirtyPaths(ctx context.Context, repoRoot string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parsePorcelainZ(string(out)), nil
+}
+
+// parsePorcelainZ lists every path in `git status --porcelain -z` output.
+// Entries are "XY PATH"; a rename or copy is followed by its source as a
+// separate entry, and both paths count as dirty.
+func parsePorcelainZ(out string) []string {
 	var paths []string
-	for _, ent := range strings.Split(string(out), "\x00") {
+	entries := strings.Split(out, "\x00")
+	for i := 0; i < len(entries); i++ {
+		ent := entries[i]
 		if len(ent) < 4 {
 			continue
 		}
-		// XY PATH or XY ORIG -> PATH
-		path := strings.TrimSpace(ent[3:])
-		if i := strings.Index(path, " -> "); i >= 0 {
-			path = path[i+4:]
-		}
-		if path != "" {
-			paths = append(paths, path)
+		paths = append(paths, ent[3:])
+		if (ent[0] == 'R' || ent[0] == 'C') && i+1 < len(entries) && entries[i+1] != "" {
+			i++
+			paths = append(paths, entries[i])
 		}
 	}
-	return paths, nil
+	return paths
 }
 
 func listWorktreeChanges(ctx context.Context, workspace, baseRev string) ([]string, error) {
@@ -278,7 +298,7 @@ func listWorktreeChanges(ctx context.Context, workspace, baseRev string) ([]stri
 		return nil, err
 	}
 	var paths []string
-	for _, p := range strings.Split(strings.Trim(string(out), "\x00"), "\x00") {
+	for p := range strings.SplitSeq(strings.Trim(string(out), "\x00"), "\x00") {
 		if p != "" {
 			paths = append(paths, p)
 		}

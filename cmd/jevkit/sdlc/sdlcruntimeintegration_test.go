@@ -25,7 +25,7 @@ func TestSDLCIntegrationAsksEachRunUntilDefaultIsSelected(t *testing.T) {
 		answers = answers[1:]
 		return answer, nil
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		choice, err := a.chooseSDLCRuntimeIntegration(context.Background(), true)
 		if err != nil || choice == nil || !choice.Hooks || !choice.Compaction || !choice.MCP {
 			t.Fatalf("run %d choice: %+v, %v", i, choice, err)
@@ -58,7 +58,7 @@ func TestSDLCIntegrationAsksEachRunUntilDefaultIsSelected(t *testing.T) {
 	if _, err := a.chooseSDLCRuntimeIntegration(context.Background(), true); err != nil || prompts != 12 {
 		t.Fatalf("saved default should skip prompting: prompts=%d, err=%v", prompts, err)
 	}
-	path, err := a.sdlcRuntimeIntegrationPath()
+	path, err := a.runtimeIntegrationPath()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestSDLCStartSavesPerRunChoiceWithoutCreatingDefault(t *testing.T) {
 		answers = answers[1:]
 		return answer, nil
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		code, out, errs := run(a, "", "sdlc", "start", "feature", "--task", "Add a line")
 		if code != app.ExitOK {
 			t.Fatalf("start %d: %d %q %q", i, code, out, errs)

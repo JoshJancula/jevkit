@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/redact/config"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 	"github.com/spf13/cobra"
@@ -29,9 +28,9 @@ type displayedLogLine struct {
 	text  string
 }
 
-func (a *App) sdlcLogsCmd() *cobra.Command {
+func (a *App) logsCmd() *cobra.Command {
 	var f logFilters
-	c := &cobra.Command{Use: "logs <run-id>", Short: "read saved agent output", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return a.sdlcLogs(cmd.Context(), args[0], f) }}
+	c := &cobra.Command{Use: "logs <run-id>", Short: "read saved agent output", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return a.logs(cmd.Context(), args[0], f) }}
 	c.Flags().BoolVar(&f.follow, "follow", false, "follow output while the run is active")
 	c.Flags().StringVar(&f.agent, "agent", "", "filter agent ID")
 	c.Flags().StringVar(&f.runtime, "runtime", "", "filter runtime")
@@ -41,49 +40,44 @@ func (a *App) sdlcLogsCmd() *cobra.Command {
 	return c
 }
 
-func (a *App) sdlcTree(root string) ([]ledger.Run, error) {
+func (a *App) tree(root string) ([]ledger.Run, error) {
 	if !app.RunIDPattern.MatchString(root) {
 		return nil, app.Usagef("invalid run ID")
 	}
-	entries, err := os.ReadDir(a.SDLCRunsDir())
+	runs, err := a.LoadRuns()
 	if err != nil {
 		return nil, err
 	}
-	runs := map[string]ledger.Run{}
-	for _, e := range entries {
-		if !e.IsDir() || !app.RunIDPattern.MatchString(e.Name()) {
-			continue
-		}
-		r, err := ledger.Open(a.SDLCRunsDir(), e.Name()).ReadRun()
-		if err == nil {
-			runs[r.RunID] = r
-		}
+	children := map[string][]string{}
+	for _, run := range runs {
+		children[run.ParentRunID] = append(children[run.ParentRunID], run.RunID)
 	}
+	for id := range children {
+		sort.Strings(children[id])
+	}
+	seen := map[string]bool{}
 	if _, ok := runs[root]; !ok {
 		return nil, fmt.Errorf("run %s not found", root)
 	}
 	var out []ledger.Run
 	var visit func(string)
 	visit = func(id string) {
-		out = append(out, runs[id])
-		var children []string
-		for _, r := range runs {
-			if r.ParentRunID == id {
-				children = append(children, r.RunID)
-			}
+		if seen[id] {
+			return
 		}
-		sort.Strings(children)
-		for _, id := range children {
-			visit(id)
+		seen[id] = true
+		out = append(out, runs[id])
+		for _, child := range children[id] {
+			visit(child)
 		}
 	}
 	visit(root)
 	return out, nil
 }
 
-// sdlcTreeWatcher incrementally maintains the run tree rooted at a run ID
+// treeWatcher incrementally maintains the run tree rooted at a run ID
 // across repeated refreshes (`sdlc watch`'s once-a-second redraw, `sdlc logs
-// --follow`'s 250ms poll). A bare sdlcTree call re-lists every run directory
+// --follow`'s 250ms poll). A bare tree call re-lists every run directory
 // under sdlcRunsDir() and re-opens+parses every run.json it finds, even
 // those far outside this tree — cost that scales with the total number of
 // runs ever created in this state dir, not with this tree's size, and pays
@@ -93,18 +87,18 @@ func (a *App) sdlcTree(root string) ([]ledger.Run, error) {
 // only directories new since the last refresh (which might be a new child)
 // and runs already confirmed to be members (whose mutable fields, like
 // Adaptive.Stage, do need to stay live) are re-read.
-type sdlcTreeWatcher struct {
+type treeWatcher struct {
 	root   string
 	known  map[string]ledger.Run
 	parent map[string]string
 	member map[string]bool
 }
 
-func newSdlcTreeWatcher(root string) *sdlcTreeWatcher {
-	return &sdlcTreeWatcher{root: root, known: map[string]ledger.Run{}, parent: map[string]string{}, member: map[string]bool{}}
+func newTreeWatcher(root string) *treeWatcher {
+	return &treeWatcher{root: root, known: map[string]ledger.Run{}, parent: map[string]string{}, member: map[string]bool{}}
 }
 
-func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
+func (w *treeWatcher) refresh(a *App) ([]ledger.Run, error) {
 	if !app.RunIDPattern.MatchString(w.root) {
 		return nil, app.Usagef("invalid run ID")
 	}
@@ -119,7 +113,7 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 		}
 	}
 	// A run gone from the listing (pruned) must disappear immediately, the
-	// same as a fresh sdlcTree call would show; a stale cached member could
+	// same as a fresh tree call would show; a stale cached member could
 	// otherwise linger in the tree walk below.
 	for name := range w.parent {
 		if !current[name] {
@@ -133,7 +127,7 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 		if seen && !w.member[name] {
 			continue
 		}
-		r, err := ledger.Open(a.SDLCRunsDir(), name).ReadRun()
+		r, err := a.RunStore(name).ReadRun()
 		if err != nil {
 			continue
 		}
@@ -153,6 +147,9 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 	var out []ledger.Run
 	var visit func(string)
 	visit = func(id string) {
+		if w.member[id] {
+			return
+		}
 		w.member[id] = true
 		out = append(out, w.known[id])
 		kids := append([]string(nil), children[id]...)
@@ -165,17 +162,13 @@ func (w *sdlcTreeWatcher) refresh(a *App) ([]ledger.Run, error) {
 	return out, nil
 }
 
-func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
+func (a *App) logs(ctx context.Context, root string, f logFilters) error {
 	if f.stream != "" && f.stream != "stdout" && f.stream != "stderr" && f.stream != "decisions" {
 		return app.Usagef("--stream must be stdout, stderr or decisions")
 	}
 	var redactor func(string) (string, error)
 	if !f.raw {
-		cfg, err := config.Load(a.LoadOptions())
-		if err != nil {
-			return app.Failf("load redaction: %v", err)
-		}
-		r, err := cfg.Redactor()
+		_, r, err := a.Redaction(nil)
 		if err != nil {
 			return app.Failf("load redaction: %v", err)
 		}
@@ -190,7 +183,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 	seen := map[string]string{}
 	lineSeen := map[string]int64{}
 	decisionSeen := map[string]int{}
-	tree := newSdlcTreeWatcher(root)
+	tree := newTreeWatcher(root)
 	for {
 		var combined []displayedLogLine
 		runs, err := tree.refresh(a)
@@ -199,7 +192,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 		}
 		for _, run := range runs {
 			if f.stream == "" || f.stream == "decisions" {
-				decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions()
+				decisions, err := a.RunStore(run.RunID).ReadDecisions()
 				if err != nil {
 					return err
 				}
@@ -241,37 +234,27 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 			if f.stream == "decisions" {
 				continue
 			}
-			entries, err := os.ReadDir(filepath.Join(a.SDLCRunsDir(), run.RunID, "logs"))
+			base := filepath.Join(a.SDLCRunsDir(), run.RunID, "logs")
+			metas, err := worker.ListLogMetas(base)
 			if os.IsNotExist(err) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			for _, entry := range entries {
-				if !strings.HasSuffix(entry.Name(), ".json") {
-					continue
-				}
-				var meta worker.LogMeta
-				base := filepath.Join(a.SDLCRunsDir(), run.RunID, "logs")
-				data, err := os.ReadFile(filepath.Join(base, entry.Name()))
-				if err != nil || json.Unmarshal(data, &meta) != nil {
-					continue
-				}
-				if !app.RunIDPattern.MatchString(meta.Invocation) {
-					continue
-				}
+			for _, meta := range metas {
 				if f.agent != "" && f.agent != meta.Agent || f.runtime != "" && f.runtime != meta.Runtime || f.invocation != "" && f.invocation != meta.Invocation {
 					continue
 				}
-				linesPath := filepath.Join(base, meta.Invocation+".lines.jsonl")
+				paths := worker.LogPaths(base, meta.Invocation)
+				linesPath := paths.Lines
 				if rawLines, err := os.ReadFile(linesPath); f.stream == "" && err == nil && len(rawLines) > 0 {
 					if lineSeen[linesPath] == 0 {
 						if _, err := os.Stat(linesPath + ".truncated"); err == nil {
 							combined = append(combined, displayedLogLine{0, run.RunID, meta, "[earlier output truncated]"})
 						}
 					}
-					for _, rawLine := range strings.Split(string(rawLines), "\n") {
+					for rawLine := range strings.SplitSeq(string(rawLines), "\n") {
 						if rawLine == "" {
 							continue
 						}
@@ -312,8 +295,8 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 							if nl := strings.IndexByte(current, '\n'); nl >= 0 {
 								marker := current[:nl+1]
 								tail := current[nl+1:]
-								if end := strings.IndexByte(tail, '\n'); end >= 0 {
-									current = marker + tail[end+1:]
+								if _, after, ok := strings.Cut(tail, "\n"); ok {
+									current = marker + after
 								} else {
 									current = marker
 								}
@@ -342,7 +325,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 						value = "[log tail rotated]\n" + value[len(value)-4096:]
 					}
 					seen[key] = current
-					for _, line := range strings.Split(strings.TrimSuffix(value, "\n"), "\n") {
+					for line := range strings.SplitSeq(strings.TrimSuffix(value, "\n"), "\n") {
 						a.Outf("[%s %s %s %s] %s\n", run.RunID, meta.Agent, meta.Runtime, meta.Invocation, line)
 					}
 				}
@@ -350,7 +333,7 @@ func (a *App) sdlcLogs(ctx context.Context, root string, f logFilters) error {
 		}
 		sort.SliceStable(combined, func(i, j int) bool { return combined[i].at < combined[j].at })
 		for _, line := range combined {
-			for _, textLine := range strings.Split(line.text, "\n") {
+			for textLine := range strings.SplitSeq(line.text, "\n") {
 				a.Outf("[%s %s %s %s] %s\n", line.runID, line.meta.Agent, line.meta.Runtime, line.meta.Invocation, textLine)
 			}
 		}

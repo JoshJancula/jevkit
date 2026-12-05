@@ -5,11 +5,12 @@
 package spec
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
 	"sort"
+
+	"github.com/JoshJancula/jevkit/internal/yamlutil"
 
 	"gopkg.in/yaml.v3"
 )
@@ -127,7 +128,7 @@ type Workflow struct {
 	Version     int     `yaml:"version" json:"version"`
 	Name        string  `yaml:"name" json:"name"`
 	Description string  `yaml:"description" json:"description"`
-	Budgets     Budgets `yaml:"budgets" json:"budgets,omitempty"`
+	Budgets     Budgets `yaml:"budgets" json:"budgets"`
 	Nodes       []Node  `yaml:"nodes" json:"nodes,omitempty"`
 	Entry       string  `yaml:"entry,omitempty" json:"entry,omitempty"`
 	MaxSteps    int     `yaml:"maxSteps,omitempty" json:"maxSteps,omitempty"`
@@ -174,10 +175,8 @@ var idRE = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 // Load parses and validates raw YAML into a Workflow, applying budget
 // defaults. Unknown fields are rejected so a typo never silently no-ops.
 func Load(raw []byte) (*Workflow, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
 	w := Workflow{Budgets: Budgets{MaxReroutes: unsetMaxReroutes}}
-	if err := dec.Decode(&w); err != nil {
+	if err := yamlutil.Decode(raw, &w); err != nil {
 		return nil, fmt.Errorf("sdlc: parse workflow: %w", err)
 	}
 	w.Budgets.applyDefaults()
@@ -415,20 +414,6 @@ func (n Node) validateKind() error {
 		}
 	}
 	return nil
-}
-
-// SeedableArtifacts lists every seedable artifact path declared anywhere in
-// the workflow, in node order, for `--file` entry-point resolution.
-func (w *Workflow) SeedableArtifacts() []string {
-	var out []string
-	for _, n := range w.Nodes {
-		for _, a := range n.Produces {
-			if a.Seedable {
-				out = append(out, a.Path)
-			}
-		}
-	}
-	return out
 }
 
 // Node looks up a node by id.

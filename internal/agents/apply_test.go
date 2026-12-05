@@ -187,7 +187,7 @@ func TestInstallAgentIdempotentDryRunBackupUninstall(t *testing.T) {
 
 	dry := opts
 	dry.DryRun = true
-	rep, err := agents.InstallAgent(a, dry)
+	rep, err := agents.InstallAgentComponents(a, dry, agents.DefaultComponents())
 	if err != nil {
 		t.Fatalf("dry-run: %v", err)
 	}
@@ -210,10 +210,10 @@ func TestInstallAgentIdempotentDryRunBackupUninstall(t *testing.T) {
 		t.Fatal("dry-run mutated mcp")
 	}
 
-	if _, err := agents.InstallAgent(a, opts); err != nil {
+	if _, err := agents.InstallAgentComponents(a, opts, agents.DefaultComponents()); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if _, err := agents.InstallAgent(a, opts); err != nil {
+	if _, err := agents.InstallAgentComponents(a, opts, agents.DefaultComponents()); err != nil {
 		t.Fatalf("second install: %v", err)
 	}
 	data, err := os.ReadFile(settingsPath)
@@ -244,7 +244,7 @@ func TestInstallAgentIdempotentDryRunBackupUninstall(t *testing.T) {
 		t.Fatalf("state = %+v", st)
 	}
 
-	if _, err := agents.UninstallAgent(a, opts); err != nil {
+	if _, err := agents.UninstallAgentComponents(a, opts, agents.DefaultComponents()); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
 	restored, err := os.ReadFile(settingsPath)

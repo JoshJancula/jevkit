@@ -68,16 +68,16 @@ func TestSdlcAgentsEmpty(t *testing.T) {
 	if !strings.Contains(out, "SDLC AGENTS") || !strings.Contains(out, "Only enabled agents in this roster can receive SDLC work") || !strings.Contains(out, "inactive template") || !strings.Contains(out, "Needs 1 planner, 1 implementer, and 1 assessor") || !strings.Contains(out, "Multiple agents can share a role; Jev chooses among them by rubric") || !strings.Contains(out, "CLI apps on PATH: codex") || !strings.Contains(out, "disabled: false") || !strings.Contains(out, "WHEN TO CHOOSE") || !strings.Contains(out, "Plan complex changes") || !strings.Contains(out, "│ AGENT") {
 		t.Fatalf("agents output = %q", out)
 	}
-	if _, err := os.Stat(a.sdlcRosterPath()); err != nil {
+	if _, err := os.Stat(a.rosterPath()); err != nil {
 		t.Fatalf("roster link points to a missing file: %v", err)
 	}
-	starter := testkit.ReadFile(t, a.sdlcRosterPath())
+	starter := testkit.ReadFile(t, a.rosterPath())
 	for _, want := range []string{"id: claude-architect", "roles: [planner]", "runtime: claude", "id: codex-builder", "roles: [implementer]", "runtime: codex", "id: opencode-reviewer", "roles: [assessor]", "runtime: opencode", "disabled: true", "model: YOUR_MODEL"} {
 		if !strings.Contains(starter, want) {
 			t.Fatalf("roster starter missing %q: %s", want, starter)
 		}
 	}
-	roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	roster, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil || len(roster.Agents) != 4 {
 		t.Fatalf("new roster must have four templates: %+v, %v", roster, err)
 	}
@@ -99,44 +99,44 @@ func TestSdlcAgentsEmpty(t *testing.T) {
 		}
 	}
 	var rosterURL string
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "  Roster: ") {
-			rosterURL = strings.TrimPrefix(line, "  Roster: ")
+	for line := range strings.SplitSeq(out, "\n") {
+		if after, ok := strings.CutPrefix(line, "  Roster: "); ok {
+			rosterURL = after
 		}
 	}
 	parsed, err := url.Parse(rosterURL)
-	wantPath := filepath.ToSlash(a.sdlcRosterPath())
-	if filepath.VolumeName(a.sdlcRosterPath()) != "" {
+	wantPath := filepath.ToSlash(a.rosterPath())
+	if filepath.VolumeName(a.rosterPath()) != "" {
 		wantPath = "/" + wantPath
 	}
 	if err != nil || parsed.Scheme != "file" || parsed.Host != "" || parsed.Path != wantPath || !strings.Contains(rosterURL, "Application%20Support") {
-		t.Fatalf("roster URL %q does not point to %q: %v", rosterURL, a.sdlcRosterPath(), err)
+		t.Fatalf("roster URL %q does not point to %q: %v", rosterURL, a.rosterPath(), err)
 	}
 }
 
 func TestSdlcAgentsFillsPreviouslyCreatedEmptyRoster(t *testing.T) {
 	a := newApp(t)
-	testkit.WriteFile(t, a.sdlcRosterPath(), sdlcEmptyRoster)
+	testkit.WriteFile(t, a.rosterPath(), emptyRoster)
 	code, _, errs := run(a, "", "sdlc", "agents")
-	if code != app.ExitOK || !strings.Contains(testkit.ReadFile(t, a.sdlcRosterPath()), "roles: [assessor]") {
+	if code != app.ExitOK || !strings.Contains(testkit.ReadFile(t, a.rosterPath()), "roles: [assessor]") {
 		t.Fatalf("agents: %d %q", code, errs)
 	}
 }
 
 func TestSdlcAgentsUpdatesOnlyPreviousUneditedStarter(t *testing.T) {
 	a := newApp(t)
-	testkit.WriteFile(t, a.sdlcRosterPath(), sdlcPreviousRosterStarter)
+	testkit.WriteFile(t, a.rosterPath(), previousRosterStarter)
 	code, _, errs := run(a, "", "sdlc", "agents")
-	if code != app.ExitOK || testkit.ReadFile(t, a.sdlcRosterPath()) != sdlcRosterStarter {
+	if code != app.ExitOK || testkit.ReadFile(t, a.rosterPath()) != rosterStarter {
 		t.Fatalf("agents did not update previous starter: %d %q", code, errs)
 	}
 }
 
 func TestSdlcAgentsUpdatesOnlyPreviousThreeRoleStarter(t *testing.T) {
 	a := newApp(t)
-	testkit.WriteFile(t, a.sdlcRosterPath(), sdlcThreeRoleRosterStarter)
+	testkit.WriteFile(t, a.rosterPath(), threeRoleRosterStarter)
 	code, _, errs := run(a, "", "sdlc", "agents")
-	if code != app.ExitOK || testkit.ReadFile(t, a.sdlcRosterPath()) != sdlcRosterStarter {
+	if code != app.ExitOK || testkit.ReadFile(t, a.rosterPath()) != rosterStarter {
 		t.Fatalf("agents did not update previous starter: %d %q", code, errs)
 	}
 }
@@ -144,19 +144,19 @@ func TestSdlcAgentsUpdatesOnlyPreviousThreeRoleStarter(t *testing.T) {
 func TestSdlcAgentsKeepsEditedRoster(t *testing.T) {
 	a := newApp(t)
 	data := "version: 1\n# my notes\nagents: []\n"
-	testkit.WriteFile(t, a.sdlcRosterPath(), data)
+	testkit.WriteFile(t, a.rosterPath(), data)
 	code, _, errs := run(a, "", "sdlc", "agents")
-	if code != app.ExitOK || testkit.ReadFile(t, a.sdlcRosterPath()) != data {
+	if code != app.ExitOK || testkit.ReadFile(t, a.rosterPath()) != data {
 		t.Fatalf("agents changed an edited roster: %d %q", code, errs)
 	}
 }
 
 func TestSdlcRosterStarterCanBeFilledOut(t *testing.T) {
 	a := newApp(t)
-	data := strings.ReplaceAll(sdlcRosterStarter, "disabled: true", "disabled: false")
+	data := strings.ReplaceAll(rosterStarter, "disabled: true", "disabled: false")
 	data = strings.ReplaceAll(data, "YOUR_MODEL", "test-model")
-	testkit.WriteFile(t, a.sdlcRosterPath(), data)
-	roster, err := enrollment.LoadRoster(a.sdlcRosterPath())
+	testkit.WriteFile(t, a.rosterPath(), data)
+	roster, err := enrollment.LoadRoster(a.rosterPath())
 	if err != nil || len(roster.Agents) != 4 || !roster.Agents[0].Ready() || !roster.Agents[1].Ready() || !roster.Agents[2].Ready() || !roster.Agents[3].Ready() {
 		t.Fatalf("filled starter: %+v, %v", roster, err)
 	}
@@ -173,11 +173,11 @@ func TestSdlcStarterNeedsExplicitEnrollmentAndRealModel(t *testing.T) {
 	if code, _, errs := run(a, "", "sdlc", "doctor", "--policy", "lean"); code == app.ExitOK || !strings.Contains(errs, "no active agents") {
 		t.Fatalf("inactive templates must not satisfy preflight: %d %q", code, errs)
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), strings.ReplaceAll(sdlcRosterStarter, "disabled: true", "disabled: false"))
+	testkit.WriteFile(t, a.rosterPath(), strings.ReplaceAll(rosterStarter, "disabled: true", "disabled: false"))
 	if code, _, errs := run(a, "", "sdlc", "doctor", "--policy", "lean"); code == app.ExitOK || !strings.Contains(errs, "no active agents") {
 		t.Fatalf("placeholder models must not satisfy preflight: %d %q", code, errs)
 	}
-	testkit.WriteFile(t, a.sdlcRosterPath(), strings.ReplaceAll(testkit.ReadFile(t, a.sdlcRosterPath()), "YOUR_MODEL", "test-model"))
+	testkit.WriteFile(t, a.rosterPath(), strings.ReplaceAll(testkit.ReadFile(t, a.rosterPath()), "YOUR_MODEL", "test-model"))
 	if code, out, errs := run(a, "", "sdlc", "doctor", "--policy", "lean"); code != app.ExitOK || !strings.Contains(out, "quorum possible") {
 		t.Fatalf("filled starter should satisfy preflight: %d %q %q", code, out, errs)
 	}

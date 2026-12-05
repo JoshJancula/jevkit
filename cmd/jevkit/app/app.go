@@ -3,11 +3,9 @@ package app
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -54,7 +52,7 @@ type App struct {
 	// Keyring is the OS keychain backend; nil means the real one.
 	Keyring keystore.Keyring
 	// NewJev builds the client `key test` uses; nil builds the real one.
-	NewJev func(cfg jev.Config, key func() (string, error)) Asker
+	NewJev func(cfg jev.Config, key func() (string, error)) jev.Asker
 	// Breaker is the persisted circuit breaker; nil uses StateDir.
 	Breaker *breaker.Breaker
 	// Dial probes endpoint reachability for doctor; nil skips the probe.
@@ -106,11 +104,7 @@ func (a *App) Clock() time.Time {
 	return time.Now()
 }
 
-// auditPath and reviewPath resolve through stateHome()+"jevkit" (the same
-// resolver breaker.New, usage.Path, and registry.DecisionsPath use) rather
-// than a.StateDir directly, so a JEVKIT_STATE_DIR override that doesn't
-// itself end in "jevkit" still lands these files next to every other
-// jevkit-owned state file instead of one directory up.
+// AuditPath and ReviewPath are the redaction audit log and review store.
 func (a *App) AuditPath() string { return filepath.Join(a.StateHome(), "jevkit", audit.FileName) }
 func (a *App) ReviewPath() string {
 	return filepath.Join(a.StateHome(), "jevkit", audit.ReviewFileName)
@@ -133,7 +127,7 @@ func (a *App) LoadOptions() config.LoadOptions {
 	return o
 }
 
-// layerName labels a config file as the user or project layer.
+// LayerName labels a config file as the user or project layer.
 func (a *App) LayerName(file string) string {
 	switch file {
 	case a.UserPath():
@@ -144,7 +138,7 @@ func (a *App) LayerName(file string) string {
 	return file
 }
 
-// target returns the layer file a write command edits.
+// Target returns the layer file a write command edits.
 func (a *App) Target(project bool) (string, error) {
 	if project {
 		return a.ProjectPath(), nil
@@ -153,76 +147,4 @@ func (a *App) Target(project bool) (string, error) {
 		return "", errors.New("no user config directory; set JEVKIT_CONFIG_DIR or use --project")
 	}
 	return a.UserPath(), nil
-}
-
-// newFlagSet makes a FlagSet that reports to stderr and never exits.
-func (a *App) NewFlagSet(name string) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
-	return fs
-}
-
-// parseFlags parses flags interleaved with positional arguments. done is true
-// when the caller should return code immediately (help or a flag error).
-func ParseFlags(fs *flag.FlagSet, args []string) (pos []string, code int, done bool) {
-	for {
-		if err := fs.Parse(args); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return nil, ExitOK, true
-			}
-			return nil, ExitUsage, true
-		}
-		args = fs.Args()
-		if len(args) == 0 {
-			return pos, ExitOK, false
-		}
-		pos = append(pos, args[0])
-		args = args[1:]
-	}
-}
-
-// writeAtomic writes data to path through a same-directory temp file and a
-// rename, so a reader never sees a partial file.
-func WriteAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := Stage(path, data, perm)
-	if err != nil {
-		return err
-	}
-	return Commit(tmp, path)
-}
-
-// stage writes data to a fresh temp file beside path and returns its name.
-func Stage(path string, data []byte, perm os.FileMode) (string, error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".redact-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	name := f.Name()
-	fail := func(err error) (string, error) {
-		_ = f.Close()
-		_ = os.Remove(name)
-		return "", err
-	}
-	if _, err := f.Write(data); err != nil {
-		return fail(err)
-	}
-	if err := f.Chmod(perm); err != nil {
-		return fail(err)
-	}
-	if err := f.Sync(); err != nil {
-		return fail(err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(name)
-		return "", err
-	}
-	return name, nil
-}
-
-func Commit(tmp, path string) error {
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }

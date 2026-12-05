@@ -6,23 +6,22 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // Integration outcome statuses persisted on the supervisor-owned record.
 const (
-	IntegrationStatusPending    = "pending"
-	IntegrationStatusApplied    = "applied"
-	IntegrationStatusConflict   = "conflict"
-	IntegrationStatusRepair     = "repair"
-	IntegrationStatusPaused     = "paused-for-human"
-	IntegrationStatusRolledBack = "rolled-back"
+	IntegrationStatusPending  = "pending"
+	IntegrationStatusApplied  = "applied"
+	IntegrationStatusConflict = "conflict"
+	IntegrationStatusRepair   = "repair"
+	IntegrationStatusPaused   = "paused-for-human"
 )
 
-// Apply/rollback policies are explicit so operators can inspect intent.
-const (
-	ApplyPreserveDirty = "preserve-dirty"
-	RollbackExplicit   = "explicit-rollback-of-applied-paths"
-)
+// ApplyPreserveDirty is the recorded apply policy: dirty project files are
+// never overwritten.
+const ApplyPreserveDirty = "preserve-dirty"
 
 // ArtifactIntegration is the durable integration decision JSON under the run.
 const ArtifactIntegration = "integration/decision.json"
@@ -103,17 +102,13 @@ type IntegrationRecord struct {
 	PathPlan              []PathApply           `json:"pathPlan,omitempty"`
 	PreservedDirty        []string              `json:"preservedDirty,omitempty"`
 	ApplyPolicy           string                `json:"applyPolicy,omitempty"`
-	RollbackPolicy        string                `json:"rollbackPolicy,omitempty"`
 	Decisions             []IntegrationDecision `json:"decisions,omitempty"`
 	Provenance            []SubtaskProvenance   `json:"provenance,omitempty"`
 	Repair                *RepairBrief          `json:"repair,omitempty"`
 	RepairAssignment      *Assignment           `json:"repairAssignment,omitempty"`
 	Summary               string                `json:"summary,omitempty"`
 	CombinedPatchArtifact string                `json:"combinedPatchArtifact,omitempty"`
-	CheckReceiptsCleared  bool                  `json:"checkReceiptsCleared,omitempty"`
-	AssessmentsCleared    bool                  `json:"assessmentsCleared,omitempty"`
 	AppliedAt             string                `json:"appliedAt,omitempty"`
-	RolledBackAt          string                `json:"rolledBackAt,omitempty"`
 }
 
 // CollectContributions builds contributions from a durable schedule plus driver-
@@ -178,7 +173,6 @@ func PlanIntegration(s Schedule, contribs []SubtaskContribution, project Project
 		SourceRevision:        s.SourceRevision,
 		ProjectHead:           project.HeadRevision,
 		ApplyPolicy:           ApplyPreserveDirty,
-		RollbackPolicy:        RollbackExplicit,
 		CombinedPatchArtifact: "patch.diff",
 	}
 	appliedSet := map[string]bool{}
@@ -232,68 +226,13 @@ func PlanIntegration(s Schedule, contribs []SubtaskContribution, project Project
 		return repairOrPause(rec, now, successes, failed, nil, "failed subtask(s)")
 	}
 
-	// Stale base: contribution base must match recorded source and project head when known.
-	var stale []string
-	for _, c := range successes {
-		if s.SourceRevision != "" && c.BaseRevision != "" && c.BaseRevision != s.SourceRevision {
-			stale = append(stale, c.SubtaskID)
-			rec.Decisions = append(rec.Decisions, IntegrationDecision{
-				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != source %s", c.SubtaskID, c.BaseRevision, s.SourceRevision),
-			})
-		}
-		if project.HeadRevision != "" && c.BaseRevision != "" && project.HeadRevision != c.BaseRevision {
-			stale = append(stale, c.SubtaskID)
-			rec.Decisions = append(rec.Decisions, IntegrationDecision{
-				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != project head %s", c.SubtaskID, c.BaseRevision, project.HeadRevision),
-			})
-		}
-	}
+	stale := integrationStaleBases(&rec, s.SourceRevision, project.HeadRevision, successes, now)
 	stale = uniqueSorted(stale)
 	if len(stale) > 0 {
 		return repairOrPause(rec, now, successes, nil, stale, "stale base revision")
 	}
 
-	// Scope + overlap detection before any project write.
-	claimed := map[string]string{} // path -> subtask
-	var scopeViolations []string
-	var overlaps []string
-	var dirtyConflicts []string
-	for _, c := range successes {
-		for _, raw := range c.ChangedPaths {
-			p := cleanRel(raw)
-			if p == "" {
-				continue
-			}
-			if !pathInOwnedScopes(p, c.OwnedPaths) {
-				scopeViolations = append(scopeViolations, p)
-				rec.Decisions = append(rec.Decisions, IntegrationDecision{
-					At: now, Kind: "scope-violation", Detail: fmt.Sprintf("%s changed %s outside owned scopes", c.SubtaskID, p), Paths: []string{p},
-				})
-				continue
-			}
-			if owner, ok := claimed[p]; ok && owner != c.SubtaskID {
-				overlaps = append(overlaps, p)
-				rec.Decisions = append(rec.Decisions, IntegrationDecision{
-					At: now, Kind: "overlap", Detail: fmt.Sprintf("%s and %s both change %s", owner, c.SubtaskID, p), Paths: []string{p},
-				})
-				continue
-			}
-			claimed[p] = c.SubtaskID
-			if dirty[p] {
-				dirtyConflicts = append(dirtyConflicts, p)
-				rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "preserve-dirty", Reason: "user dirty file preserved"})
-				rec.PreservedDirty = append(rec.PreservedDirty, p)
-				rec.Decisions = append(rec.Decisions, IntegrationDecision{
-					At: now, Kind: "preserve-dirty", Detail: "refusing to overwrite pre-existing dirty file", Paths: []string{p},
-				})
-				continue
-			}
-			rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "apply"})
-		}
-		rec.PendingSubtasks = append(rec.PendingSubtasks, c.SubtaskID)
-	}
-	rec.PreservedDirty = uniqueSorted(rec.PreservedDirty)
-
+	scopeViolations, overlaps, dirtyConflicts := integrationPathPlan(&rec, successes, dirty, now)
 	if len(scopeViolations) > 0 || len(overlaps) > 0 {
 		conflictPaths := uniqueSorted(append(scopeViolations, overlaps...))
 		rec.Status = IntegrationStatusConflict
@@ -341,7 +280,10 @@ func (r *IntegrationRecord) CommitApply(combinedPatch []byte, now time.Time) err
 	if r.Status == IntegrationStatusApplied {
 		return fmt.Errorf("adaptive: integration already applied (no double-apply)")
 	}
-	if r.Status != IntegrationStatusPending && r.Status != IntegrationStatusRepair {
+	if r.Status == IntegrationStatusRepair {
+		return fmt.Errorf("adaptive: resolve repair before apply")
+	}
+	if r.Status != IntegrationStatusPending {
 		return fmt.Errorf("adaptive: cannot apply integration in status %s", r.Status)
 	}
 	if len(r.PendingSubtasks) == 0 && len(r.AppliedSubtasks) == 0 {
@@ -353,38 +295,14 @@ func (r *IntegrationRecord) CommitApply(combinedPatch []byte, now time.Time) err
 			return fmt.Errorf("adaptive: path plan still has unresolved action %q", pa.Action)
 		}
 	}
-	if r.Status == IntegrationStatusRepair {
-		return fmt.Errorf("adaptive: resolve repair before apply")
-	}
-	fp := DigestHex(combinedPatch)
+	fp := textutil.SHA256Hex(combinedPatch)
 	r.CandidateFingerprint = fp
 	r.Status = IntegrationStatusApplied
 	r.AppliedAt = now.UTC().Format(time.RFC3339)
 	r.AppliedSubtasks = uniqueSorted(append(r.AppliedSubtasks, r.PendingSubtasks...))
 	r.PendingSubtasks = nil
-	r.CheckReceiptsCleared = true
-	r.AssessmentsCleared = true
 	r.Decisions = append(r.Decisions, IntegrationDecision{
 		At: r.AppliedAt, Kind: "applied", Detail: "candidate fingerprint " + fp,
-	})
-	return nil
-}
-
-// Rollback clears applied state explicitly without touching preserved dirty files.
-func (r *IntegrationRecord) Rollback(now time.Time) error {
-	if r == nil {
-		return fmt.Errorf("adaptive: nil integration record")
-	}
-	if r.Status != IntegrationStatusApplied {
-		return fmt.Errorf("adaptive: rollback requires applied integration")
-	}
-	r.Status = IntegrationStatusRolledBack
-	r.RolledBackAt = now.UTC().Format(time.RFC3339)
-	r.CandidateFingerprint = ""
-	r.PendingSubtasks = append([]string(nil), r.AppliedSubtasks...)
-	r.AppliedSubtasks = nil
-	r.Decisions = append(r.Decisions, IntegrationDecision{
-		At: r.RolledBackAt, Kind: "rollback", Detail: r.RollbackPolicy,
 	})
 	return nil
 }
@@ -424,7 +342,7 @@ func ApplyIntegratedCandidate(st *State, fingerprint string) error {
 	InvalidateOnCandidateChange(st)
 	st.RevisionCount++
 	if !st.TreeBudget && st.MaxRevisions > 0 && st.RevisionCount > st.MaxRevisions {
-		st.Pause("revision-budget-exhausted")
+		st.Pause(OutcomeRevisionBudgetExhausted)
 		return nil
 	}
 	st.DiffRevision = fingerprint
@@ -609,4 +527,68 @@ func ContributionsByID(contribs []SubtaskContribution) map[string]SubtaskContrib
 		out[c.SubtaskID] = c
 	}
 	return out
+}
+
+func integrationStaleBases(rec *IntegrationRecord, sourceRevision, headRevision string, successes []SubtaskContribution, now string) []string {
+	// Stale base: contribution base must match recorded source and project head when known.
+	var stale []string
+	for _, c := range successes {
+		if sourceRevision != "" && c.BaseRevision != "" && c.BaseRevision != sourceRevision {
+			stale = append(stale, c.SubtaskID)
+			rec.Decisions = append(rec.Decisions, IntegrationDecision{
+				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != source %s", c.SubtaskID, c.BaseRevision, sourceRevision),
+			})
+		}
+		if headRevision != "" && c.BaseRevision != "" && headRevision != c.BaseRevision {
+			stale = append(stale, c.SubtaskID)
+			rec.Decisions = append(rec.Decisions, IntegrationDecision{
+				At: now, Kind: "stale-base", Detail: fmt.Sprintf("%s base %s != project head %s", c.SubtaskID, c.BaseRevision, headRevision),
+			})
+		}
+	}
+	return stale
+}
+func integrationPathPlan(rec *IntegrationRecord, successes []SubtaskContribution, dirty map[string]bool, now string) ([]string, []string, []string) {
+	// Scope + overlap detection before any project write.
+	claimed := map[string]string{} // path -> subtask
+	var scopeViolations []string
+	var overlaps []string
+	var dirtyConflicts []string
+	for _, c := range successes {
+		for _, raw := range c.ChangedPaths {
+			p := cleanRel(raw)
+			if p == "" {
+				continue
+			}
+			if !pathInOwnedScopes(p, c.OwnedPaths) {
+				scopeViolations = append(scopeViolations, p)
+				rec.Decisions = append(rec.Decisions, IntegrationDecision{
+					At: now, Kind: "scope-violation", Detail: fmt.Sprintf("%s changed %s outside owned scopes", c.SubtaskID, p), Paths: []string{p},
+				})
+				continue
+			}
+			if owner, ok := claimed[p]; ok && owner != c.SubtaskID {
+				overlaps = append(overlaps, p)
+				rec.Decisions = append(rec.Decisions, IntegrationDecision{
+					At: now, Kind: "overlap", Detail: fmt.Sprintf("%s and %s both change %s", owner, c.SubtaskID, p), Paths: []string{p},
+				})
+				continue
+			}
+			claimed[p] = c.SubtaskID
+			if dirty[p] {
+				dirtyConflicts = append(dirtyConflicts, p)
+				rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "preserve-dirty", Reason: "user dirty file preserved"})
+				rec.PreservedDirty = append(rec.PreservedDirty, p)
+				rec.Decisions = append(rec.Decisions, IntegrationDecision{
+					At: now, Kind: "preserve-dirty", Detail: "refusing to overwrite pre-existing dirty file", Paths: []string{p},
+				})
+				continue
+			}
+			rec.PathPlan = append(rec.PathPlan, PathApply{Path: p, Subtask: c.SubtaskID, Action: "apply"})
+		}
+		rec.PendingSubtasks = append(rec.PendingSubtasks, c.SubtaskID)
+	}
+	rec.PreservedDirty = uniqueSorted(rec.PreservedDirty)
+
+	return scopeViolations, overlaps, dirtyConflicts
 }

@@ -2,13 +2,14 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/spf13/cobra"
 
@@ -18,7 +19,7 @@ import (
 	"github.com/JoshJancula/jevkit/internal/security/review"
 )
 
-func (a *App) sdlcResumeCmd() *cobra.Command {
+func (a *App) resumeCmd() *cobra.Command {
 	var step, silent, retryFailed, approvePlan, authorizeChecks bool
 	var authorizeChecksDigest, sessionStrategy, guidance string
 	var add ledger.Allowances
@@ -50,7 +51,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 		Example: "  jevkit sdlc resume RUN_ID --add-assignments 5 --add-revisions 1 --add-time 90m\n  jevkit sdlc resume RUN_ID --approve-plan\n  jevkit sdlc resume RUN_ID --authorize-checks\n  jevkit sdlc resume RUN_ID --guidance \"the vet failure is pre-existing; only fix the new tests\"\n  jevkit sdlc resume RUN_ID --step",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			for name, value := range map[string]float64{"add-assignments": float64(add.Assignments), "add-revisions": float64(add.Revisions), "add-steps": float64(add.Steps), "add-children": float64(add.Children), "add-cost-usd": add.CostUSD, "add-time": addTime.Seconds(), "invocation-timeout": invocationTimeout.Seconds()} {
+			for name, value := range map[string]float64{"add-assignments": float64(add.Assignments), "add-revisions": float64(add.Revisions), "add-steps": float64(add.Steps), "add-children": float64(add.Children), "add-cost-usd": add.CostUSD, "add-time": addTime.Seconds(), adaptive.OutcomeInvocationTimeout: invocationTimeout.Seconds()} {
 				if cmd.Flags().Changed(name) && (value <= 0 || math.IsNaN(value) || math.IsInf(value, 0)) {
 					return app.Usagef("--%s must be positive and finite", name)
 				}
@@ -72,8 +73,8 @@ context from saved artifacts when a prior session cannot be reused.`,
 				if err := a.extendBudget(args[0], add, invocationTimeout, "operator resume flags: "+extensionFlags(add)); err != nil {
 					return err
 				}
-			} else if a.sdlcInteractive() && !silent {
-				run, err := ledger.Open(a.SDLCRunsDir(), args[0]).ReadRun()
+			} else if a.interactive() && !silent {
+				run, err := a.RunStore(args[0]).ReadRun()
 				if err != nil {
 					return err
 				}
@@ -88,11 +89,11 @@ context from saved artifacts when a prior session cannot be reused.`,
 				}
 			}
 			if strings.TrimSpace(guidance) != "" {
-				if err := a.sdlcSetOperatorGuidance(args[0], guidance); err != nil {
+				if err := a.setOperatorGuidance(args[0], guidance); err != nil {
 					return err
 				}
 				// Guidance on a failure pause is an instruction to try again.
-				if run, err := ledger.Open(a.SDLCRunsDir(), args[0]).ReadRun(); err == nil && run.Adaptive != nil &&
+				if run, err := a.RunStore(args[0]).ReadRun(); err == nil && run.Adaptive != nil &&
 					run.Adaptive.Stage == adaptive.Paused && pauseRetryable(run.Adaptive.Outcome) && !approvePlan && !authorizeChecks && authorizeChecksDigest == "" {
 					retryFailed = true
 				}
@@ -106,51 +107,51 @@ context from saved artifacts when a prior session cannot be reused.`,
 				}
 			}
 			if !silent {
-				if a.sdlcInteractive() {
+				if a.interactive() {
 					driveCtx, cancel := context.WithCancel(cmd.Context())
 					defer cancel()
 					if approvePlan {
-						if err := a.sdlcApprovePlan(args[0]); err != nil {
+						if err := a.approvePlan(args[0]); err != nil {
 							return err
 						}
 						approvePlan = false
 					}
 					if authorizeChecks || authorizeChecksDigest != "" {
-						if err := a.sdlcAuthorizeChecks(args[0], authorizeChecksDigest); err != nil {
+						if err := a.authorizeChecks(args[0], authorizeChecksDigest); err != nil {
 							return err
 						}
 						authorizeChecks = false
 						authorizeChecksDigest = ""
 					}
 					drive := func() error {
-						worker := a.sdlcDashboardWorker()
-						return worker.sdlcResume(driveCtx, args[0], step, retryFailed, approvePlan, false, "")
+						worker := a.dashboardWorker()
+						return worker.resume(driveCtx, args[0], step, retryFailed, approvePlan, false, "")
 					}
 					if !step {
-						return a.sdlcInteractiveDrive(driveCtx, args[0], drive, false)
+						return a.interactiveDrive(driveCtx, args[0], drive, false)
 					}
-					if targetID, _, err := a.sdlcApprovalTarget(args[0]); err != nil {
+					if targetID, _, err := a.approvalTarget(args[0]); err != nil {
 						return err
 					} else if targetID != "" {
-						return a.sdlcInteractiveDrive(driveCtx, args[0], drive, true)
+						return a.interactiveDrive(driveCtx, args[0], drive, true)
 					}
-					return a.sdlcWatchDrive(driveCtx, args[0], drive, func(strategy string) error {
-						return a.sdlcDashboardRetry(driveCtx, args[0], strategy)
+					return a.watchDrive(driveCtx, args[0], drive, func(strategy string) error {
+						return a.dashboardRetry(driveCtx, args[0], strategy)
 					})
 				}
-				err := a.sdlcResume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
-				a.sdlcFinalSummary(a.Stdout, args[0], err)
+				err := a.resume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
+				a.finalSummary(a.Stdout, args[0], err)
 				return err
 			}
 			out := a.Stdout
 			a.Stdout = io.Discard
 			defer func() { a.Stdout = out }()
 			completed := ""
-			if initial, err := ledger.Open(a.SDLCRunsDir(), args[0]).ReadRun(); err == nil && initial.Adaptive != nil {
+			if initial, err := a.RunStore(args[0]).ReadRun(); err == nil && initial.Adaptive != nil {
 				completed = initial.Adaptive.Stage
 			}
-			err := a.sdlcResume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
-			a.sdlcSilentStatus(out, args[0], step, completed)
+			err := a.resume(cmd.Context(), args[0], step, retryFailed, approvePlan, authorizeChecks, authorizeChecksDigest)
+			a.silentStatus(out, args[0], step, completed)
 			return err
 		},
 	}
@@ -160,7 +161,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 	c.Flags().Float64Var(&add.CostUSD, "add-cost-usd", 0, "explicitly add estimated USD allowance; admitted work may exceed it")
 	c.Flags().IntVar(&add.Steps, "add-steps", 0, "add tree transitions and the selected authored workflow's allowance")
 	c.Flags().IntVar(&add.Children, "add-children", 0, "explicitly add child runs; nesting depth stays unchanged")
-	c.Flags().DurationVar(&invocationTimeout, "invocation-timeout", 0, "set timeout for subsequent invocations in this tree (for example 45m)")
+	c.Flags().DurationVar(&invocationTimeout, adaptive.OutcomeInvocationTimeout, 0, "set timeout for subsequent invocations in this tree (for example 45m)")
 	c.Flags().BoolVar(&step, "step", false, "execute one question or agent action, then stop")
 	c.Flags().BoolVar(&silent, "silent", false, "show only final status")
 	c.Flags().BoolVar(&retryFailed, "retry-failed", false, "retry failed agent bindings or a handoff-budget pause")
@@ -172,7 +173,7 @@ context from saved artifacts when a prior session cannot be reused.`,
 	return c
 }
 
-func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, approvePlan bool, authorizeChecks bool, authorizeChecksDigest string) error {
+func (a *App) resume(ctx context.Context, runID string, step, retryFailed, approvePlan bool, authorizeChecks bool, authorizeChecksDigest string) error {
 	if !app.RunIDPattern.MatchString(runID) {
 		return app.Usagef("invalid run ID")
 	}
@@ -183,7 +184,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		if retryFailed {
 			return app.Usagef("--approve-plan and --retry-failed cannot be combined")
 		}
-		if err := a.sdlcApprovePlan(runID); err != nil {
+		if err := a.approvePlan(runID); err != nil {
 			return err
 		}
 	}
@@ -191,18 +192,18 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		if retryFailed {
 			return app.Usagef("--authorize-checks and --retry-failed cannot be combined")
 		}
-		if err := a.sdlcAuthorizeChecks(runID, authorizeChecksDigest); err != nil {
+		if err := a.authorizeChecks(runID, authorizeChecksDigest); err != nil {
 			return err
 		}
 	}
-	run, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err := a.RunStore(runID).ReadRun()
 	if err != nil {
 		return app.Failf("read run: %v", err)
 	}
 	if run.Adaptive == nil {
 		return app.Failf("run %s has an unsupported run format", runID)
 	}
-	if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome == "injection-review-required" {
+	if run.Adaptive.Stage == adaptive.Paused && run.Adaptive.Outcome == adaptive.OutcomeInjectionReviewRequired {
 		if run.Adaptive.PendingPhase == "" {
 			return app.Failf("run %s cannot resume: missing prior stage", runID)
 		}
@@ -210,7 +211,7 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		run.Adaptive.PendingPhase = ""
 		run.Adaptive.Outcome = ""
 		run.Adaptive.PendingReason = ""
-		if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
+		if err := a.RunStore(runID).WriteRun(run); err != nil {
 			return err
 		}
 	}
@@ -226,159 +227,81 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 	if wasBudget {
 		retryFailed = false
 	}
-	run, err = ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err = a.RunStore(runID).ReadRun()
 	if err != nil {
 		return err
 	}
-	if run.Adaptive.Stage == adaptive.Paused && (run.Adaptive.Outcome == "invocation-timeout" || run.Adaptive.Outcome == "session-recovery-required") {
-		if run.Adaptive.Outcome == "session-recovery-required" && run.SessionStrategy != "fresh" && run.SessionStrategy != "compact" {
-			return app.Failf("approve artifact context recovery: jevkit sdlc resume %s --session-strategy fresh", runID)
-		}
-		if run.Adaptive.Outcome == "invocation-timeout" && !retryFailed {
-			return app.Failf("invocation timed out; jevkit sdlc resume %s --retry-failed --invocation-timeout 45m", runID)
-		}
-		phase := run.Adaptive.RetryPhase
-		if phase == "" {
-			phase, err = recoverBudgetPhase(run, retryFailed)
-			if err != nil {
-				return err
-			}
-		}
-		if run.Adaptive.Outcome == "invocation-timeout" && run.Fanout != nil {
-			for id, sub := range run.Fanout.Subtasks {
-				if sub.Status == adaptive.SubtaskTimedOut {
-					data, _ := json.MarshalIndent(sub, "", "  ")
-					if err := ledger.Open(a.SDLCRunsDir(), runID).WriteArtifact(fmt.Sprintf("fanout/%s-attempt-%d.json", id, sub.Attempt), data); err != nil {
-						return err
-					}
-					sub.Status = adaptive.SubtaskPending
-					sub.Assignment = nil
-					sub.Result = nil
-					sub.Usage = nil
-					sub.PauseReason = ""
-					run.Fanout.Subtasks[id] = sub
-				}
-			}
-			run.Fanout.PauseReason = ""
-		}
-		run.Adaptive.Stage, run.Adaptive.Outcome, run.Adaptive.RetryPhase = phase, "", ""
-		if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
-			return err
-		}
+	recovered, err := a.resumeInvocation(&run, retryFailed)
+	if err != nil {
+		return err
+	}
+	if recovered {
 		retryFailed = false
 	}
 	if err := a.recoverReview(ctx, runID); err != nil {
 		return err
 	}
-	run, err = ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err = a.RunStore(runID).ReadRun()
 	if err != nil {
 		return err
 	}
-	a.sdlcProgress = &sdlcProgress{root: runID, out: a.Stdout, seen: map[string]int{}, last: map[string]string{}}
-	defer func() { a.sdlcProgress = nil }()
+	a.progress = &progress{root: runID, out: a.Stdout, seen: map[string]int{}, last: map[string]string{}}
+	defer func() { a.progress = nil }()
 	a.progressFlush()
 	a.SuppressOutput = true
 	defer func() { a.SuppressOutput = false }()
 	if run.Adaptive.Stage == adaptive.Paused {
-		if run.Adaptive.Outcome == "plan-approval-required" && !approvePlan {
+		if run.Adaptive.Outcome == adaptive.OutcomePlanApprovalRequired && !approvePlan {
 			return app.Failf("run %s is awaiting plan approval; review plan.md, checks.json, and subtasks.json, then use jevkit sdlc resume %s --approve-plan", runID, runID)
 		}
-		if run.Adaptive.Outcome == "child-plan-approval-required" && !approvePlan {
+		if run.Adaptive.Outcome == adaptive.OutcomeChildPlanApprovalRequired && !approvePlan {
 			return app.Failf("run %s is awaiting a child plan approval; review the child plan, then use jevkit sdlc resume %s --approve-plan", runID, runID)
 		}
-		if run.Adaptive.Outcome == "command-authorization-required" && !authorizeChecks && authorizeChecksDigest == "" {
+		if run.Adaptive.Outcome == adaptive.OutcomeCommandAuthorizationRequired && !authorizeChecks && authorizeChecksDigest == "" {
 			return app.Failf("run %s is awaiting command authorization; review checks.json, then use jevkit sdlc resume %s --authorize-checks", runID, runID)
 		}
 		if retryFailed && run.Adaptive.Outcome == adaptive.OutcomeVerificationEnvironment {
 			// The candidate is unchanged; re-run the supervisor checks without
 			// spending an implementer revision.
-			store := ledger.Open(a.SDLCRunsDir(), runID)
+			store := a.RunStore(runID)
 			run.Adaptive.Stage = adaptive.Verifying
 			run.Adaptive.Outcome, run.Adaptive.PendingReason = "", ""
 			if err := store.WriteRun(run); err != nil {
 				return err
 			}
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "retry", Stage: adaptive.Verifying, Choice: "retry verification", Next: "re-run authorized checks"})
+			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindRetry, Stage: adaptive.Verifying, Choice: "retry verification", Next: "re-run authorized checks"})
 		} else if retryFailed {
-			pauseOutcome := run.Adaptive.Outcome
-			role := failedPauseRole(run.Adaptive.Outcome)
-			if pauseOutcome == "handoff-budget-exhausted" && run.Adaptive.PendingPhase == "" {
-				return app.Failf("run %s cannot retry handoff: missing prior stage", runID)
-			}
-			if run.Adaptive.Outcome == "review-workspace-drift" || run.Adaptive.Outcome == "review-recovery-invalid" {
-				role = "assessor"
-			}
-			if role == "" && pauseOutcome != "handoff-budget-exhausted" {
-				return app.Usagef("--retry-failed requires a run paused after an agent failure")
-			}
-			store := ledger.Open(a.SDLCRunsDir(), runID)
-			if pauseOutcome == "handoff-budget-exhausted" {
-				run.Adaptive.Stage = run.Adaptive.PendingPhase
-				run.Adaptive.PendingPhase = ""
-			} else {
-				run.Adaptive.Stage = map[string]string{"planner": adaptive.Planning, "implementer": adaptive.Implementing, "assessor": adaptive.Assessing}[role]
-			}
-			run.Adaptive.Outcome, run.Adaptive.PendingReason = "", ""
-			run.Adaptive.Excluded = map[string]bool{}
-			run.Adaptive.ExcludedBindings = map[string]bool{}
-			run.Adaptive.HandoffExcluded = nil
-			run.Adaptive.HandoffCount = 0
-			run.Adaptive.HandoffFallbackUsed = false
-			run.Adaptive.LastHandoffBinding = ""
-			run.Adaptive.PendingFocus = ""
-			run.Adaptive.ExcludedRuntimes = map[string]bool{}
-			run.Adaptive.NoProgressCount = 0
-			if pauseOutcome == "review-recovery-invalid" {
-				patch, err := ledger.Open(a.SDLCRunsDir(), runID).ReadArtifact("patch.diff")
-				if err != nil {
-					return app.Failf("read patch.diff before reassessment: %v", err)
-				}
-				run.Adaptive.DiffRevision = fmt.Sprintf("%x", sha256.Sum256(patch))
-				run.Adaptive.Assessments = nil
-			}
-			if run.ReviewRecovery != nil && (pauseOutcome == "review-workspace-drift" || pauseOutcome == "review-recovery-invalid") {
-				run.ReviewRecovery.Applied = true
-			}
-			if err := store.WriteRun(run); err != nil {
+			if err := a.resumeFailedBinding(ctx, &run); err != nil {
 				return err
 			}
-			if run.ReviewRecovery != nil && !run.ReviewRecovery.Applied {
-				if err := a.recoverReview(ctx, runID); err != nil {
-					return err
-				}
-				run, err = store.ReadRun()
-				if err != nil {
-					return err
-				}
-			}
-			_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "retry", Stage: run.Adaptive.Stage, Choice: "retry failed bindings", Next: "reserve next assignment"})
+
 		} else {
-			if run.Adaptive.Outcome == "automatic-child-paused" && run.AutoChildRunID != "" {
-				child, err := ledger.Open(a.SDLCRunsDir(), run.AutoChildRunID).ReadRun()
+			if run.Adaptive.Outcome == adaptive.OutcomeAutomaticChildPaused && run.AutoChildRunID != "" {
+				child, err := a.RunStore(run.AutoChildRunID).ReadRun()
 				if err != nil {
 					return app.Failf("read automatic child: %v", err)
 				}
 				if child.Adaptive != nil && (child.Adaptive.Stage == adaptive.Done || child.Adaptive.Stage != adaptive.Paused) {
 					run.Adaptive.Stage = adaptive.Implementing
 					run.Adaptive.Outcome = ""
-					if err := ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run); err != nil {
+					if err := a.RunStore(runID).WriteRun(run); err != nil {
 						return err
 					}
 				}
 			}
 			if run.Adaptive.Stage != adaptive.Paused {
 				if step {
-					return a.sdlcDrive(ctx, runID)
+					return a.drive(ctx, runID)
 				}
-				return a.sdlcDriveUntilDone(ctx, runID)
+				return a.driveUntilDone(ctx, runID)
 			}
 			if run.Adaptive.PendingDecision == "" {
-				if run.Adaptive.Outcome == "review-workspace-drift" || run.Adaptive.Outcome == "review-recovery-invalid" {
+				if run.Adaptive.Outcome == adaptive.OutcomeReviewWorkspaceDrift || run.Adaptive.Outcome == adaptive.OutcomeReviewRecoveryInvalid {
 					return app.Failf("run %s is paused (%s): %s; use jevkit sdlc resume %s --retry-failed to reassess", runID, run.Adaptive.Outcome, run.Adaptive.PendingReason, runID)
 				}
 				return app.Failf("run %s is paused (%s); start a new task after addressing the cause", runID, run.Adaptive.Outcome)
 			}
-			policy, _, err := a.sdlcEnrollment()
+			policy, _, err := a.enrollment()
 			if err != nil {
 				return err
 			}
@@ -387,11 +310,11 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 				return err
 			}
 			if remaining <= 0 {
-				run.Adaptive.Pause("run-time-budget-exhausted")
-				_ = ledger.Open(a.SDLCRunsDir(), runID).WriteRun(run)
+				run.Adaptive.Pause(adaptive.OutcomeRunTimeBudgetExhausted)
+				_ = a.RunStore(runID).WriteRun(run)
 				return app.Failf("run %s paused: %s", runID, run.Adaptive.Outcome)
 			}
-			store := ledger.Open(a.SDLCRunsDir(), runID)
+			store := a.RunStore(runID)
 			if run.Adaptive.PendingDecision == "delegation" {
 				run.Adaptive.Stage = run.Adaptive.PendingPhase
 				run.Adaptive.PendingDecision, run.Adaptive.PendingPhase, run.Adaptive.Outcome = "", "", ""
@@ -427,9 +350,9 @@ func (a *App) sdlcResume(ctx context.Context, runID string, step, retryFailed, a
 		return nil
 	}
 	if step {
-		return a.sdlcDrive(ctx, runID)
+		return a.drive(ctx, runID)
 	}
-	return a.sdlcDriveUntilDone(ctx, runID)
+	return a.driveUntilDone(ctx, runID)
 }
 
 func failedPauseRole(outcome string) string {
@@ -441,23 +364,23 @@ func failedPauseRole(outcome string) string {
 	return ""
 }
 
-func (a *App) sdlcDashboardRetry(ctx context.Context, runID, strategy string) error {
+func (a *App) dashboardRetry(ctx context.Context, runID, strategy string) error {
 	if err := a.setRunSessionStrategy(runID, strategy); err != nil {
 		return err
 	}
-	run, err := ledger.Open(a.SDLCRunsDir(), runID).ReadRun()
+	run, err := a.RunStore(runID).ReadRun()
 	if err != nil {
 		return err
 	}
-	worker := a.sdlcDashboardWorker()
-	return worker.sdlcResume(ctx, runID, false, run.Adaptive != nil && pauseRetryable(run.Adaptive.Outcome), false, false, "")
+	worker := a.dashboardWorker()
+	return worker.resume(ctx, runID, false, run.Adaptive != nil && pauseRetryable(run.Adaptive.Outcome), false, false, "")
 }
 
 // pauseRetryable reports whether resume --retry-failed can continue a run
 // paused with this outcome.
 func pauseRetryable(outcome string) bool {
 	switch outcome {
-	case "invocation-timeout", "review-workspace-drift", "review-recovery-invalid", "handoff-budget-exhausted", adaptive.OutcomeVerificationEnvironment:
+	case adaptive.OutcomeInvocationTimeout, adaptive.OutcomeReviewWorkspaceDrift, adaptive.OutcomeReviewRecoveryInvalid, adaptive.OutcomeHandoffBudgetExhausted, adaptive.OutcomeVerificationEnvironment:
 		return true
 	}
 	return failedPauseRole(outcome) != ""
@@ -473,9 +396,9 @@ func operatorGuidanceConsumed(outcome string) bool {
 	return true
 }
 
-// sdlcSetOperatorGuidance stores guidance for the next agent on a run and
+// setOperatorGuidance stores guidance for the next agent on a run and
 // records it in the decision log.
-func (a *App) sdlcSetOperatorGuidance(runID, guidance string) error {
+func (a *App) setOperatorGuidance(runID, guidance string) error {
 	guidance = strings.TrimSpace(guidance)
 	if guidance == "" {
 		return nil
@@ -483,7 +406,7 @@ func (a *App) sdlcSetOperatorGuidance(runID, guidance string) error {
 	if !app.RunIDPattern.MatchString(runID) {
 		return app.Usagef("invalid run ID")
 	}
-	store := ledger.Open(a.SDLCRunsDir(), runID)
+	store := a.RunStore(runID)
 	return store.WithRunLock(func() error {
 		run, err := store.ReadRun()
 		if err != nil {
@@ -500,7 +423,109 @@ func (a *App) sdlcSetOperatorGuidance(runID, guidance string) error {
 		if run.Adaptive != nil {
 			stage = run.Adaptive.Stage
 		}
-		return a.recordDecision(store, ledger.Decision{RunID: runID, Kind: "operator-guidance", Stage: stage,
+		return a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindOperatorGuidance, Stage: stage,
 			Choice: "guidance recorded", Detail: guidance, Next: "include in the next agent prompt"})
 	})
+}
+
+func (a *App) resumeInvocation(run *ledger.Run, retryFailed bool) (bool, error) {
+	runID := run.RunID
+	var err error
+	if run.Adaptive.Stage == adaptive.Paused && (run.Adaptive.Outcome == adaptive.OutcomeInvocationTimeout || run.Adaptive.Outcome == adaptive.OutcomeSessionRecoveryRequired) {
+		if run.Adaptive.Outcome == adaptive.OutcomeSessionRecoveryRequired && run.SessionStrategy != "fresh" && run.SessionStrategy != "compact" {
+			return false, app.Failf("approve artifact context recovery: jevkit sdlc resume %s --session-strategy fresh", runID)
+		}
+		if run.Adaptive.Outcome == adaptive.OutcomeInvocationTimeout && !retryFailed {
+			return false, app.Failf("invocation timed out; jevkit sdlc resume %s --retry-failed --invocation-timeout 45m", runID)
+		}
+		phase := run.Adaptive.RetryPhase
+		if phase == "" {
+			phase, err = recoverBudgetPhase(*run, retryFailed)
+			if err != nil {
+				return false, err
+			}
+		}
+		if run.Adaptive.Outcome == adaptive.OutcomeInvocationTimeout && run.Fanout != nil {
+			for id, sub := range run.Fanout.Subtasks {
+				if sub.Status == adaptive.SubtaskTimedOut {
+					data, _ := json.MarshalIndent(sub, "", "  ")
+					if err := a.RunStore(runID).WriteArtifact(fmt.Sprintf("fanout/%s-attempt-%d.json", id, sub.Attempt), data); err != nil {
+						return false, err
+					}
+					sub.Status = adaptive.SubtaskPending
+					sub.Assignment = nil
+					sub.Result = nil
+					sub.Usage = nil
+					sub.PauseReason = ""
+					run.Fanout.Subtasks[id] = sub
+				}
+			}
+			run.Fanout.PauseReason = ""
+		}
+		run.Adaptive.Stage, run.Adaptive.Outcome, run.Adaptive.RetryPhase = phase, "", ""
+		if err := a.RunStore(runID).WriteRun(*run); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	return false, nil
+}
+
+func (a *App) resumeFailedBinding(ctx context.Context, run *ledger.Run) error {
+	runID := run.RunID
+	pauseOutcome := run.Adaptive.Outcome
+	role := failedPauseRole(run.Adaptive.Outcome)
+	if pauseOutcome == adaptive.OutcomeHandoffBudgetExhausted && run.Adaptive.PendingPhase == "" {
+		return app.Failf("run %s cannot retry handoff: missing prior stage", runID)
+	}
+	if run.Adaptive.Outcome == adaptive.OutcomeReviewWorkspaceDrift || run.Adaptive.Outcome == adaptive.OutcomeReviewRecoveryInvalid {
+		role = "assessor"
+	}
+	if role == "" && pauseOutcome != adaptive.OutcomeHandoffBudgetExhausted {
+		return app.Usagef("--retry-failed requires a run paused after an agent failure")
+	}
+	store := a.RunStore(runID)
+	if pauseOutcome == adaptive.OutcomeHandoffBudgetExhausted {
+		run.Adaptive.Stage = run.Adaptive.PendingPhase
+		run.Adaptive.PendingPhase = ""
+	} else {
+		run.Adaptive.Stage = map[string]string{"planner": adaptive.Planning, "implementer": adaptive.Implementing, "assessor": adaptive.Assessing}[role]
+	}
+	run.Adaptive.Outcome, run.Adaptive.PendingReason = "", ""
+	run.Adaptive.Excluded = map[string]bool{}
+	run.Adaptive.ExcludedBindings = map[string]bool{}
+	run.Adaptive.HandoffExcluded = nil
+	run.Adaptive.HandoffCount = 0
+	run.Adaptive.HandoffFallbackUsed = false
+	run.Adaptive.LastHandoffBinding = ""
+	run.Adaptive.PendingFocus = ""
+	run.Adaptive.ExcludedRuntimes = map[string]bool{}
+	run.Adaptive.NoProgressCount = 0
+	if pauseOutcome == adaptive.OutcomeReviewRecoveryInvalid {
+		patch, err := a.RunStore(runID).ReadArtifact("patch.diff")
+		if err != nil {
+			return app.Failf("read patch.diff before reassessment: %v", err)
+		}
+		run.Adaptive.DiffRevision = textutil.SHA256Hex(patch)
+		run.Adaptive.Assessments = nil
+	}
+	if run.ReviewRecovery != nil && (pauseOutcome == adaptive.OutcomeReviewWorkspaceDrift || pauseOutcome == adaptive.OutcomeReviewRecoveryInvalid) {
+		run.ReviewRecovery.Applied = true
+	}
+	if err := store.WriteRun(*run); err != nil {
+		return err
+	}
+	if run.ReviewRecovery != nil && !run.ReviewRecovery.Applied {
+		if err := a.recoverReview(ctx, runID); err != nil {
+			return err
+		}
+		fresh, err := store.ReadRun()
+		*run = fresh
+		if err != nil {
+			return err
+		}
+	}
+	_ = a.recordDecision(store, ledger.Decision{RunID: runID, Kind: ledger.KindRetry, Stage: run.Adaptive.Stage, Choice: "retry failed bindings", Next: "reserve next assignment"})
+	return nil
 }

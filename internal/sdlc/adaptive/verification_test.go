@@ -3,7 +3,6 @@ package adaptive
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func passVerify(t *testing.T, s *State) {
@@ -19,7 +18,7 @@ func passVerify(t *testing.T, s *State) {
 			CandidateFingerprint: s.DiffRevision, WorktreeIdentity: "wt",
 		}},
 	}
-	if err := ApplyVerificationResult(s, rec, time.Now()); err != nil {
+	if err := ApplyVerificationResult(s, rec); err != nil {
 		t.Fatal(err)
 	}
 	if s.Stage != Assessing {
@@ -40,7 +39,7 @@ func TestApplyVerificationResultReturnsToImplementingOnFailure(t *testing.T) {
 		Receipts: []CheckReceipt{{CheckID: "c", Passed: false, TimedOut: true, WorktreeIdentity: "wt"}},
 		Summary:  "boom", FailureSummaryPath: ArtifactVerificationSummary,
 	}
-	if err := ApplyVerificationResult(&st, rec, time.Now()); err != nil {
+	if err := ApplyVerificationResult(&st, rec); err != nil {
 		t.Fatal(err)
 	}
 	if st.Stage != Implementing {
@@ -67,7 +66,7 @@ func TestApplyVerificationResultPausesWhenRevisionBudgetExhausted(t *testing.T) 
 		Receipts: []CheckReceipt{{CheckID: "c", Passed: false, WorktreeIdentity: "wt"}},
 		Summary:  "still failing", FailureSummaryPath: ArtifactVerificationSummary,
 	}
-	if err := ApplyVerificationResult(&st, rec, time.Now()); err != nil {
+	if err := ApplyVerificationResult(&st, rec); err != nil {
 		t.Fatal(err)
 	}
 	if st.Stage != Paused || st.Outcome != "revision-budget-exhausted" {

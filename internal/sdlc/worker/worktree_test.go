@@ -46,7 +46,7 @@ func TestGitWorktreeCreateAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ws.Path != dest || ws.BaseRev != rev || ws.SecurityOK {
+	if ws.Path != dest || ws.BaseRev != rev {
 		t.Fatalf("workspace: %+v", ws)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "README")); err != nil {

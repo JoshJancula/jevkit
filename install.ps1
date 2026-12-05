@@ -10,7 +10,8 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   Invoke-WebRequest "$base/$archive" -OutFile (Join-Path $tmp $archive)
   Invoke-WebRequest "$base/checksums.txt" -OutFile (Join-Path $tmp 'checksums.txt')
-  $expected = ((Get-Content (Join-Path $tmp 'checksums.txt')) | Where-Object { $_ -match [regex]::Escape($archive) } | Select-Object -First 1).Split()[0]
+  $line = (Get-Content (Join-Path $tmp 'checksums.txt')) | Where-Object { $f = $_ -split '\s+'; $f.Count -ge 2 -and $f[1].TrimStart('*') -eq $archive } | Select-Object -First 1
+  $expected = if ($line) { ($line -split '\s+')[0] } else { '' }
   if (-not $expected -or (Get-FileHash (Join-Path $tmp $archive) -Algorithm SHA256).Hash.ToLower() -ne $expected.ToLower()) { throw 'checksum verification failed' }
   Expand-Archive (Join-Path $tmp $archive) -DestinationPath $tmp -Force
   $dest = if ($env:JEVKIT_INSTALL_DIR) { $env:JEVKIT_INSTALL_DIR } else { Join-Path $HOME '.local\bin' }

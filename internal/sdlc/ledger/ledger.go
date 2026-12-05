@@ -1,28 +1,27 @@
 // Package ledger is the authoritative, on-disk record of a run: run.json
-// holds the engine's current State (what resume loads directly — never by
-// replaying internal/sdlc/journal's observability log), and nodes/<id>.json
-// holds each node's own execution history for audit and `sdlc status`.
-// Every write is atomic: a same-directory temp file plus rename, guarded by
+// holds the run's current state, and events.jsonl and decisions.jsonl hold
+// its history. Every write is atomic: a same-directory temp file plus rename, guarded by
 // an exclusive lock on a dedicated lock file (internal/filelock), so a
 // crash mid-write can never leave a reader with a partially-written file,
 // and concurrent writers can never interleave.
 package ledger
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
+	"github.com/JoshJancula/jevkit/internal/jsonl"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 
 	"github.com/JoshJancula/jevkit/internal/filelock"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
-	"github.com/JoshJancula/jevkit/internal/sdlc/engine"
 	"github.com/JoshJancula/jevkit/internal/sdlc/stageflow"
 )
 
@@ -46,20 +45,22 @@ type Event struct {
 	ChildRunID       string `json:"childRunId,omitempty"`
 }
 
-// RunFileName and nodesDirName name the files within a run's directory.
+// These name the files within a run's directory.
 const (
-	RunFileName  = "run.json"
-	nodesDir     = "nodes"
-	artifactsDir = "artifacts"
+	RunFileName   = "run.json"
+	artifactsDir  = "artifacts"
+	eventsFile    = "events.jsonl"
+	decisionsFile = "decisions.jsonl"
 )
 
-// Run is one run's authoritative record: run.json.
+// RuntimeIntegration records which runtime integrations a run enabled.
 type RuntimeIntegration struct {
 	Hooks      bool `json:"hooks"`
 	Compaction bool `json:"compaction"`
 	MCP        bool `json:"mcp,omitempty"`
 }
 
+// Run is one run's authoritative record: run.json.
 type Run struct {
 	BudgetDefaults           *Allowances         `json:"budgetDefaults,omitempty"`
 	InvocationSeconds        float64             `json:"invocationSeconds,omitempty"`
@@ -114,7 +115,6 @@ type Run struct {
 	// at 0600, like every ledger file); it is redacted before it ever
 	// reaches Jev, but kept whole here for a human or `sdlc status` to read.
 	Task      string           `json:"task,omitempty"`
-	State     engine.State     `json:"state"`
 	Adaptive  *adaptive.State  `json:"adaptive,omitempty"`
 	StageFlow *stageflow.State `json:"stageFlow,omitempty"`
 }
@@ -186,24 +186,6 @@ type TreeUsage struct {
 	EstimatedCostUSD float64 `json:"estimatedCostUsd,omitempty"`
 }
 
-// AttemptRecord is one execution of a node's effect: the effect asked for
-// and, once resolved, the event that resolved it. Encoded as opaque JSON so
-// this package stays decoupled from engine's concrete Effect/Event types,
-// the same reasoning as internal/sdlc/journal.
-type AttemptRecord struct {
-	Attempt    int             `json:"attempt"`
-	StartedAt  string          `json:"startedAt"`
-	Effect     json.RawMessage `json:"effect,omitempty"`
-	ResolvedAt string          `json:"resolvedAt,omitempty"`
-	Event      json.RawMessage `json:"event,omitempty"`
-}
-
-// NodeRecord is one node's execution history: nodes/<id>.json.
-type NodeRecord struct {
-	NodeID   string          `json:"nodeId"`
-	Attempts []AttemptRecord `json:"attempts,omitempty"`
-}
-
 // Store is a run's ledger directory: <root>/<runId>/.
 type Store struct {
 	Dir string
@@ -254,29 +236,16 @@ func (s *Store) WithRunLock(fn func() error) error {
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	// Keep locks outside the runs directory so Windows can remove a run while
-	// its lock is held, without adding entries to the run listing.
-	runsDir := filepath.Dir(s.Dir)
-	lockDir := filepath.Join(filepath.Dir(runsDir), "."+filepath.Base(runsDir)+"-locks")
-	if err := safeMkdirAll(lockDir); err != nil {
+	path, err := s.lockPath("update")
+	if err != nil {
 		return err
 	}
-	l, err := filelock.Acquire(filepath.Join(lockDir, filepath.Base(s.Dir)+".update.lock"))
+	l, err := filelock.Acquire(path)
 	if err != nil {
 		return err
 	}
 	defer l.Release()
 	return fn()
-}
-
-func (s *Store) nodePath(nodeID string) (string, error) {
-	if err := s.check(); err != nil {
-		return "", err
-	}
-	if nodeID == "" || strings.ContainsAny(nodeID, "/\\") {
-		return "", fmt.Errorf("ledger: invalid node id %q", nodeID)
-	}
-	return filepath.Join(s.Dir, nodesDir, nodeID+".json"), nil
 }
 
 // artifactPath resolves an artifact's declared path (which may nest, e.g.
@@ -305,7 +274,7 @@ func (s *Store) WriteArtifact(artifact string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomicBytes(path, data)
+	return s.writeAtomicBytes(path, data)
 }
 
 // ReadArtifact reads a previously stored artifact.
@@ -317,20 +286,12 @@ func (s *Store) ReadArtifact(artifact string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// NewRun writes a freshly created run.json. now is stamped as both
-// CreatedAt and UpdatedAt.
-func NewRun(store *Store, runID, workflow, graphSHA256 string, st engine.State, now time.Time) (Run, error) {
-	ts := now.UTC().Format(time.RFC3339)
-	r := Run{RunID: runID, Workflow: workflow, GraphSHA256: graphSHA256, CreatedAt: ts, UpdatedAt: ts, State: st}
-	return r, store.WriteRun(r)
-}
-
 // WriteRun atomically writes r to run.json.
 func (s *Store) WriteRun(r Run) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	if err := writeAtomicJSON(s.runPath(), r); err != nil {
+	if err := s.writeAtomicJSON(s.runPath(), r); err != nil {
 		return err
 	}
 	e := Event{At: r.UpdatedAt, RunID: r.RunID, Workflow: r.Workflow}
@@ -385,65 +346,18 @@ func (s *Store) AppendEvent(e Event) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	path := filepath.Join(s.Dir, "events.jsonl")
 	if err := safeMkdirAll(s.Dir); err != nil {
 		return err
 	}
-	lock, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	b, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	_, err = f.Write(b)
-	return err
+	return s.appendJSONL(eventsFile, e)
 }
 
 func (s *Store) ReadEvents() ([]Event, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(s.Dir, "events.jsonl")
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	var out []Event
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 4096), 1<<20)
-	for scan.Scan() {
-		var e Event
-		if json.Unmarshal(scan.Bytes(), &e) == nil {
-			out = append(out, e)
-		}
-	}
-	return out, scan.Err()
-}
-
-// UpdateState loads run.json, applies st, stamps UpdatedAt as now, and
-// writes the result back — the one call a caller needs after every
-// engine.Apply.
-func (s *Store) UpdateState(st engine.State, now time.Time) (Run, error) {
-	r, err := s.ReadRun()
-	if err != nil {
-		return Run{}, err
-	}
-	r.State = st
-	r.UpdatedAt = now.UTC().Format(time.RFC3339)
-	return r, s.WriteRun(r)
+	out, _, err := jsonl.Read[Event](filepath.Join(s.Dir, eventsFile))
+	return out, err
 }
 
 // ReadRun reads run.json.
@@ -454,78 +368,6 @@ func (s *Store) ReadRun() (Run, error) {
 	var r Run
 	err := readJSON(s.runPath(), &r)
 	return r, err
-}
-
-// WriteNode atomically writes rec to nodes/<rec.NodeID>.json.
-func (s *Store) WriteNode(rec NodeRecord) error {
-	path, err := s.nodePath(rec.NodeID)
-	if err != nil {
-		return err
-	}
-	return writeAtomicJSON(path, rec)
-}
-
-// ReadNode reads nodes/<nodeID>.json. A missing record returns a zero-value
-// NodeRecord (no attempts yet), not an error: a node the run hasn't reached
-// yet simply has none.
-func (s *Store) ReadNode(nodeID string) (NodeRecord, error) {
-	path, err := s.nodePath(nodeID)
-	if err != nil {
-		return NodeRecord{}, err
-	}
-	var rec NodeRecord
-	if err := readJSON(path, &rec); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return NodeRecord{NodeID: nodeID}, nil
-		}
-		return NodeRecord{}, err
-	}
-	return rec, nil
-}
-
-// AppendAttempt loads a node's record, appends att, and writes it back.
-// Callers needing this under concurrent writers should serialize their own
-// updates (e.g. one goroutine driving a given run); WriteNode's atomic
-// rename only guarantees a reader never sees a torn file, not read-modify-
-// write isolation across the two calls.
-func (s *Store) AppendAttempt(nodeID string, att AttemptRecord) error {
-	rec, err := s.ReadNode(nodeID)
-	if err != nil {
-		return err
-	}
-	rec.Attempts = append(rec.Attempts, att)
-	return s.WriteNode(rec)
-}
-
-// ReadAllNodes returns every node record in the run's ledger, sorted by
-// node id. A run with no nodes directory yet returns none, not an error.
-func (s *Store) ReadAllNodes() (map[string]NodeRecord, error) {
-	if err := s.check(); err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(filepath.Join(s.Dir, nodesDir))
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]NodeRecord{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-			names = append(names, strings.TrimSuffix(e.Name(), ".json"))
-		}
-	}
-	sort.Strings(names)
-	out := make(map[string]NodeRecord, len(names))
-	for _, id := range names {
-		rec, err := s.ReadNode(id)
-		if err != nil {
-			return nil, err
-		}
-		out[id] = rec
-	}
-	return out, nil
 }
 
 // safeMkdirAll is os.MkdirAll guarded against a pre-existing symlink at dir:
@@ -547,72 +389,56 @@ func safeMkdirAll(dir string) error {
 }
 
 // writeAtomicJSON marshals v and writes it to path under an exclusive lock
-// on path+".lock", via a same-directory temp file and rename.
-func writeAtomicJSON(path string, v any) error {
+// outside the run directory, via a synced same-directory temp file and rename.
+func (s *Store) writeAtomicJSON(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	return writeAtomicBytes(path, data)
+	return s.writeAtomicBytes(path, data)
 }
 
 // writeAtomicBytes writes data to path under an exclusive lock on
 // path+".lock", via a same-directory temp file and rename.
-func writeAtomicBytes(path string, data []byte) error {
+func (s *Store) writeAtomicBytes(path string, data []byte) error {
 	if err := safeMkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	l, err := filelock.Acquire(path + ".lock")
+	lockPath, err := s.lockPath("file-" + textutil.SHA256Hex([]byte(path)))
+	if err != nil {
+		return err
+	}
+	l, err := filelock.Acquire(lockPath)
 	if err != nil {
 		return err
 	}
 	defer l.Release()
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
+	return fsutil.WriteFile(path, data, 0o600)
 }
 
-// readJSON reads and decodes path under the same lock a writer uses, so a
-// reader never observes a write that is only partway through (the rename
-// itself is atomic; the lock additionally serializes a read against a
-// read-modify-write cycle like AppendAttempt's).
+// readJSON sees a complete file because writers replace it atomically.
 func readJSON(path string, v any) error {
-	l, err := filelock.Acquire(path + ".lock")
-	if err != nil {
-		return err
-	}
-	defer l.Release()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(data, v)
+}
+
+func (s *Store) lockPath(kind string) (string, error) {
+	runsDir := filepath.Dir(s.Dir)
+	dir := filepath.Join(filepath.Dir(runsDir), "."+filepath.Base(runsDir)+"-locks")
+	if err := safeMkdirAll(dir); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, filepath.Base(s.Dir)+"."+kind+".lock"), nil
+}
+func (s *Store) appendJSONL(name string, value any) error {
+	lockPath, err := s.lockPath(name)
+	if err != nil {
+		return err
+	}
+	return jsonl.AppendWithLock(filepath.Join(s.Dir, name), lockPath, value)
 }

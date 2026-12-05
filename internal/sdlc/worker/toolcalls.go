@@ -40,10 +40,7 @@ func (c *toolCallCounter) Write(p []byte) (int, error) {
 }
 
 func (c *toolCallCounter) consume(line []byte) {
-	var event struct {
-		Type  string `json:"type"`
-		Event string `json:"event"`
-	}
+	var event StreamEvent
 	if json.Unmarshal(line, &event) != nil {
 		return
 	}
@@ -73,7 +70,7 @@ func (c *toolCallCounter) consume(line []byte) {
 		}
 	}
 	if c.known {
-		c.count += int64(countToolCalls(c.runtime, line, c.seen))
+		c.count += int64(countToolEvent(c.runtime, event, c.seen))
 	}
 }
 
@@ -89,31 +86,9 @@ func (c *toolCallCounter) result() *int64 {
 	return &c.count
 }
 
-// countToolCalls classifies one event. IDs suppress repeated snapshots; events
+// countToolEvent classifies one event. IDs suppress repeated snapshots; events
 // without IDs are counted individually because they cannot be matched safely.
-func countToolCalls(runtime string, line []byte, seen map[string]bool) int {
-	var event struct {
-		Type    string `json:"type"`
-		Event   string `json:"event"`
-		Subtype string `json:"subtype"`
-		CallID  string `json:"call_id"`
-		Message struct {
-			Content []struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-			} `json:"content"`
-		} `json:"message"`
-		Item struct {
-			ID   string `json:"id"`
-			Type string `json:"type"`
-		} `json:"item"`
-		Part struct {
-			Tool string `json:"tool"`
-		} `json:"part"`
-	}
-	if json.Unmarshal(line, &event) != nil {
-		return 0
-	}
+func countToolEvent(runtime string, event StreamEvent, seen map[string]bool) int {
 	if event.Type == "" && runtime == "antigravity" {
 		event.Type = event.Event
 	}

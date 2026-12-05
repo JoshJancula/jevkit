@@ -40,24 +40,20 @@ func (a *App) ResolveBinary(flag string) string {
 	return "jevkit"
 }
 
-// stateHome is the single resolver for the Jevkit state root, independent of
-// how a.StateDir was set: the default (main.go's defaultStateDir, itself
-// XDG/Windows/JEVKIT_STATE_DIR-aware) already ends in "jevkit", while an
-// explicit JEVKIT_STATE_DIR override may or may not. Every caller below
-// joins "jevkit" back on (or delegates to a package like breaker.New,
-// usage.Path, or registry.DecisionsPath that does), so stateHome() always
-// returns the same directory a "jevkit" segment is about to be appended to.
-// Ownership under <stateHome()>/jevkit/:
-//   - sdlc/runs/<runID>/run.json, nodes/, artifacts/, events.jsonl,
+// StateHome is the directory every state path appends "jevkit" to. The
+// default StateDir already ends in "jevkit" and a JEVKIT_STATE_DIR override
+// may not, so StateHome strips it to make both resolve to the same files.
+// Ownership under <StateHome()>/jevkit/:
+//   - sdlc/runs/<runID>/run.json, artifacts/, events.jsonl,
 //     decisions.jsonl, logs/ — internal/sdlc/ledger, one directory per run
-//     (see sdlcRunsDir).
+//     (see SDLCRunsDir).
 //   - usage.jsonl — internal/usage, one shared append-only log for every run
 //     and every Jev call (see usage.Path).
 //   - decisions.jsonl (top-level, not per-run) — internal/registry, routing
 //     decisions outside any run (see registry.DecisionsPath).
 //   - breaker.json — internal/breaker, one shared circuit-breaker state.
 //   - redaction-audit.jsonl, redaction-review.json — internal/redact/audit,
-//     shared audit/review records (see auditPath, reviewPath).
+//     shared audit/review records (see AuditPath, ReviewPath).
 //   - jev-ask-audit.jsonl — internal/mcp, shared MCP audit trail.
 //
 // External runtime sessions (Claude/Codex/Cursor/OpenCode/Antigravity
@@ -71,7 +67,7 @@ func (a *App) StateHome() string {
 	return a.StateDir
 }
 
-// sdlcRunsDir is where run ledgers live under StateDir.
+// SDLCRunsDir is where run ledgers live under StateDir.
 func (a *App) SDLCRunsDir() string { return filepath.Join(a.StateHome(), "jevkit", "sdlc", "runs") }
 
 var RunIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)

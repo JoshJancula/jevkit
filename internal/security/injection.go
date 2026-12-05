@@ -2,12 +2,17 @@ package security
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
-	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
 	"github.com/JoshJancula/jevkit/internal/security/review"
@@ -26,18 +31,22 @@ type InjectionVerdict struct {
 // CheckInjection fails open on Jev and redaction errors. The caller stores a
 // review before replacing output; a failed review write must not hide content.
 func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionRequest, decider *registry.Decider) InjectionVerdict {
+	ctx = audit.WithSubjects(ctx, req.ToolInput)
+	var input map[string]json.RawMessage
+	if json.Unmarshal([]byte(req.ToolInput), &input) == nil {
+		for _, key := range []string{"command", "path", "file_path", "filePath"} {
+			var subject string
+			if json.Unmarshal(input[key], &subject) == nil {
+				ctx = audit.WithSubjects(ctx, subject)
+			}
+		}
+	}
 	v := InjectionVerdict{Hash: review.Hash(req.Body)}
-	if cfg == nil || cfg.Injection.Mode == "off" || cfg.Injection.Mode == "" || req.Body == "" || review.Allowed(cfg.StateDir, v.Hash) {
+	if cfg == nil || cfg.Injection.Mode == "off" || cfg.Injection.Mode == "" || req.Body == "" {
 		return v
 	}
 	if len(cfg.Injection.Tools) > 0 {
-		found := false
-		for _, t := range cfg.Injection.Tools {
-			if t == req.Tool {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(cfg.Injection.Tools, req.Tool)
 		if !found {
 			return v
 		}
@@ -47,7 +56,10 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 	if cfg.Injection.Scan != "all" && len(v.Hits) == 0 {
 		return v
 	}
-	r, err := redact.New(redact.Options{})
+	if review.Allowed(cfg.StateDir, v.Hash) {
+		return v
+	}
+	r, err := redactorFor(cfg)
 	if err != nil {
 		return v
 	}
@@ -55,22 +67,28 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 	if err != nil {
 		return v
 	}
+	audit.Note(ctx, req.Body, redacted.Text, redacted.Hits)
 	budget := cfg.Injection.MaxBytes
 	if budget <= 0 {
 		budget = 16384
 	}
-	state := redacted.Text
-	if len(state) > budget {
-		state = state[:budget]
-	}
-	v.Excerpt = state
-	if len(v.Excerpt) > 500 {
-		v.Excerpt = v.Excerpt[:500]
-	}
+	state := textutil.Truncate(redacted.Text, budget)
+	v.Excerpt = textutil.Truncate(state, 500)
 	if strong && cfg.Injection.HeuristicHalt {
 		v.Halt = true
 		v.Reason = "strong prompt-injection marker"
 	}
+	scoreInjection(ctx, cfg, state, decider, &v)
+	if v.Halt && cfg.Injection.Mode == "shadow" {
+		v.Shadow = true
+		v.Halt = false
+		recordShadow(cfg.StateDir, "would-halt: "+v.Reason, req.Runtime)
+	}
+	v.Reason = strings.TrimSpace(v.Reason)
+	return v
+}
+
+func scoreInjection(ctx context.Context, cfg *config.Config, state string, decider *registry.Decider, v *InjectionVerdict) {
 	if cfg.Asker != nil && decider != nil {
 		reg := decider.Registry
 		if reg == nil {
@@ -103,11 +121,4 @@ func CheckInjection(ctx context.Context, cfg *config.Config, req InjectionReques
 			}
 		}
 	}
-	if v.Halt && cfg.Injection.Mode == "shadow" {
-		v.Shadow = true
-		v.Halt = false
-		recordShadow(cfg.StateDir, "would-halt: "+v.Reason, req.Runtime)
-	}
-	v.Reason = strings.TrimSpace(v.Reason)
-	return v
 }

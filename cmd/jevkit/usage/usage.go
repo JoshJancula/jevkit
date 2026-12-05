@@ -4,7 +4,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
-	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/usage"
 )
 
@@ -45,7 +44,7 @@ func (a *App) usageCmd() *cobra.Command {
 			runtime.AttachJev(sum.ByRun)
 			runtime.CacheDecisions = map[string]int{}
 			for _, run := range runs {
-				decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions()
+				decisions, err := a.RunStore(run.RunID).ReadDecisions()
 				if err != nil {
 					return app.Failf("read cache decisions: %v", err)
 				}

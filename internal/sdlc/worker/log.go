@@ -1,16 +1,16 @@
 package worker
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/JoshJancula/jevkit/internal/filelock"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 )
 
 // MaxLogTail is the default number of bytes retained per invocation stream
@@ -23,17 +23,27 @@ import (
 const MaxLogTail = 1 << 20
 const maxReplyCapture = 16 << 20
 
+// captureBuffer keeps the last maxReplyCapture bytes written to it. It lets
+// the buffer grow to twice that before compacting, so a long stream is
+// copied once per maxReplyCapture bytes rather than on every write.
 type captureBuffer struct{ data []byte }
 
 func (b *captureBuffer) Write(p []byte) (int, error) {
 	b.data = append(b.data, p...)
-	if len(b.data) > maxReplyCapture {
+	if len(b.data) > 2*maxReplyCapture {
 		b.data = append([]byte(nil), b.data[len(b.data)-maxReplyCapture:]...)
 	}
 	return len(p), nil
 }
-func (b *captureBuffer) Bytes() []byte  { return b.data }
-func (b *captureBuffer) String() string { return string(b.data) }
+
+func (b *captureBuffer) Bytes() []byte {
+	if len(b.data) > maxReplyCapture {
+		return b.data[len(b.data)-maxReplyCapture:]
+	}
+	return b.data
+}
+
+func (b *captureBuffer) String() string { return string(b.Bytes()) }
 
 // LogMeta identifies the invocation behind a saved stream.
 type LogMeta struct {
@@ -44,17 +54,17 @@ type LogMeta struct {
 }
 
 type invocationLog struct {
-	mu        sync.Mutex
-	path      string
-	linesPath string
-	stream    string
-	runtime   string
-	live      func(stream, line string)
-	pending   string
-	data      []byte
-	maxTail   int
-	omitted   int64 // cumulative bytes dropped from the front of data by tail rollover
-	file      *os.File
+	mu      sync.Mutex
+	path    string
+	lines   *linesSink
+	stream  string
+	runtime string
+	live    func(stream, line string)
+	pending string
+	data    []byte
+	maxTail int
+	omitted int64 // cumulative bytes dropped from the front of data by tail rollover
+	file    *os.File
 }
 
 func newInvocationLog(req Request, stream string) (*invocationLog, error) {
@@ -70,38 +80,40 @@ func newInvocationLog(req Request, stream string) (*invocationLog, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(req.LogDir, id+".json"), info, 0o600); err != nil {
+	if err := os.WriteFile(LogPaths(req.LogDir, id).Meta, info, 0o600); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(req.LogDir, id+"."+stream)
+	paths := LogPaths(req.LogDir, id)
+	path := paths.Stdout
+	if stream == "stderr" {
+		path = paths.Stderr
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
-	}
-	linesPath := filepath.Join(req.LogDir, id+".lines.jsonl")
-	if f, err := os.OpenFile(linesPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err != nil {
-		_ = file.Close()
-		return nil, err
-	} else {
-		_ = f.Close()
 	}
 	maxTail := req.LogTailBytes
 	if maxTail <= 0 {
 		maxTail = MaxLogTail
 	}
-	return &invocationLog{path: path, linesPath: linesPath, stream: stream, runtime: req.Agent.Runtime, live: req.LiveOutput, maxTail: maxTail, file: file}, nil
+	lines, err := openLinesSink(paths.Lines, maxTail)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return &invocationLog{path: path, lines: lines, stream: stream, runtime: req.Agent.Runtime, live: req.LiveOutput, maxTail: maxTail, file: file}, nil
 }
 
-// close releases the held file handle for the raw stdout/stderr tail file.
-// It does not remove or truncate the file; the last-written tail stays on
-// disk exactly as callers (e.g. `sdlc logs`) already expect.
+// close writes any unterminated final line and releases the log's files. The
+// last-written tail stays on disk as `sdlc logs` expects.
 func (l *invocationLog) close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.file == nil {
 		return nil
 	}
-	err := l.file.Close()
+	err := l.flushPending()
+	err = errors.Join(err, l.file.Close(), l.lines.release())
 	l.file = nil
 	return err
 }
@@ -119,21 +131,7 @@ type Activity struct {
 }
 
 func parseActivity(runtime, line string) *Activity {
-	var event struct {
-		Type     string                     `json:"type"`
-		Subtype  string                     `json:"subtype"`
-		Event    string                     `json:"event"`
-		ToolCall map[string]json.RawMessage `json:"tool_call"`
-		Item     struct {
-			Type    string `json:"type"`
-			Name    string `json:"name"`
-			Command string `json:"command"`
-		} `json:"item"`
-		Part struct {
-			Type string `json:"type"`
-			Tool string `json:"tool"`
-		} `json:"part"`
-	}
+	var event StreamEvent
 	if json.Unmarshal([]byte(line), &event) != nil {
 		return nil
 	}
@@ -162,9 +160,7 @@ func parseActivity(runtime, line string) *Activity {
 			label += " " + event.Subtype
 		}
 	}
-	if len(label) > 160 {
-		label = label[:160]
-	}
+	label = textutil.Truncate(label, 160)
 	return &Activity{Kind: runtime + "/" + event.Type, Label: strings.TrimSpace(label)}
 }
 
@@ -235,9 +231,7 @@ func (l *invocationLog) rewriteFile() error {
 	return err
 }
 
-func (l *invocationLog) Flush() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *invocationLog) flushPending() error {
 	if l.pending == "" {
 		return nil
 	}
@@ -250,45 +244,5 @@ func (l *invocationLog) appendLine(line string) error {
 	if l.live != nil {
 		l.live(l.stream, line)
 	}
-	lock, err := filelock.Acquire(l.linesPath + ".lock")
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	entry, err := json.Marshal(LogLine{At: time.Now().UnixNano(), Stream: l.stream, Text: line, Activity: parseActivity(l.runtime, line)})
-	if err != nil {
-		return err
-	}
-	entry = append(entry, '\n')
-	maxCombined := l.maxTail
-	if info, err := os.Stat(l.linesPath); os.IsNotExist(err) || err == nil && info.Size()+int64(len(entry)) <= int64(maxCombined) {
-		f, err := os.OpenFile(l.linesPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		_, err = f.Write(entry)
-		return err
-	}
-	data, _ := os.ReadFile(l.linesPath)
-	data = append(data, entry...)
-	if len(data) > maxCombined {
-		before := len(data)
-		data = data[len(data)-maxCombined:]
-		if end := bytes.IndexByte(data, '\n'); end >= 0 {
-			data = data[end+1:]
-		} else {
-			data = nil
-		}
-		dropped := int64(before - len(data))
-		var prevOmitted int64
-		if raw, err := os.ReadFile(l.linesPath + ".truncated"); err == nil {
-			prevOmitted, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-		}
-		total := prevOmitted + dropped
-		if writeErr := os.WriteFile(l.linesPath+".truncated", []byte(strconv.FormatInt(total, 10)+"\n"), 0o600); writeErr != nil {
-			return writeErr
-		}
-	}
-	return os.WriteFile(l.linesPath, data, 0o600)
+	return l.lines.append(l.stream, l.runtime, line)
 }

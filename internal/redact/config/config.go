@@ -11,10 +11,13 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"golang.org/x/text/language"
@@ -78,7 +81,6 @@ type fileSpec struct {
 	Mode        string      `json:"mode"`
 	Tests       []TestCase  `json:"tests"`
 	Review      *bool       `json:"review"`
-	Confirm     *bool       `json:"confirm"`
 	ReviewMax   int         `json:"review_max"`
 	ReviewTTL   string      `json:"review_ttl"`
 }
@@ -118,17 +120,12 @@ type tuningSpec struct {
 // Everything else can disable or loosen redaction, so a project file naming it
 // is an error.
 var (
-	userKeys    = []string{"version", "rules", "literals", "env_values", "allowlist", "disable", "tuning", "never_send", "placeholder", "mode", "tests", "review", "confirm", "review_max", "review_ttl"}
+	userKeys    = []string{"version", "rules", "literals", "env_values", "allowlist", "disable", "tuning", "never_send", "placeholder", "mode", "tests", "review", "review_max", "review_ttl"}
 	projectKeys = []string{"version", "rules", "literals", "env_values", "never_send", "mode", "tests"}
 )
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 var (
@@ -153,9 +150,6 @@ func compiledSchema() (*jsonschema.Schema, error) {
 	})
 	return schema, schemaErr
 }
-
-// SchemaJSON returns the embedded JSON Schema for version 1.
-func SchemaJSON() []byte { return append([]byte(nil), schemaJSON...) }
 
 // keyPath renders a JSON-pointer location as rules[1].pattern.
 func keyPath(loc []string) string {
@@ -260,8 +254,7 @@ func parse(file string, data []byte, trusted bool) (*fileSpec, error) {
 		return nil, fail(file, "", "%v", err)
 	}
 	if err := sch.Validate(inst); err != nil {
-		var ve *jsonschema.ValidationError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 			leaf := ve
 			for len(leaf.Causes) > 0 {
 				leaf = leaf.Causes[0]
@@ -287,10 +280,6 @@ var globNameRe = regexp.MustCompile(`^[A-Za-z0-9_*?]+$`)
 
 // validate performs the checks the schema cannot express.
 func validate(file string, s *fileSpec) error {
-	classes := map[string]redact.Class{}
-	for _, r := range redact.Rules() {
-		classes[r.ID] = r.Class
-	}
 	seen := map[string]bool{}
 	for i, r := range s.Rules {
 		key := fmt.Sprintf("rules[%d]", i)
@@ -298,13 +287,12 @@ func validate(file string, s *fileSpec) error {
 			return fail(file, key+".id", "duplicate rule id %q", r.ID)
 		}
 		seen[r.ID] = true
-		if _, builtin := classes[r.ID]; builtin {
+		if _, builtin := redact.ClassOf(r.ID); builtin {
 			return fail(file, key+".id", "rule id %q collides with a built-in rule", r.ID)
 		}
 		if err := redact.ValidateCustomRule(redact.CustomRule{ID: r.ID, Pattern: r.Pattern, Flags: r.Flags, Replacement: r.Replacement}); err != nil {
 			field := "pattern"
-			var ce *redact.CustomRuleError
-			if errors.As(err, &ce) {
+			if ce, ok := errors.AsType[*redact.CustomRuleError](err); ok {
 				field, err = ce.Field, errors.New(ce.Msg)
 			}
 			return fail(file, key+"."+field, "%v", err)
@@ -322,7 +310,7 @@ func validate(file string, s *fileSpec) error {
 	}
 	for i, id := range s.Disable {
 		key := fmt.Sprintf("disable[%d]", i)
-		switch c, ok := classes[id]; {
+		switch c, ok := redact.ClassOf(id); {
 		case !ok:
 			return fail(file, key, "unknown rule %q", id)
 		case c == redact.Hard:
@@ -332,7 +320,7 @@ func validate(file string, s *fileSpec) error {
 	for i, a := range s.Allowlist {
 		key := fmt.Sprintf("allowlist[%d]", i)
 		if a.Rule != "" {
-			switch c, ok := classes[a.Rule]; {
+			switch c, ok := redact.ClassOf(a.Rule); {
 			case !ok:
 				return fail(file, key+".rule", "unknown rule %q", a.Rule)
 			case c == redact.Hard:
@@ -393,8 +381,6 @@ type Config struct {
 	// ReviewMax and ReviewTTL bound the review store.
 	ReviewMax int
 	ReviewTTL time.Duration
-	// Confirm asks for an interactive yes before an interactive send.
-	Confirm bool
 }
 
 // Review store defaults and limits.
@@ -403,16 +389,6 @@ const (
 	DefaultReviewTTL = 24 * time.Hour
 	maxReviewTTL     = 30 * 24 * time.Hour
 )
-
-// ValidateFile checks one config file's bytes without loading any layer.
-// trusted selects the user-file (true) or project-file (false) key rules.
-func ValidateFile(file string, data []byte, trusted bool) error {
-	spec, err := parse(file, data, trusted)
-	if err != nil {
-		return err
-	}
-	return validate(file, spec)
-}
 
 // Redactor builds the redaction engine for the resolved config.
 func (c *Config) Redactor() (*redact.Redactor, error) {
@@ -434,37 +410,13 @@ func Load(o LoadOptions) (*Config, error) {
 	cfg := &Config{Options: redact.OptionsFromEnv(o.Environ), RuleSource: map[string]string{}}
 	never := append([]string(nil), builtinNeverSend...)
 
-	type layer struct {
-		file    string
-		trusted bool
-		spec    *fileSpec
+	layers, err := loadLayers(o)
+	if err != nil {
+		return nil, err
 	}
-	var layers []layer
-	for _, l := range []struct {
-		file    string
-		trusted bool
-	}{{o.UserPath, true}, {o.ProjectPath, false}} {
-		if l.file == "" {
-			continue
-		}
-		data, missing, err := readRegular(l.file, l.trusted)
-		if err != nil {
-			return nil, err
-		}
-		if missing {
-			continue
-		}
-		spec, err := parse(l.file, data, l.trusted)
-		if err != nil {
-			return nil, err
-		}
-		if err := validate(l.file, spec); err != nil {
-			return nil, err
-		}
-		layers = append(layers, layer{l.file, l.trusted, spec})
-		cfg.Sources = append(cfg.Sources, l.file)
+	for _, layer := range layers {
+		cfg.Sources = append(cfg.Sources, layer.file)
 	}
-
 	ruleOwner := map[string]string{}
 	var globs []string
 	disable := map[string]bool{}
@@ -490,63 +442,10 @@ func Load(o LoadOptions) (*Config, error) {
 		globs = append(globs, s.EnvValues...)
 		never = append(never, s.NeverSend...)
 
-		// Everything below is only reachable from the trusted USER file: parse
-		// rejected these keys in a project file.
-		for _, id := range s.Disable {
-			disable[id] = true
+		if err := cfg.applyLayer(l.spec, o.SaltPath, disable); err != nil {
+			return nil, err
 		}
-		for _, a := range s.Allowlist {
-			pat := a.Regex
-			if a.Literal != "" {
-				pat = regexp.QuoteMeta(a.Literal)
-			}
-			if cfg.Options.Allow == nil {
-				cfg.Options.Allow = map[string][]string{}
-			}
-			ids := allowableSoft
-			if a.Rule != "" {
-				ids = []string{a.Rule}
-			}
-			for _, id := range ids {
-				cfg.Options.Allow[id] = append(cfg.Options.Allow[id], pat)
-			}
-		}
-		if t := s.Tuning; t != nil {
-			if t.EntropyThreshold != nil {
-				cfg.Options.EntropyThreshold = *t.EntropyThreshold
-			}
-			if t.MinTokenLength != nil {
-				cfg.Options.MinTokenLen = *t.MinTokenLength
-			}
-			if t.PathHandling == "keep" {
-				disable[redact.RuleHomePath] = true
-				disable[redact.RuleUserPath] = true
-			}
-		}
-		if s.Review != nil {
-			cfg.Review = *s.Review
-		}
-		if s.Confirm != nil {
-			cfg.Confirm = *s.Confirm
-		}
-		if s.ReviewMax > 0 {
-			cfg.ReviewMax = s.ReviewMax
-		}
-		if s.ReviewTTL != "" {
-			cfg.ReviewTTL, _ = time.ParseDuration(s.ReviewTTL) // checked by validate
-		}
-		if s.Placeholder != "" {
-			switch s.Placeholder {
-			case "label":
-				cfg.Options.Placeholder = redact.LabelPlaceholder
-			case "stable":
-				salt, err := LoadSalt(o.SaltPath)
-				if err != nil {
-					return nil, err
-				}
-				cfg.Options.Placeholder = redact.StablePlaceholder(salt)
-			}
-		}
+
 	}
 	if cfg.ReviewMax == 0 {
 		cfg.ReviewMax = DefaultReviewMax
@@ -554,12 +453,9 @@ func Load(o LoadOptions) (*Config, error) {
 	if cfg.ReviewTTL == 0 {
 		cfg.ReviewTTL = DefaultReviewTTL
 	}
-	// The environment overrides the file for both switches.
+	// The environment overrides the file.
 	if v, ok := envBool(o.Environ, "JEVKIT_REDACT_REVIEW"); ok {
 		cfg.Review = v
-	}
-	if v, ok := envBool(o.Environ, "JEVKIT_REDACT_CONFIRM"); ok {
-		cfg.Confirm = v
 	}
 	if strictFile != "" {
 		cfg.Options.Strict = true
@@ -604,18 +500,102 @@ func Load(o LoadOptions) (*Config, error) {
 // envBool reads a 1/true or 0/false switch from environ; ok is false when it
 // is unset or not a recognised value.
 func envBool(environ []string, name string) (v, ok bool) {
-	for i := len(environ) - 1; i >= 0; i-- {
-		k, val, found := strings.Cut(environ[i], "=")
-		if !found || k != name {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(val)) {
-		case "1", "true", "yes", "on":
-			return true, true
-		case "0", "false", "no", "off":
-			return false, true
-		}
+	val, found := textutil.LookupEnv(environ, name)
+	if !found {
 		return false, false
 	}
-	return false, false
+	return textutil.ParseBool(val)
+}
+
+type layer struct {
+	file    string
+	trusted bool
+	spec    *fileSpec
+}
+
+func loadLayers(o LoadOptions) ([]layer, error) {
+	var layers []layer
+	for _, l := range []struct {
+		file    string
+		trusted bool
+	}{{o.UserPath, true}, {o.ProjectPath, false}} {
+		if l.file == "" {
+			continue
+		}
+		data, missing, err := readRegular(l.file, l.trusted)
+		if err != nil {
+			return nil, err
+		}
+		if missing {
+			continue
+		}
+		spec, err := parse(l.file, data, l.trusted)
+		if err != nil {
+			return nil, err
+		}
+		if err := validate(l.file, spec); err != nil {
+			return nil, err
+		}
+		layers = append(layers, layer{l.file, l.trusted, spec})
+	}
+
+	return layers, nil
+}
+
+func (cfg *Config) applyLayer(s *fileSpec, saltPath string, disable map[string]bool) error {
+	// Everything below is only reachable from the trusted USER file: parse
+	// rejected these keys in a project file.
+	for _, id := range s.Disable {
+		disable[id] = true
+	}
+	for _, a := range s.Allowlist {
+		pat := a.Regex
+		if a.Literal != "" {
+			pat = regexp.QuoteMeta(a.Literal)
+		}
+		if cfg.Options.Allow == nil {
+			cfg.Options.Allow = map[string][]string{}
+		}
+		ids := allowableSoft
+		if a.Rule != "" {
+			ids = []string{a.Rule}
+		}
+		for _, id := range ids {
+			cfg.Options.Allow[id] = append(cfg.Options.Allow[id], pat)
+		}
+	}
+	if t := s.Tuning; t != nil {
+		if t.EntropyThreshold != nil {
+			cfg.Options.EntropyThreshold = *t.EntropyThreshold
+		}
+		if t.MinTokenLength != nil {
+			cfg.Options.MinTokenLen = *t.MinTokenLength
+		}
+		if t.PathHandling == "keep" {
+			disable[redact.RuleHomePath] = true
+			disable[redact.RuleUserPath] = true
+		}
+	}
+	if s.Review != nil {
+		cfg.Review = *s.Review
+	}
+	if s.ReviewMax > 0 {
+		cfg.ReviewMax = s.ReviewMax
+	}
+	if s.ReviewTTL != "" {
+		cfg.ReviewTTL, _ = time.ParseDuration(s.ReviewTTL) // checked by validate
+	}
+	if s.Placeholder != "" {
+		switch s.Placeholder {
+		case "label":
+			cfg.Options.Placeholder = redact.LabelPlaceholder
+		case "stable":
+			salt, err := LoadSalt(saltPath)
+			if err != nil {
+				return err
+			}
+			cfg.Options.Placeholder = redact.StablePlaceholder(salt)
+		}
+	}
+	return nil
 }

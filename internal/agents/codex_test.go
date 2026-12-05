@@ -25,11 +25,8 @@ func TestCodexLookupRegistered(t *testing.T) {
 		t.Fatalf("codex not registered: %+v", got)
 	}
 	caps := got.Capabilities()
-	if !caps.PreTool || !caps.PreToolRewrite || !caps.PostTool {
+	if !caps.PreTool || !caps.PostTool {
 		t.Fatalf("unexpected caps: %+v", caps)
-	}
-	if !caps.OutputReplace {
-		t.Fatalf("codex PostToolUse replacement must be enabled: %+v", caps)
 	}
 }
 
@@ -164,14 +161,8 @@ func TestCodexPostToolCompactsWithReplacementFeedback(t *testing.T) {
 
 	var mu sync.Mutex
 	var recs []usage.HookInvocation
-	c := &agents.Codex{
-		Getenv:         envMap{"JEVKIT_COMPACT": "1"}.Getenv,
-		ThresholdBytes: 200,
-		Asker: codexAsker{response: &jev.Response{Answers: map[string]jev.Answer{
-			"disposition": jev.ChoiceAnswer{Choice: "deterministic-compact", Confidence: 0.99},
-			"outcome":     jev.ChoiceAnswer{Choice: "success", Confidence: 0.99},
-		}}},
-	}
+	// Codex output is compacted by the shell wrapper, never in PostToolUse.
+	c := &agents.Codex{}
 	code := agents.Run(context.Background(), c, agents.EventPostTool, bytes.NewReader(raw), &bytes.Buffer{}, agents.Options{
 		StateDir: t.TempDir(),
 		AppendHook: func(_ string, rec usage.HookInvocation) error {
@@ -209,18 +200,18 @@ func TestCodexPostToolCompactsWithReplacementFeedback(t *testing.T) {
 	}
 }
 
-func TestCodexPostToolFailsOpenWithoutJev(t *testing.T) {
+func TestCodexPostToolPassesOutputThrough(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "hooks", "codex", "posttooluse-bash.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &agents.Codex{Getenv: envMap{"JEVKIT_COMPACT": "1"}.Getenv}
+	c := &agents.Codex{}
 	resp, err := c.HandlePostTool(context.Background(), agents.Request{Raw: raw, Event: agents.EventPostTool})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(bytes.TrimSpace(resp.Body)) != `{}` {
-		t.Fatalf("no Jev client must preserve output, got %s", resp.Body)
+		t.Fatalf("post tool must preserve output, got %s", resp.Body)
 	}
 }
 

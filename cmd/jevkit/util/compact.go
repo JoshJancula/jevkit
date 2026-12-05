@@ -8,16 +8,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 
 	"github.com/spf13/cobra"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/jev"
-	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"gopkg.in/yaml.v3"
 )
@@ -37,7 +39,7 @@ func (a *App) compactInitCmd() *cobra.Command {
 			return app.Failf("create policy directory: %v", err)
 		}
 		body := "# Declarative compaction policy. Hard source/binary protections always win.\nversion: 1\nrules: []\n"
-		if err := app.WriteAtomic(path, []byte(body), 0o600); err != nil {
+		if err := fsutil.WriteFile(path, []byte(body), 0o600); err != nil {
 			return app.Failf("write policy: %v", err)
 		}
 		a.Outf("created %s\n", path)
@@ -152,18 +154,10 @@ func savePolicy(path string, p *compact.Policy, project bool) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	return app.ValidateAndCommit(path, b, 0o600, func(tmp string) error {
+		_, err := compact.LoadPolicy(tmp, project)
 		return err
-	}
-	tmp := path + ".candidate"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp) }()
-	if _, err := compact.LoadPolicy(tmp, project); err != nil {
-		return err
-	}
-	return app.WriteAtomic(path, b, 0o600)
+	})
 }
 
 func (a *App) compactValidateCmd() *cobra.Command {
@@ -230,7 +224,7 @@ func (a *App) compactExplainCmd() *cobra.Command {
 				if err != nil {
 					return app.Failf("resolve input: %v", err)
 				}
-				jr, _ := compact.JevCompact(command, output, "", 0, client, compact.JevOptions{Enabled: true, Policy: p, RawPointer: pointer})
+				jr, _ := compact.JevCompact(cmd.Context(), command, output, "", 0, client, compact.JevOptions{Enabled: true, Policy: p, RawPointer: pointer})
 				body = jr.Body
 			} else {
 				result := compact.Compact(command, output, "", 0, compact.Options{Policy: p})
@@ -289,13 +283,7 @@ func (a *App) compactStatsCmd() *cobra.Command {
 			if !d.Shadow && d.BytesBefore > d.BytesAfter {
 				saved += d.BytesBefore - d.BytesAfter
 			}
-			bucket := int(d.Confidence * 5)
-			if bucket < 0 {
-				bucket = 0
-			}
-			if bucket > 4 {
-				bucket = 4
-			}
+			bucket := min(max(int(d.Confidence*5), 0), 4)
 			histogram[bucket]++
 		}
 		if err := scanner.Err(); err != nil {
@@ -334,7 +322,7 @@ func (a *App) compactEvalCmd() *cobra.Command {
 		if len(cases) == 0 {
 			return app.Failf("corpus is empty: %s", corpusDir)
 		}
-		var asker compact.Asker
+		var asker jev.Asker
 		var policy *compact.Policy
 		var pointer string
 		if withJev {
@@ -366,13 +354,12 @@ func (a *App) compactEvalCmd() *cobra.Command {
 					evalErr = err
 					return original
 				}
-				jr, _ := compact.JevCompact(c.Command, original, "", c.Exit, asker, compact.JevOptions{Enabled: true, AuthoritativeExit: true, RawPointer: pointer, Policy: policy, Runtime: "eval"})
+				jr, _ := compact.JevCompact(cmd.Context(), c.Command, original, "", c.Exit, asker, compact.JevOptions{Enabled: true, AuthoritativeExit: true, RawPointer: pointer, Policy: policy, Runtime: "eval"})
 				if jr.Err != nil {
 					if firstModelError == "" {
 						firstModelError = jr.Err.Error()
 					}
-					var je *jev.Error
-					if errors.As(jr.Err, &je) {
+					if je, ok := errors.AsType[*jev.Error](jr.Err); ok {
 						modelErrors[fmt.Sprintf("%d:%s", je.Code, je.Reason)]++
 					} else {
 						modelErrors["local-decision"]++
@@ -428,7 +415,7 @@ func (a *App) compactCaptureCmd() *cobra.Command {
 		if err != nil {
 			return app.Failf("read original: %v", err)
 		}
-		r, err := redact.New(redact.Options{})
+		_, r, err := a.Redaction(nil)
 		if err != nil {
 			return app.Failf("redactor: %v", err)
 		}
@@ -447,13 +434,7 @@ func (a *App) compactCaptureCmd() *cobra.Command {
 				return app.Failf("redact gold: %v", err)
 			}
 			cleanGold[i] = redacted.Text
-			found := false
-			for _, originalLine := range strings.Split(clean.Text, "\n") {
-				if originalLine == cleanGold[i] {
-					found = true
-					break
-				}
-			}
+			found := slices.Contains(strings.Split(clean.Text, "\n"), cleanGold[i])
 			if !found {
 				return app.Failf("gold line %d is absent from the redacted original", i+1)
 			}

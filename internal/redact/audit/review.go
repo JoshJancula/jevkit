@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 )
 
 // ReviewFileName is the review store's name inside the state directory.
@@ -86,35 +88,10 @@ func (r *Review) save(entries []Entry) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(r.Path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(r.Path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".review-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	fail := func(err error) error {
-		_ = f.Close()
-		_ = os.Remove(name)
-		return err
-	}
-	if err := f.Chmod(0o600); err != nil {
-		return fail(err)
-	}
-	if _, err := f.Write(data); err != nil {
-		return fail(err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, r.Path); err != nil {
-		_ = os.Remove(name)
-		return err
-	}
-	return nil
+	return fsutil.WriteFile(r.Path, data, 0o600)
 }
 
 // Add stores e (stamped now when e.Time is zero), purges expired entries and

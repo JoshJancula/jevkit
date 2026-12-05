@@ -2,7 +2,6 @@ package review
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,9 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
+	"github.com/JoshJancula/jevkit/internal/fsutil"
 
 	"github.com/JoshJancula/jevkit/internal/filelock"
 )
@@ -39,10 +43,7 @@ type Record struct {
 
 var validID = regexp.MustCompile(`^[a-f0-9]{24}$`)
 
-func Hash(content string) string {
-	sum := sha256.Sum256([]byte(content))
-	return hex.EncodeToString(sum[:])
-}
+func Hash(content string) string { return textutil.SHA256Hex([]byte(content)) }
 func SessionKey(runtime, sessionID, conversationID, workspace string) string {
 	if runtime == "cursor" && conversationID != "" {
 		return conversationID
@@ -86,7 +87,7 @@ func Create(stateDir string, rec Record) (Record, error) {
 	if err != nil {
 		return rec, err
 	}
-	if err = atomicWrite(p, raw); err != nil {
+	if err = fsutil.WriteFile(p, raw, 0o600); err != nil {
 		return rec, err
 	}
 	index := pendingPath(stateDir, rec.SessionKey)
@@ -95,7 +96,7 @@ func Create(stateDir string, rec Record) (Record, error) {
 		return rec, err
 	}
 	if _, err = os.Stat(index); errors.Is(err, os.ErrNotExist) {
-		if err = atomicWrite(index, []byte(rec.ID)); err != nil {
+		if err = fsutil.WriteFile(index, []byte(rec.ID), 0o600); err != nil {
 			_ = os.Remove(p)
 			return rec, err
 		}
@@ -169,12 +170,7 @@ func Allowed(stateDir, hash string) bool {
 		return false
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir(stateDir), "injection-allowlist.jsonl"))
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line == hash {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Split(string(raw), "\n"), hash)
 }
 func Resolve(stateDir, id, action, note string) (Record, error) {
 	if action != "allow" && action != "deny" {
@@ -194,9 +190,15 @@ func Resolve(stateDir, id, action, note string) (Record, error) {
 	}
 	rec.Status = map[string]string{"allow": "allowed", "deny": "denied"}[action]
 	rec.Note = note
-	p, _ := path(stateDir, id)
+	p, err := path(stateDir, id)
+	if err != nil {
+		return rec, err
+	}
 	raw, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
+		return rec, err
+	}
+	if err = fsutil.WriteFile(p, raw, 0o600); err != nil {
 		return rec, err
 	}
 	if action == "allow" {
@@ -210,14 +212,11 @@ func Resolve(stateDir, id, action, note string) (Record, error) {
 			return rec, e
 		}
 	}
-	if err = atomicWrite(p, raw); err != nil {
-		return rec, err
-	}
 	index := pendingPath(stateDir, rec.SessionKey)
 	if id, e := os.ReadFile(index); e == nil && string(id) == rec.ID {
 		remaining := pendingForSession(stateDir, rec.SessionKey)
 		if len(remaining) > 0 {
-			if err = atomicWrite(index, []byte(remaining[0].ID)); err != nil {
+			if err = fsutil.WriteFile(index, []byte(remaining[0].ID), 0o600); err != nil {
 				return rec, err
 			}
 		} else {
@@ -238,28 +237,4 @@ func pendingForSession(stateDir, key string) []Record {
 		}
 	}
 	return out
-}
-
-func atomicWrite(path string, raw []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".review-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(f.Name()) }()
-	if err = f.Chmod(0600); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if _, err = f.Write(raw); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
 }

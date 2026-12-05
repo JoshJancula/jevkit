@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 )
@@ -39,14 +41,14 @@ func loadPlanArtifactBundle(store *ledger.Store) (planArtifactBundle, error) {
 		return b, fmt.Errorf("read plan.md: %w", err)
 	}
 	b.Plan = plan
-	b.PlanDigest = adaptive.DigestHex(plan)
+	b.PlanDigest = textutil.SHA256Hex(plan)
 
 	checks, err := store.ReadArtifact(adaptive.ArtifactChecks)
 	if err != nil {
 		checks = emptyChecksBytes()
 	}
 	b.Checks = checks
-	b.ChecksDigest = adaptive.DigestHex(checks)
+	b.ChecksDigest = textutil.SHA256Hex(checks)
 	if err := json.Unmarshal(checks, &b.ChecksFile); err != nil {
 		return b, fmt.Errorf("parse checks.json: %w", err)
 	}
@@ -56,7 +58,7 @@ func loadPlanArtifactBundle(store *ledger.Store) (planArtifactBundle, error) {
 		subtasks = emptySubtasksBytes()
 	}
 	b.Subtasks = subtasks
-	b.SubtasksDigest = adaptive.DigestHex(subtasks)
+	b.SubtasksDigest = textutil.SHA256Hex(subtasks)
 	if err := json.Unmarshal(subtasks, &b.Graph); err != nil {
 		return b, fmt.Errorf("parse subtasks.json: %w", err)
 	}
@@ -83,7 +85,7 @@ func ensurePlanSideArtifacts(store *ledger.Store, st *adaptive.State, maxConcurr
 			return b, err
 		}
 		b.Subtasks = raw
-		b.SubtasksDigest = adaptive.DigestHex(raw)
+		b.SubtasksDigest = textutil.SHA256Hex(raw)
 		b.Graph = graph
 	}
 	if st.ChecksRevision == "" {

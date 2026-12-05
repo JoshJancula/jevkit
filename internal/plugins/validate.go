@@ -150,7 +150,7 @@ func validateJSONSchema(schemasDir, schemaFile string, raw []byte) error {
 }
 
 func checkNoSecrets(name string, raw []byte) error {
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if secretPattern.MatchString(line) {
 			return fmt.Errorf("%s: possible secret material: %s", name, strings.TrimSpace(line))
 		}

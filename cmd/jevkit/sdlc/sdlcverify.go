@@ -7,13 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/ledger"
 	"github.com/JoshJancula/jevkit/internal/sdlc/worker"
 )
 
-// sdlcEnsureVerification is the supervisor-owned verification step that runs
+// ensureVerification is the supervisor-owned verification step that runs
 // after implementation (stage verifying, before assessor assignment). It runs
 // authorized checks against the exact candidate worktree, stores owner-only
 // receipts, and on failure returns the run to implementation with only a
@@ -21,7 +23,7 @@ import (
 //
 // Returns (ran, err). ran is false when verification was already valid for the
 // current worktree identity or there was nothing to do.
-func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, run *ledger.Run) (bool, error) {
+func (a *App) ensureVerification(ctx context.Context, store *ledger.Store, run *ledger.Run) (bool, error) {
 	if run == nil || run.Adaptive == nil {
 		return false, nil
 	}
@@ -33,7 +35,11 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 		return false, nil
 	}
 
-	if err := a.budgetGate(run, mustPolicy(a), "work"); err != nil {
+	pol, perr := a.policy()
+	if perr != nil {
+		return false, perr
+	}
+	if err := a.budgetGate(run, pol, "work"); err != nil {
 		return false, err
 	}
 	stop, err := a.budgetActivity(ctx, *run, run.RunID+"/verification")
@@ -54,7 +60,7 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 	if err := json.Unmarshal(checksRaw, &file); err != nil {
 		return false, app.Failf("parse checks.json: %v", err)
 	}
-	checksDigest := adaptive.DigestHex(checksRaw)
+	checksDigest := textutil.SHA256Hex(checksRaw)
 	if !adaptive.HasArgvChecks(file.Checks) {
 		// Persist an empty/manual skip record once so assessors see explicit state.
 		if run.Verification != nil && run.Verification.Status == adaptive.VerificationStatusSkipped &&
@@ -81,7 +87,7 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 	}
 
 	if argvChecksNeedAuthorization(file.Checks, run.AuthorizedChecksRevision, checksDigest) {
-		st.Pause("command-authorization-required")
+		st.Pause(adaptive.OutcomeCommandAuthorizationRequired)
 		st.PendingReason = "authorize planner-proposed commands before verification; use jevkit sdlc resume " + run.RunID + " --authorize-checks"
 		run.Adaptive = st
 		run.UpdatedAt = a.Clock().UTC().Format("2006-01-02T15:04:05Z")
@@ -122,7 +128,7 @@ func (a *App) sdlcEnsureVerification(ctx context.Context, store *ledger.Store, r
 		return false, app.Failf("verification: %v", err)
 	}
 	if err != nil && result.Record.Status == adaptive.VerificationStatusUnauthorized {
-		st.Pause("command-authorization-required")
+		st.Pause(adaptive.OutcomeCommandAuthorizationRequired)
 		st.PendingReason = err.Error()
 		run.Adaptive = st
 		run.UpdatedAt = a.Clock().UTC().Format("2006-01-02T15:04:05Z")
@@ -153,7 +159,7 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 	}
 
 	st := *run.Adaptive
-	if err := adaptive.ApplyVerificationResult(&st, rec, now); err != nil {
+	if err := adaptive.ApplyVerificationResult(&st, rec); err != nil {
 		return app.Failf("apply verification: %v", err)
 	}
 	run.Adaptive = &st
@@ -168,13 +174,13 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 		Next: map[bool]string{true: "assign assessor", false: "return to implementer with bounded failure summary"}[st.Stage == adaptive.Assessing],
 	})
 	if st.Stage == adaptive.Assessing || st.Stage == adaptive.Done {
-		if err := a.sdlcAdvanceStageFlowAfterVerification(store, run, &st); err != nil {
+		if err := a.advanceStageFlowAfterVerification(store, run, &st); err != nil {
 			return err
 		}
 		st = *run.Adaptive
 	}
 	if st.Stage != adaptive.Assessing && st.Stage != adaptive.Done {
-		a.Outf("run %s: verification %s — %s\n", run.RunID, rec.Status, truncateForOut(rec.Summary, 200))
+		a.Outf("run %s: verification %s — %s\n", run.RunID, rec.Status, textutil.Ellipsis(strings.TrimSpace(rec.Summary), 200))
 		if rec.FailureSummaryPath != "" {
 			a.Outf("  failure summary: %s\n", filepath.Join(store.Dir, "artifacts", filepath.FromSlash(rec.FailureSummaryPath)))
 		}
@@ -182,7 +188,7 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 			return app.Failf("run %s paused after verification %s: %s", run.RunID, rec.Status, st.PendingReason)
 		}
 		// A failed check within budget is the normal revision loop, not a driver
-		// error: returning one here would let sdlcDrive's pause-on-error handler
+		// error: returning one here would let drive's pause-on-error handler
 		// overwrite the implementing stage with implementer-failed.
 		return nil
 	}
@@ -190,29 +196,18 @@ func (a *App) persistVerification(store *ledger.Store, run *ledger.Run, rec adap
 	return nil
 }
 
-func truncateForOut(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if n <= 0 || len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}
-
 func shortHex(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > 12 {
-		return s[:12]
-	}
+	s = textutil.ShortHex(s, 12)
 	if s == "" {
 		return "(none)"
 	}
 	return s
 }
 
-// sdlcVerificationFailureNote tells a retried implementer why the supervisor
+// verificationFailureNote tells a retried implementer why the supervisor
 // rejected its previous revision. Without it the implementer would only see
 // the original task and could resubmit the same candidate.
-func sdlcVerificationFailureNote(store *ledger.Store, run ledger.Run) string {
+func verificationFailureNote(store *ledger.Store, run ledger.Run) string {
 	rec := run.Verification
 	if rec == nil || rec.AllPassed || run.Adaptive == nil || rec.CandidateFingerprint == "" ||
 		rec.CandidateFingerprint != run.Adaptive.DiffRevision {

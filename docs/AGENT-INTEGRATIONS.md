@@ -62,7 +62,7 @@ Installed assets call a private, versioned dispatcher and fail open when Jevkit 
 ## What the integration does
 
 - **MCP tools** let an agent classify requests or failures, rank relevant lines, and ask typed questions. `jevkit mcp status` checks the server. Without a usable API key, tools report that Jev is unavailable so the agent can continue.
-- **Output compaction** can shorten supported tool results. It is off until you set `JEVKIT_COMPACT=1`. Jevkit saves the full original output locally and includes a retrieval path in a compacted result. `JEVKIT_COMPACT_SHADOW=1` measures what it would change without altering agent-visible output.
+- **Output compaction** can shorten supported tool results. It is off until you set `JEVKIT_COMPACT=1`. Jevkit saves the full original output locally and includes a retrieval path in a compacted result. Saved originals are deleted after seven days. `JEVKIT_COMPACT_SHADOW=1` measures what it would change without altering agent-visible output.
 - **Command checks** inspect supported shell calls before execution. They are a [path and command guard](SECURITY-CHECK.md), not an operating-system sandbox. OpenCode shell calls are not policy-checked in this version.
 - **SDLC capability matrix**: `jevkit sdlc agents capabilities` reports, per installed CLI runtime, what jevkit's SDLC worker actually does — whether read-only execution is enforced (and why not, when it isn't), the writable-invocation approval argument, any permission-bypass flag such as Antigravity's `--dangerously-skip-permissions`, whether the pre-tool hook covers shell calls, session resume, and a CLI version obtained by actually running the binary, not just a PATH lookup.
 

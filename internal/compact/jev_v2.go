@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 	"github.com/JoshJancula/jevkit/internal/registry"
@@ -17,7 +19,8 @@ import (
 var budgetLines = [6]int{8, 20, 48, 140, 400, 0}
 var budgetBytes = [6]int{512, 1536, 4096, 12288, 40960, 0}
 
-func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOptions, base Result) (JevResult, Result) {
+func compactV2(ctx context.Context, command, stdout, stderr string, exit int, asker jev.Asker, opts JevOptions, base Result) (JevResult, Result) {
+	ctx = audit.WithSubjects(ctx, command)
 	original := joinStreams(stdout, stderr)
 	if opts.Policy != nil {
 		if rule := opts.Policy.Match(command, original); rule != nil {
@@ -30,18 +33,26 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 		}
 		return JevResult{Body: joinStreams(base.Stdout, base.Stderr), Err: err}, base
 	}
-	r, err := redact.New(redact.Options{})
-	if err != nil {
-		return fallback(err)
+	if pattern, ok := opts.NeverSend.Match(command); ok {
+		return fallback(fmt.Errorf("not sent: command matches never_send pattern %q", pattern))
+	}
+	r := opts.Redactor
+	if r == nil {
+		var err error
+		if r, err = redact.New(redact.Options{}); err != nil {
+			return fallback(err)
+		}
 	}
 	redacted, err := r.Apply(original)
 	if err != nil {
 		return fallback(err)
 	}
+	audit.Note(ctx, original, redacted.Text, redacted.Hits)
 	redactedCommand, err := r.Apply(command)
 	if err != nil {
 		return fallback(err)
 	}
+	audit.Note(ctx, command, redactedCommand.Text, redactedCommand.Hits)
 	lines := splitLines(redacted.Text)
 	if len(lines) == 0 {
 		return fallback(fmt.Errorf("empty output"))
@@ -58,9 +69,13 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 	if err != nil {
 		return fallback(err)
 	}
-	markers, firstMarker, middleMarkers := markerStats(lines)
+	preserve := make([]bool, len(lines))
+	for i, line := range lines {
+		preserve[i] = shouldPreserve(line)
+	}
+	markers, firstMarker, middleMarkers := markerStats(lines, preserve)
 	state := triageState(redactedCommand.Text, exit, opts, lines, markers, firstMarker, middleMarkers)
-	resp, err := asker.Ask(context.Background(), jev.Request{QuestionSetID: set.ID, State: state, Questions: questions})
+	resp, err := asker.Ask(ctx, jev.Request{QuestionSetID: set.ID, State: state, Questions: questions})
 	if err != nil {
 		return fallback(fmt.Errorf("triage unavailable: %w", err))
 	}
@@ -105,42 +120,10 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 	selected := make(map[int]bool)
 	var salientDecision *registry.Decision
 	switch locus {
-	case "tail":
-		selectTail(lines, selected, budgetLines[level])
-		for i := 0; i < len(lines)-budgetLines[level]; i++ {
-			if shouldPreserve(lines[i]) {
-				locus = "first-failure"
-				break
-			}
-		}
-	case "head":
-		if kind != "help-usage" && kind != "version-probe" && outcome != "success" && outcome != "no-op" {
-			locus = "first-failure"
-		}
-		selectHead(lines, selected, budgetLines[level])
-		for i := budgetLines[level]; i < len(lines); i++ {
-			if shouldPreserve(lines[i]) {
-				locus = "first-failure"
-				break
-			}
-		}
-	case "nowhere":
-		retainedTail := min(2, budgetLines[level])
-		if exit != 0 || !opts.AuthoritativeExit || (outcome != "success" && outcome != "no-op") || level > 1 || kind == "data-query" || kind == "log-stream" || kind == "help-usage" || kind == "migration-schema" || kind == "deploy-infra" {
-			locus = "tail"
-		} else {
-			for i, line := range lines {
-				if errorRE.MatchString(line) || (summaryRE.MatchString(line) && i < len(lines)-retainedTail) {
-					locus = "tail"
-					break
-				}
-			}
-		}
-		if locus == "nowhere" {
-			selectTail(lines, selected, retainedTail)
-		}
+	case "tail", "head", "nowhere":
+		locus, selected = selectV2Ends(locus, outcome, kind, level, exit, opts.AuthoritativeExit, lines, preserve)
 	case "scattered":
-		selected, salientDecision, err = selectSalient(asker, reg, redactedCommand.Text, exit, lines, firstMarker, budgetLines[level], set.Policy, opts)
+		selected, salientDecision, err = selectSalient(ctx, asker, reg, redactedCommand.Text, exit, lines, firstMarker, budgetLines[level], set.Policy, opts)
 		if err != nil {
 			if salientDecision != nil {
 				fallbackBody := joinStreams(base.Stdout, base.Stderr)
@@ -178,8 +161,8 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 	// A locally recognizable diagnostic line is never discarded on the model
 	// path. Scattered selection can add it within the registered budget; other
 	// loci fall back to the deterministic tier when their claim is falsified.
-	for i, line := range lines {
-		if !shouldPreserve(line) || selected[i] {
+	for i := range lines {
+		if !preserve[i] || selected[i] {
 			continue
 		}
 		if locus != "scattered" || len(selected) >= budgetLines[level] {
@@ -202,14 +185,14 @@ func compactV2(command, stdout, stderr string, exit int, asker Asker, opts JevOp
 	return JevResult{Body: body, Used: true}, Result{Stdout: body, Compacted: true, StdoutCompacted: true, Family: base.Family, Status: StatusCompacted, ExitStatus: exit}
 }
 
-func markerStats(lines []string) (count, first, middle int) {
+func markerStats(lines []string, preserve []bool) (count, first, middle int) {
 	first = -1
 	firstFailure := -1
 	for i, line := range lines {
 		if firstFailure < 0 && errorRE.MatchString(line) {
 			firstFailure = i
 		}
-		if shouldPreserve(line) {
+		if preserve[i] {
 			count++
 			if first < 0 {
 				first = i
@@ -292,7 +275,7 @@ func renderV2(lines []string, selected map[int]bool, locus, outcome, kind string
 	return text, true
 }
 
-func selectSalient(asker Asker, reg *registry.Registry, command string, exit int, lines []string, firstMarker, maxSelected int, policy registry.Policy, opts JevOptions) (map[int]bool, *registry.Decision, error) {
+func selectSalient(ctx context.Context, asker jev.Asker, reg *registry.Registry, command string, exit int, lines []string, firstMarker, maxSelected int, policy registry.Policy, opts JevOptions) (map[int]bool, *registry.Decision, error) {
 	set, ok := reg.Set("compaction.salient-lines.v2")
 	if !ok {
 		return nil, nil, fmt.Errorf("salient registry missing")
@@ -317,7 +300,7 @@ func selectSalient(asker Asker, reg *registry.Registry, command string, exit int
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := asker.Ask(context.Background(), jev.Request{QuestionSetID: set.ID, State: strings.Join(state, "\n"), Questions: questions})
+	resp, err := asker.Ask(ctx, jev.Request{QuestionSetID: set.ID, State: strings.Join(state, "\n"), Questions: questions})
 	if err != nil {
 		return nil, nil, fmt.Errorf("salient selection unavailable: %w", err)
 	}
@@ -378,6 +361,10 @@ func candidateIndices(lines []string, cap int) []int {
 	if cap <= 0 {
 		cap = 1
 	}
+	classes := make([]*patternClass, len(lines))
+	for i, line := range lines {
+		classes[i] = classOf(line)
+	}
 	chosen := make(map[int]bool)
 	shapes := make(map[string]bool)
 	for i, line := range lines {
@@ -388,11 +375,9 @@ func candidateIndices(lines []string, cap int) []int {
 		if !shapes[shape] {
 			shapes[shape], chosen[i] = true, true
 		}
-		if cls := classOf(line); cls != nil {
-			if i == 0 || classOf(lines[i-1]) == nil || classOf(lines[i-1]).id != cls.id {
-				chosen[i] = true
-			}
-			if i == len(lines)-1 || classOf(lines[i+1]) == nil || classOf(lines[i+1]).id != cls.id {
+		// Keep the first and last line of each run of one class.
+		if cls := classes[i]; cls != nil {
+			if i == 0 || classes[i-1] != cls || i == len(lines)-1 || classes[i+1] != cls {
 				chosen[i] = true
 			}
 		}
@@ -452,4 +437,46 @@ func logCompactDecision(opts JevOptions, dec registry.Decision, family string, b
 	dec.LinesBefore, dec.LinesAfter = linesBefore, linesAfter
 	dec.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	_ = registry.AppendDecision(opts.StateDir, dec)
+}
+
+func selectV2Ends(locus, outcome, kind string, level, exit int, authoritative bool, lines []string, preserve []bool) (string, map[int]bool) {
+	selected := map[int]bool{}
+	switch locus {
+	case "tail":
+		selectTail(lines, selected, budgetLines[level])
+		for i := 0; i < len(lines)-budgetLines[level]; i++ {
+			if preserve[i] {
+				locus = "first-failure"
+				break
+			}
+		}
+	case "head":
+		if kind != "help-usage" && kind != "version-probe" && outcome != "success" && outcome != "no-op" {
+			locus = "first-failure"
+		}
+		selectHead(lines, selected, budgetLines[level])
+		for i := budgetLines[level]; i < len(lines); i++ {
+			if preserve[i] {
+				locus = "first-failure"
+				break
+			}
+		}
+	case "nowhere":
+		retainedTail := min(2, budgetLines[level])
+		if exit != 0 || !authoritative || (outcome != "success" && outcome != "no-op") || level > 1 || kind == "data-query" || kind == "log-stream" || kind == "help-usage" || kind == "migration-schema" || kind == "deploy-infra" {
+			locus = "tail"
+		} else {
+			for i, line := range lines {
+				if errorRE.MatchString(line) || (summaryRE.MatchString(line) && i < len(lines)-retainedTail) {
+					locus = "tail"
+					break
+				}
+			}
+		}
+		if locus == "nowhere" {
+			selectTail(lines, selected, retainedTail)
+		}
+
+	}
+	return locus, selected
 }

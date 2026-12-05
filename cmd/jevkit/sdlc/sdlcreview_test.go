@@ -2,14 +2,14 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -33,7 +33,7 @@ func startReviewRun(t *testing.T, a *App, executor *fakeSDLCExecutor) string {
 	}
 	id := strings.Fields(out)[1]
 	// plan → implement → verify, leaving the run in assessing for the reviewer.
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		stored, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 		if err != nil {
 			t.Fatal(err)
@@ -140,7 +140,7 @@ func TestLegacyReviewStreamRecoversOnceWithVerifiedBinding(t *testing.T) {
 		t.Fatalf("recovery record: %+v", stored.ReviewRecovery)
 	}
 	patch, _ := store.ReadArtifact("patch.diff")
-	if got := stored.ReviewRecovery.Revision; got != fmt.Sprintf("%x", sha256.Sum256(patch)) {
+	if got := stored.ReviewRecovery.Revision; got != textutil.SHA256Hex(patch) {
 		t.Fatalf("digest %s", got)
 	}
 }

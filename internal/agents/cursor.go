@@ -6,6 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
+	"github.com/JoshJancula/jevkit/internal/jev"
+
 	"github.com/JoshJancula/jevkit/internal/compact"
 	"github.com/JoshJancula/jevkit/internal/registry"
 	"github.com/JoshJancula/jevkit/internal/security/config"
@@ -45,6 +50,11 @@ var (
 // is NOT agent-visible (telemetry only). Native Read/Grep/Glob and MCP:*
 // results may be replaced via updated_tool_output / updated_mcp_tool_output.
 type Cursor struct {
+	runtimeBase
+	// Redactor and NeverSend apply the user's redaction config to
+	// compaction requests; nil uses the built-in rules.
+	Redactor  *redact.Redactor
+	NeverSend *redactconfig.NeverSend
 	// Binary is the jevkit executable name/path used in rewrites and install
 	// commands. Empty means "jevkit".
 	Binary string
@@ -55,7 +65,7 @@ type Cursor struct {
 	// ThresholdBytes overrides the compact threshold; zero uses the default.
 	ThresholdBytes int
 	// Asker is the optional jev ranked-line tier; nil is deterministic-only.
-	Asker compact.Asker
+	Asker jev.Asker
 	// StateDir is forwarded to compact shadow logging.
 	StateDir        string
 	Policy          *compact.Policy
@@ -76,10 +86,8 @@ func (c *Cursor) Name() string { return CursorName }
 
 func (c *Cursor) Capabilities() Capabilities {
 	return Capabilities{
-		PreTool:        true,
-		PreToolRewrite: true,
-		PostTool:       true,
-		OutputReplace:  true, // native + MCP; Shell post is telemetry-only
+		PreTool:  true,
+		PostTool: true,
 	}
 }
 
@@ -152,7 +160,7 @@ func (c *Cursor) HandlePostTool(ctx context.Context, req Request) (Response, err
 	if strings.EqualFold(event, "afterShellExecution") {
 		return passthrough, nil
 	}
-	if event != "" && !strings.EqualFold(event, "postToolUse") && event != "PostToolUse" {
+	if event != "" && !strings.EqualFold(event, "postToolUse") {
 		return passthrough, nil
 	}
 
@@ -165,14 +173,12 @@ func (c *Cursor) HandlePostTool(ctx context.Context, req Request) (Response, err
 	if c.Security != nil && c.Security.Injection.Mode != "off" && isCursorMCPTool(tool) {
 		if value, _, ok := extractCursorToolOutput(payload.ToolOutput); ok {
 			key, workspace := hookSession(req.Raw, CursorName)
-			pointer, e := storeRawResult(c.StateDir, CursorName, value)
+			pointer, e := StoreRawResult(c.StateDir, CursorName, value)
 			if e == nil {
 				if rec, halt := scanToolOutput(ctx, c.Security, c.SecurityDecider, CursorName, tool, string(payload.ToolInput), value, workspace, key, pointer); halt {
-					updated, e := replaceCursorToolOutputText(json.RawMessage(`{}`), reviewNotice(rec.ID))
-					if e == nil {
-						body, _ := json.Marshal(map[string]any{"updated_mcp_tool_output": updated})
-						return Response{Body: body, Deny: true, Outcome: OutcomeHalt}, nil
-					}
+					updated := replaceCursorToolOutputText(json.RawMessage(`{}`), reviewNotice(rec.ID))
+					body, _ := json.Marshal(map[string]any{"updated_mcp_tool_output": updated})
+					return Response{Body: body, Deny: true, Outcome: OutcomeHalt}, nil
 				}
 			}
 		}
@@ -181,31 +187,22 @@ func (c *Cursor) HandlePostTool(ctx context.Context, req Request) (Response, err
 		return passthrough, nil
 	}
 
-	switch {
-	case isCursorMCPTool(tool):
-		return c.compactMCPResult(passthrough, payload)
-	default:
+	if !isCursorMCPTool(tool) {
 		return passthrough, nil
 	}
+	return c.compactMCPResult(ctx, passthrough, payload)
 }
 
-func (c *Cursor) HandleStop(ctx context.Context, req Request) (Response, error) {
-	return Response{Body: c.Passthrough(EventStop)}, nil
-}
-
-func (c *Cursor) compactMCPResult(passthrough Response, payload cursorPostPayload) (Response, error) {
+func (c *Cursor) compactMCPResult(ctx context.Context, passthrough Response, payload cursorPostPayload) (Response, error) {
 	text, output, ok := extractCursorToolOutput(payload.ToolOutput)
 	if !ok {
 		return passthrough, nil
 	}
-	compacted, ok := c.compactText(payload.ToolName, text)
+	compacted, ok := c.compactText(ctx, payload.ToolName, text)
 	if !ok {
 		return passthrough, nil
 	}
-	updated, err := replaceCursorToolOutputText(output, compacted)
-	if err != nil {
-		return passthrough, nil
-	}
+	updated := replaceCursorToolOutputText(output, compacted)
 	body, err := json.Marshal(map[string]any{"updated_mcp_tool_output": updated})
 	if err != nil {
 		return passthrough, nil
@@ -213,8 +210,8 @@ func (c *Cursor) compactMCPResult(passthrough Response, payload cursorPostPayloa
 	return Response{Body: body}, nil
 }
 
-func (c *Cursor) compactText(toolName, text string) (string, bool) {
-	pointer, err := storeRawResult(c.StateDir, CursorName, text)
+func (c *Cursor) compactText(ctx context.Context, toolName, text string) (string, bool) {
+	pointer, err := StoreRawResult(c.StateDir, CursorName, text)
 	if err != nil {
 		return "", false
 	}
@@ -226,8 +223,10 @@ func (c *Cursor) compactText(toolName, text string) (string, bool) {
 		RawPointer:     pointer,
 		Runtime:        CursorName,
 		Policy:         c.Policy,
+		Redactor:       c.Redactor,
+		NeverSend:      c.NeverSend,
 	}
-	_, result := compact.JevCompact(toolName, text, "", 0, c.Asker, opts)
+	_, result := compact.JevCompact(ctx, toolName, text, "", 0, c.Asker, opts)
 	if !result.Compacted || c.shadow() {
 		return "", false
 	}
@@ -272,10 +271,8 @@ type cursorPostPayload struct {
 }
 
 func isCursorMCPTool(name string) bool {
-	n := strings.TrimSpace(name)
-	return strings.HasPrefix(n, "MCP:") ||
-		strings.HasPrefix(n, "mcp__") ||
-		strings.HasPrefix(strings.ToLower(n), "mcp:")
+	n := strings.ToLower(strings.TrimSpace(name))
+	return strings.HasPrefix(n, "mcp:") || strings.HasPrefix(n, "mcp__")
 }
 
 // extractCursorToolOutput pulls the model-visible text from a Cursor
@@ -311,99 +308,68 @@ func extractCursorToolOutput(raw json.RawMessage) (text string, output json.RawM
 	return text, raw, true
 }
 
+// cursorTextPaths are where Cursor tool output carries its model-visible
+// text, in lookup order. Reading and replacing share this table so compacted
+// text always overwrites the field it was made from.
+var cursorTextPaths = [][]string{
+	{"content"},
+	{"file", "content"},
+	{"success", "content"},
+	{"result", "success", "content"},
+	{"text"},
+	{"output"},
+	{"stdout"},
+}
+
+// cursorTextField finds the first non-empty text field in obj. For a content
+// array it returns the first item, whose "text" holds the value.
+func cursorTextField(obj map[string]any) (parent map[string]any, key string, ok bool) {
+	if arr, isArr := obj["content"].([]any); isArr && len(arr) > 0 {
+		if m, isMap := arr[0].(map[string]any); isMap {
+			if s, _ := m["text"].(string); s != "" {
+				return m, "text", true
+			}
+		}
+	}
+	for _, path := range cursorTextPaths {
+		parent = obj
+		for _, k := range path[:len(path)-1] {
+			if parent, ok = parent[k].(map[string]any); !ok {
+				break
+			}
+		}
+		if parent == nil {
+			continue
+		}
+		key = path[len(path)-1]
+		if s, _ := parent[key].(string); s != "" {
+			return parent, key, true
+		}
+	}
+	return nil, "", false
+}
+
 func cursorOutputText(obj map[string]any) (string, bool) {
-	if s, ok := obj["content"].(string); ok && s != "" {
-		return s, true
-	}
-	if arr, ok := obj["content"].([]any); ok && len(arr) > 0 {
-		if m, ok := arr[0].(map[string]any); ok {
-			if s, ok := m["text"].(string); ok && s != "" {
-				return s, true
-			}
-		}
-	}
-	if file, ok := obj["file"].(map[string]any); ok {
-		if s, ok := file["content"].(string); ok && s != "" {
-			return s, true
-		}
-	}
-	if success, ok := obj["success"].(map[string]any); ok {
-		if s, ok := success["content"].(string); ok && s != "" {
-			return s, true
-		}
-	}
-	if result, ok := obj["result"].(map[string]any); ok {
-		if success, ok := result["success"].(map[string]any); ok {
-			if s, ok := success["content"].(string); ok && s != "" {
-				return s, true
-			}
-		}
-	}
-	if s, ok := obj["text"].(string); ok && s != "" {
-		return s, true
-	}
-	if s, ok := obj["output"].(string); ok && s != "" {
-		return s, true
-	}
-	if s, ok := obj["stdout"].(string); ok && s != "" {
-		return s, true
-	}
-	return "", false
-}
-
-func replaceCursorToolOutputText(original json.RawMessage, text string) (any, error) {
-	var obj map[string]any
-	if err := json.Unmarshal(original, &obj); err != nil {
-		// Bare string output: wrap as content object.
-		return map[string]any{"content": text}, nil
-	}
-	switch {
-	case hasStringField(obj, "content"):
-		obj["content"] = text
-	case hasContentArray(obj):
-		arr, _ := obj["content"].([]any)
-		if len(arr) == 0 {
-			obj["content"] = []any{map[string]any{"type": "text", "text": text}}
-		} else if m, ok := arr[0].(map[string]any); ok {
-			m["text"] = text
-			arr[0] = m
-			obj["content"] = arr
-		} else {
-			obj["content"] = []any{map[string]any{"type": "text", "text": text}}
-		}
-	case hasNestedString(obj, "file", "content"):
-		file, _ := obj["file"].(map[string]any)
-		file["content"] = text
-		obj["file"] = file
-	case hasNestedString(obj, "success", "content"):
-		success, _ := obj["success"].(map[string]any)
-		success["content"] = text
-		obj["success"] = success
-	case obj["stdout"] != nil:
-		obj["stdout"] = text
-	default:
-		obj["content"] = text
-	}
-	return obj, nil
-}
-
-func hasStringField(obj map[string]any, key string) bool {
-	_, ok := obj[key].(string)
-	return ok
-}
-
-func hasContentArray(obj map[string]any) bool {
-	_, ok := obj["content"].([]any)
-	return ok
-}
-
-func hasNestedString(obj map[string]any, a, b string) bool {
-	inner, ok := obj[a].(map[string]any)
+	parent, key, ok := cursorTextField(obj)
 	if !ok {
-		return false
+		return "", false
 	}
-	_, ok = inner[b].(string)
-	return ok
+	return parent[key].(string), true
+}
+
+// replaceCursorToolOutputText puts text where cursorOutputText found the
+// original, or in "content" when there was none.
+func replaceCursorToolOutputText(original json.RawMessage, text string) any {
+	var obj map[string]any
+	if err := json.Unmarshal(original, &obj); err != nil || obj == nil {
+		return map[string]any{"content": text}
+	}
+	if parent, key, ok := cursorTextField(obj); ok {
+		parent[key] = text
+	} else {
+		obj["content"] = text
+	}
+	return obj
 }
 
 func mustJSONString(s string) []byte {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,11 +9,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact/audit"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/jev"
 	"github.com/JoshJancula/jevkit/internal/redact"
 )
 
-// readInputSource reads path (or stdin, for "-"), bounded by maxTestInput.
+// ReadInputSource reads path (or stdin, for "-"), bounded by maxTestInput.
 func ReadInputSource(a *App, path string) (string, error) {
 	in := a.Stdin
 	if path != "-" {
@@ -33,33 +38,29 @@ func ReadInputSource(a *App, path string) (string, error) {
 	return string(data), nil
 }
 
-// redactText redacts a State or Instructions value: literal JSON text (the
+// RedactText redacts a State or Instructions value: literal JSON text (the
 // same shapes wireText treats as literal) is redacted recursively while
 // preserving its JSON shape; anything else is redacted as a plain string,
-// matching how the value will actually reach the wire.
-func RedactText(r *redact.Redactor, s string) (string, error) {
+// matching how the value will actually reach the wire. The redaction is
+// noted on ctx for the audit log.
+func RedactText(ctx context.Context, r *redact.Redactor, s string) (string, error) {
 	if jev.IsLiteralJSON(s) {
-		out, err := RedactRawJSON(r, json.RawMessage(strings.TrimSpace(s)))
+		out, hits, err := r.ApplyJSON([]byte(strings.TrimSpace(s)))
 		if err != nil {
 			return "", err
 		}
+		audit.Note(ctx, s, string(out), hits)
 		return string(out), nil
 	}
 	res, err := r.Apply(s)
 	if err != nil {
 		return "", err
 	}
+	audit.Note(ctx, s, res.Text, res.Hits)
 	return res.Text, nil
 }
 
-func Truthy(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
+func Truthy(value string) bool { return textutil.Truthy(value) }
 
 func OrUnknown(s string) string {
 	if s == "" {
@@ -100,7 +101,7 @@ func FormatInt(n int64) string {
 	return string(formatted)
 }
 
-// maxTestInput bounds what `redact test` reads.
+// MaxTestInput bounds what `redact test` reads.
 const MaxTestInput = 8 << 20
 
 func RedactRawJSON(r *redact.Redactor, raw json.RawMessage) (json.RawMessage, error) {
@@ -112,4 +113,19 @@ func RedactRawJSON(r *redact.Redactor, raw json.RawMessage) (json.RawMessage, er
 		return nil, err
 	}
 	return out, nil
+}
+
+// PrintJSON writes an indented JSON value followed by a newline.
+func (a *App) PrintJSON(v any) error {
+	enc := json.NewEncoder(a.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// ValidateFormat checks the common CLI output formats.
+func ValidateFormat(format string) error {
+	if format != "text" && format != "json" {
+		return Usagef("--format must be text or json")
+	}
+	return nil
 }

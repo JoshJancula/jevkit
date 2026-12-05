@@ -2,13 +2,14 @@ package sdlc
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
@@ -19,8 +20,8 @@ import (
 
 // A root run and up to three child levels may compose SDLC workflows. Child
 // assignments, revisions, and reported cost count against the parent's budget.
-const sdlcMaxChildDepth = 3
-const sdlcMaxChildRuns = 8
+const maxChildDepth = 3
+const maxChildRuns = 8
 
 func (a *App) validateSpawnTargets(wf availableWorkflow) error {
 	if wf.Builtin {
@@ -45,7 +46,7 @@ func (a *App) validateSpawnTargets(wf availableWorkflow) error {
 	return nil
 }
 
-func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.Store) error {
+func (a *App) driveSpawn(ctx context.Context, runID string, store *ledger.Store) error {
 	var childID string
 	var remaining time.Duration
 	err := store.WithRunLock(func() error {
@@ -68,7 +69,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			if transition.ChildRunID == "" {
 				continue
 			}
-			previous, err := ledger.Open(a.SDLCRunsDir(), transition.ChildRunID).ReadRun()
+			previous, err := a.RunStore(transition.ChildRunID).ReadRun()
 			if err != nil {
 				return app.Failf("read previous child run: %v", err)
 			}
@@ -76,7 +77,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 				return a.pauseSpawnLocked(parent, store, "workflow-target-repeated")
 			}
 		}
-		policy, _, err := a.sdlcEnrollment()
+		policy, _, err := a.enrollment()
 		if err != nil {
 			return app.Failf("%v", err)
 		}
@@ -85,9 +86,9 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			return app.Failf("%v", err)
 		}
 		if remaining <= 0 {
-			return a.pauseSpawnLocked(parent, store, "run-time-budget-exhausted")
+			return a.pauseSpawnLocked(parent, store, adaptive.OutcomeRunTimeBudgetExhausted)
 		}
-		if parent.Depth >= sdlcMaxChildDepth {
+		if parent.Depth >= maxChildDepth {
 			return a.pauseSpawnLocked(parent, store, "workflow-depth-exhausted")
 		}
 		if err := a.budgetGate(&parent, policy, "child"); err != nil {
@@ -98,7 +99,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			return nil
 		}
 		childID = fmt.Sprintf("%s-c%d", runID, parent.StageFlow.Steps)
-		childStore := ledger.Open(a.SDLCRunsDir(), childID)
+		childStore := a.RunStore(childID)
 		if child, err := childStore.ReadRun(); err == nil {
 			if child.ParentRunID != runID || child.Depth != parent.Depth+1 {
 				return app.Failf("child run ID %s is already in use", childID)
@@ -126,7 +127,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 		return err
 	}
 	a.progressFlush()
-	childStore := ledger.Open(a.SDLCRunsDir(), childID)
+	childStore := a.RunStore(childID)
 	child, err := childStore.ReadRun()
 	if err != nil {
 		return app.Failf("read child run: %v", err)
@@ -134,7 +135,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 	var driveErr error
 	if child.Adaptive != nil && (child.Adaptive.Role() != "" || child.Adaptive.Stage == "question" || child.Adaptive.Stage == "spawn" || child.Adaptive.Stage == adaptive.Verifying) {
 		stepCtx, cancel := context.WithTimeout(ctx, remaining)
-		driveErr = a.sdlcDrive(stepCtx, childID)
+		driveErr = a.drive(stepCtx, childID)
 		cancel()
 		child, err = childStore.ReadRun()
 		if err != nil {
@@ -147,6 +148,90 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 	if child.Adaptive.Stage != adaptive.Done && child.Adaptive.Stage != adaptive.Paused {
 		return driveErr
 	}
+	return a.finishSpawn(runID, childID, store, child, driveErr)
+}
+
+func (a *App) pauseSpawnLocked(parent ledger.Run, store *ledger.Store, reason string) error {
+	parent.Adaptive.Pause(reason)
+	parent.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
+	if err := store.WriteRun(parent); err != nil {
+		return app.Failf("store parent pause: %v", err)
+	}
+	a.Outf("  workflow stage %s: paused (%s)\n", parent.StageFlow.Current, reason)
+	return app.Failf("run %s paused: %s", parent.RunID, reason)
+}
+
+func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID string, store *ledger.Store) error {
+	target, err := a.resolveWorkflowByName(name)
+	if err != nil {
+		return err
+	}
+	for ancestor := parent; ; {
+		if ancestor.Workflow == target.Name {
+			return fmt.Errorf("workflow %q is already in the parent ancestry", target.Name)
+		}
+		if ancestor.ParentRunID == "" {
+			break
+		}
+		ancestor, err = a.RunStore(ancestor.ParentRunID).ReadRun()
+		if err != nil {
+			return fmt.Errorf("read ancestor run: %w", err)
+		}
+	}
+	if !target.Builtin {
+		if err := a.validateSpawnTargets(target); err != nil {
+			return err
+		}
+	}
+	pf, err := a.preflight(parent.Adaptive.Profile, a.cliReach())
+	if err != nil {
+		return fmt.Errorf("child workflow cannot start under policy %s: %w", parent.Adaptive.Profile, err)
+	}
+	if len(pf.Missing) > 0 {
+		return fmt.Errorf("child workflow cannot start under policy %s: %s", parent.Adaptive.Profile, strings.Join(pf.Missing, "; "))
+	}
+	quorum := max(parent.Adaptive.Quorum, pf.Quorum)
+	if enrollment.DistinctBindings(pf.Roles["assessor"]) < quorum {
+		return fmt.Errorf("child workflow needs %d independent eligible assessors", quorum)
+	}
+	policy, _, err := a.enrollment()
+	if err != nil {
+		return err
+	}
+	concurrent := min(parent.Adaptive.MaxConcurrent, policy.MaxConcurrent)
+	st, err := adaptive.New(target.Name, parent.Adaptive.Profile, quorum, concurrent, max(1, parent.Adaptive.MaxRevisions))
+	if err != nil {
+		return err
+	}
+	st.TreeBudget = true
+	st.MaxAssignments = parent.Adaptive.MaxAssignments
+	st.MaxEstimatedCostUSD = parent.Adaptive.MaxEstimatedCostUSD
+	var flow *stageflow.State
+	if !target.Builtin {
+		f, err := stageflow.New(*target.W, &st)
+		if err != nil {
+			return err
+		}
+		flow = &f
+	}
+	task := parent.Task
+	if objective != "" {
+		task += "\n\nSubworkflow objective: " + objective
+	}
+	now := a.Clock().UTC().Format(time.RFC3339)
+	child := ledger.Run{RunID: childID, WorkDir: parent.WorkDir, AllowRead: append([]string(nil), parent.AllowRead...), ParentRunID: parent.RunID, Depth: parent.Depth + 1, Workflow: target.Name, Task: task, CreatedAt: now, UpdatedAt: now, Adaptive: &st, StageFlow: flow, RequirePlanApproval: parent.RequirePlanApproval, DelegateBuiltins: parent.DelegateBuiltins, SessionStrategy: parent.SessionStrategy, RuntimeIntegration: parent.RuntimeIntegration}
+	if !target.Builtin {
+		raw, err := os.ReadFile(target.Path)
+		if err != nil {
+			return err
+		}
+		child.GraphSHA256 = textutil.SHA256Hex(raw)
+	}
+	return store.WriteRun(child)
+}
+
+func (a *App) finishSpawn(runID, childID string, store *ledger.Store, child ledger.Run, driveErr error) error {
+	childStore := a.RunStore(childID)
 	if child.Adaptive.Stage == adaptive.Paused && adaptive.BudgetPause(child.Adaptive.Outcome) {
 		return store.WithRunLock(func() error {
 			parent, err := store.ReadRun()
@@ -157,7 +242,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			return store.WriteRun(parent)
 		})
 	}
-	if child.Adaptive.Stage == adaptive.Paused && child.Adaptive.Outcome == "plan-approval-required" {
+	if child.Adaptive.Stage == adaptive.Paused && child.Adaptive.Outcome == adaptive.OutcomePlanApprovalRequired {
 		return store.WithRunLock(func() error {
 			parent, err := store.ReadRun()
 			if err != nil {
@@ -166,7 +251,7 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 			parent.Adaptive.PendingDecision = "child-plan-approval"
 			parent.Adaptive.PendingPhase = "spawn"
 			parent.Adaptive.PendingReason = "Review and approve the plan for child run " + childID + "."
-			parent.Adaptive.Pause("child-plan-approval-required")
+			parent.Adaptive.Pause(adaptive.OutcomeChildPlanApprovalRequired)
 			parent.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
 			return store.WriteRun(parent)
 		})
@@ -227,89 +312,4 @@ func (a *App) sdlcDriveSpawn(ctx context.Context, runID string, store *ledger.St
 		a.Outf("  workflow %s: %s → %s (run %s)\n", child.Workflow, outcome, parent.StageFlow.Current, childID)
 		return nil
 	})
-}
-
-func (a *App) pauseSpawnLocked(parent ledger.Run, store *ledger.Store, reason string) error {
-	parent.Adaptive.Pause(reason)
-	parent.UpdatedAt = a.Clock().UTC().Format(time.RFC3339)
-	if err := store.WriteRun(parent); err != nil {
-		return app.Failf("store parent pause: %v", err)
-	}
-	a.Outf("  workflow stage %s: paused (%s)\n", parent.StageFlow.Current, reason)
-	return app.Failf("run %s paused: %s", parent.RunID, reason)
-}
-
-func (a *App) createSpawnChild(parent ledger.Run, name, objective, childID string, store *ledger.Store) error {
-	target, err := a.resolveWorkflowByName(name)
-	if err != nil {
-		return err
-	}
-	for ancestor := parent; ; {
-		if ancestor.Workflow == target.Name {
-			return fmt.Errorf("workflow %q is already in the parent ancestry", target.Name)
-		}
-		if ancestor.ParentRunID == "" {
-			break
-		}
-		ancestor, err = ledger.Open(a.SDLCRunsDir(), ancestor.ParentRunID).ReadRun()
-		if err != nil {
-			return fmt.Errorf("read ancestor run: %w", err)
-		}
-	}
-	if !target.Builtin {
-		if err := a.validateSpawnTargets(target); err != nil {
-			return err
-		}
-	}
-	pf, err := a.sdlcPreflight(parent.Adaptive.Profile, a.cliReach())
-	if err != nil {
-		return fmt.Errorf("child workflow cannot start under policy %s: %w", parent.Adaptive.Profile, err)
-	}
-	if len(pf.Missing) > 0 {
-		return fmt.Errorf("child workflow cannot start under policy %s: %s", parent.Adaptive.Profile, strings.Join(pf.Missing, "; "))
-	}
-	quorum := pf.Quorum
-	if parent.Adaptive.Quorum > quorum {
-		quorum = parent.Adaptive.Quorum
-	}
-	if enrollment.DistinctBindings(pf.Roles["assessor"]) < quorum {
-		return fmt.Errorf("child workflow needs %d independent eligible assessors", quorum)
-	}
-	policy, _, err := a.sdlcEnrollment()
-	if err != nil {
-		return err
-	}
-	concurrent := policy.MaxConcurrent
-	if parent.Adaptive.MaxConcurrent < concurrent {
-		concurrent = parent.Adaptive.MaxConcurrent
-	}
-	st, err := adaptive.New(target.Name, parent.Adaptive.Profile, quorum, concurrent, max(1, parent.Adaptive.MaxRevisions))
-	if err != nil {
-		return err
-	}
-	st.TreeBudget = true
-	st.MaxAssignments = parent.Adaptive.MaxAssignments
-	st.MaxEstimatedCostUSD = parent.Adaptive.MaxEstimatedCostUSD
-	var flow *stageflow.State
-	if !target.Builtin {
-		f, err := stageflow.New(*target.W, &st)
-		if err != nil {
-			return err
-		}
-		flow = &f
-	}
-	task := parent.Task
-	if objective != "" {
-		task += "\n\nSubworkflow objective: " + objective
-	}
-	now := a.Clock().UTC().Format(time.RFC3339)
-	child := ledger.Run{RunID: childID, WorkDir: parent.WorkDir, AllowRead: append([]string(nil), parent.AllowRead...), ParentRunID: parent.RunID, Depth: parent.Depth + 1, Workflow: target.Name, Task: task, CreatedAt: now, UpdatedAt: now, Adaptive: &st, StageFlow: flow, RequirePlanApproval: parent.RequirePlanApproval, DelegateBuiltins: parent.DelegateBuiltins, SessionStrategy: parent.SessionStrategy, RuntimeIntegration: parent.RuntimeIntegration}
-	if !target.Builtin {
-		raw, err := os.ReadFile(target.Path)
-		if err != nil {
-			return err
-		}
-		child.GraphSHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
-	}
-	return store.WriteRun(child)
 }

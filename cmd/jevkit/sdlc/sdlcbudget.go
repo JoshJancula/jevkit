@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 
 func budgetDefaults(run ledger.Run, p enrollment.Policy) ledger.Allowances {
 	l := ledger.Allowances{Assignments: p.MaxAssignments, Revisions: p.MaxRevisions,
-		Children: sdlcMaxChildRuns, Seconds: float64(p.MaxRunSeconds), CostUSD: p.MaxEstimatedCostUSD}
+		Children: maxChildRuns, Seconds: float64(p.MaxRunSeconds), CostUSD: p.MaxEstimatedCostUSD}
 	if run.Adaptive != nil {
 		if run.Adaptive.MaxAssignments > 0 {
 			l.Assignments = run.Adaptive.MaxAssignments
@@ -72,7 +73,7 @@ func (a *App) initialBudget(root ledger.Run, p enrollment.Policy) (ledger.Budget
 	}
 	// Existing host assignments retain their admission and get an expiry based
 	// on the last durable update, never a fresh full timeout on each restart.
-	runs, _ := a.sdlcTree(root.RunID)
+	runs, _ := a.tree(root.RunID)
 	for _, run := range runs {
 		if run.Adaptive == nil {
 			continue
@@ -95,14 +96,14 @@ func (a *App) initialBudget(root ledger.Run, p enrollment.Policy) (ledger.Budget
 // Older invocation decisions sometimes provide complete start/end evidence.
 // Merge their intervals rather than counting simultaneous workers twice.
 func (a *App) historicalActiveTime(root ledger.Run) (float64, bool) {
-	runs, err := a.sdlcTree(root.RunID)
+	runs, err := a.tree(root.RunID)
 	if err != nil {
 		return 0, false
 	}
 	type interval struct{ start, end time.Time }
 	var intervals []interval
 	for _, run := range runs {
-		decisions, err := ledger.Open(a.SDLCRunsDir(), run.RunID).ReadDecisions()
+		decisions, err := a.RunStore(run.RunID).ReadDecisions()
 		if err != nil {
 			return 0, false
 		}
@@ -113,10 +114,10 @@ func (a *App) historicalActiveTime(root ledger.Run) (float64, bool) {
 			if err != nil {
 				continue
 			}
-			if d.Kind == "agent-selection" && d.Invocation != "" {
+			if d.Kind == ledger.KindAgentSelection && d.Invocation != "" {
 				starts[d.Invocation] = at
 			}
-			if d.Kind == "invocation-outcome" {
+			if d.Kind == ledger.KindInvocationOutcome {
 				if start, ok := starts[d.Invocation]; ok && !at.Before(start) {
 					intervals = append(intervals, interval{start, at})
 					delete(starts, d.Invocation)
@@ -156,7 +157,7 @@ func (a *App) updateOwnedBudget(run ledger.Run, p enrollment.Policy, id, owner s
 	}
 	var result ledger.Budget
 	var warnings []string
-	err = ledger.Open(a.SDLCRunsDir(), root.RunID).UpdateBudget(func() (ledger.Budget, error) { return a.initialBudget(root, p) }, func(b *ledger.Budget) error {
+	err = a.RunStore(root.RunID).UpdateBudget(func() (ledger.Budget, error) { return a.initialBudget(root, p) }, func(b *ledger.Budget) error {
 		if id != "" {
 			if activity, ok := b.Activities[id]; ok && activity.Owner == owner {
 				activity.Seen = a.Clock()
@@ -186,7 +187,7 @@ func (a *App) budgetView(run ledger.Run, p enrollment.Policy) (ledger.Budget, er
 	if err != nil {
 		return ledger.Budget{}, err
 	}
-	b, err := ledger.Open(a.SDLCRunsDir(), root.RunID).ReadBudget()
+	b, err := a.RunStore(root.RunID).ReadBudget()
 	if os.IsNotExist(err) {
 		b, err = a.initialBudget(root, p)
 	}
@@ -228,21 +229,21 @@ func (a *App) budgetGate(run *ledger.Run, p enrollment.Policy, kind string) erro
 	}
 	run.Adaptive.BudgetBlockers = blocked
 	run.Adaptive.PendingReason = "budget exhausted: " + strings.Join(blocked, ", ")
-	reason := "assignment-budget-exhausted"
+	reason := adaptive.OutcomeAssignmentBudgetExhausted
 	switch blocked[0] {
 	case "time":
-		reason = "run-time-budget-exhausted"
+		reason = adaptive.OutcomeRunTimeBudgetExhausted
 	case "cost-usd":
-		reason = "cost-budget-exhausted"
+		reason = adaptive.OutcomeCostBudgetExhausted
 	case "revisions":
-		reason = "revision-budget-exhausted"
+		reason = adaptive.OutcomeRevisionBudgetExhausted
 	case "children":
 		reason = "workflow-child-budget-exhausted"
 	case "steps":
 		reason = "stage-step-budget-exhausted"
 	}
 	run.Adaptive.Pause(reason)
-	if err := ledger.Open(a.SDLCRunsDir(), run.RunID).WriteRun(*run); err != nil {
+	if err := a.RunStore(run.RunID).WriteRun(*run); err != nil {
 		return err
 	}
 	return fmt.Errorf("run %s %s: budgets exhausted: %s; %s", run.RunID, run.Adaptive.Stage, strings.Join(blocked, ", "), a.budgetCommand(*run, b))
@@ -251,10 +252,8 @@ func (a *App) budgetGate(run *ledger.Run, p enrollment.Policy, kind string) erro
 func budgetBlockers(run ledger.Run, b ledger.Budget, kind string) []string {
 	blocked := b.Blockers(kind)
 	if kind == "step" && run.StageFlow != nil && run.StageFlow.Steps >= run.StageFlow.Workflow.MaxSteps+b.WorkflowSteps[run.RunID] {
-		for _, key := range blocked {
-			if key == "steps" {
-				return blocked
-			}
+		if slices.Contains(blocked, "steps") {
+			return blocked
 		}
 		blocked = append(blocked, "steps")
 	}
@@ -297,7 +296,11 @@ func syncTreeUsage(run *ledger.Run, b ledger.Budget) {
 }
 
 func (a *App) completeBudget(run *ledger.Run, id string, changed bool, cost float64) error {
-	b, err := a.updateBudget(*run, mustPolicy(a), func(b *ledger.Budget) error { return b.Complete(id, changed, cost) })
+	pol, perr := a.policy()
+	if perr != nil {
+		return perr
+	}
+	b, err := a.updateBudget(*run, pol, func(b *ledger.Budget) error { return b.Complete(id, changed, cost) })
 	if err == nil {
 		syncTreeUsage(run, b)
 	}
@@ -307,7 +310,11 @@ func (a *App) completeBudget(run *ledger.Run, id string, changed bool, cost floa
 // A driver owns a short heartbeat lease; a crashed driver cannot charge all
 // subsequent offline time. Independent invocations share the same clock union.
 func (a *App) budgetActivity(ctx context.Context, run ledger.Run, id string) (func(), error) {
-	p := mustPolicy(a)
+	pol, perr := a.policy()
+	if perr != nil {
+		return nil, perr
+	}
+	p := pol
 	owner := fmt.Sprintf("%d/%d", os.Getpid(), time.Now().UnixNano())
 	beat := func() error {
 		_, err := a.updateOwnedBudget(run, p, id, owner, func(b *ledger.Budget) error {
@@ -409,7 +416,7 @@ func extensionFlags(add ledger.Allowances) string {
 }
 
 func (a *App) budgetRecoveryRun(run ledger.Run) ledger.Run {
-	for depth := 0; depth <= sdlcMaxChildDepth; depth++ {
+	for depth := 0; depth <= maxChildDepth; depth++ {
 		id := run.AutoChildRunID
 		if run.StageFlow != nil && run.StageFlow.ChildRunID != "" {
 			id = run.StageFlow.ChildRunID
@@ -417,7 +424,7 @@ func (a *App) budgetRecoveryRun(run ledger.Run) ledger.Run {
 		if id == "" {
 			break
 		}
-		child, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
+		child, err := a.RunStore(id).ReadRun()
 		if err != nil || child.Adaptive == nil || !adaptive.BudgetPause(child.Adaptive.Outcome) {
 			break
 		}
@@ -437,15 +444,15 @@ func recoveryBudgetKind(run ledger.Run) string {
 	// Legacy records may lack their phase; the known limit still yields a command.
 	if run.Adaptive.BudgetPhase == "" && adaptive.BudgetPause(run.Adaptive.Outcome) {
 		switch run.Adaptive.Outcome {
-		case "assignment-budget-exhausted":
+		case adaptive.OutcomeAssignmentBudgetExhausted:
 			kind = "assignment"
-		case "revision-budget-exhausted":
+		case adaptive.OutcomeRevisionBudgetExhausted:
 			kind = "revision"
 		case "workflow-child-budget-exhausted":
 			kind = "child"
 		case "stage-step-budget-exhausted":
 			kind = "step"
-		case "fanout-budget-exhausted":
+		case adaptive.OutcomeFanoutBudgetExhausted:
 			kind = "fanout"
 		}
 	}

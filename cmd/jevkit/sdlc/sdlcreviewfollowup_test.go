@@ -36,8 +36,8 @@ func TestCompletedReviewCanStartBugfixWithSavedFindingsAndPlanApproval(t *testin
 	stageTestRoster(t, a)
 	a.Stdout, a.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
 	a.SdlcExecutor = &fakeSDLCExecutor{replies: []worker.Reply{{Outcome: "planned", Content: "Fix the reported race."}}}
-	a.sdlcAutoChoice = true // An earlier review's --auto must not authorize implementation.
-	a.sdlcSessionChoice = "resume"
+	a.autoChoice = true // An earlier review's --auto must not authorize implementation.
+	a.sessionChoice = "resume"
 	id := "review-source"
 	savedReviewAnswer(t, a, id, "Must fix: a run state race.\nCheck the lock before writing.")
 	answers := []bool{true, true, false, false, false} // suggestions, start, hooks, MCP, keep default
@@ -51,7 +51,7 @@ func TestCompletedReviewCanStartBugfixWithSavedFindingsAndPlanApproval(t *testin
 		answers = answers[1:]
 		return answer, nil
 	}
-	if err := a.sdlcReviewFollowup(context.Background(), id); err != nil {
+	if err := a.reviewFollowup(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	if len(prompts) != 5 || !strings.Contains(prompts[0], "suggest changes") || !strings.Contains(prompts[1], "Start a bugfix SDLC") || !strings.Contains(prompts[2], "Install Jevkit hooks") || !strings.Contains(prompts[3], "Install Jevkit MCP") {
@@ -81,7 +81,7 @@ func TestCompletedReviewCanStartBugfixWithSavedFindingsAndPlanApproval(t *testin
 	if err != nil || decisions[len(decisions)-1].Kind != "review-followup" || decisions[len(decisions)-1].Next != followup.RunID {
 		t.Fatalf("review follow-up link: %+v, %v", decisions, err)
 	}
-	if !a.sdlcAutoChoice || a.sdlcSessionChoice != "resume" {
+	if !a.autoChoice || a.sessionChoice != "resume" {
 		t.Fatal("original run choices were not restored")
 	}
 }
@@ -93,7 +93,7 @@ func TestCompletedReviewDeclineDoesNotStartImplementation(t *testing.T) {
 	savedReviewAnswer(t, a, id, "Consider updating the tests.")
 	prompts := 0
 	a.Confirm = func(string) (bool, error) { prompts++; return false, nil }
-	if err := a.sdlcReviewFollowup(context.Background(), id); err != nil {
+	if err := a.reviewFollowup(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(a.SDLCRunsDir())

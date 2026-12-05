@@ -3,10 +3,10 @@ package sdlc
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/JoshJancula/jevkit/internal/textutil"
 
 	"github.com/JoshJancula/jevkit/cmd/jevkit/app"
 	"github.com/JoshJancula/jevkit/cmd/jevkit/internal/testkit"
@@ -97,7 +97,7 @@ func TestSDLCRunBlocksPlanChangedAfterApproval(t *testing.T) {
 		t.Fatalf("run: %d %q %q", code, out, errs)
 	}
 	id := strings.Fields(out)[1]
-	if err := a.sdlcApprovePlan(id); err != nil {
+	if err := a.approvePlan(id); err != nil {
 		t.Fatal(err)
 	}
 	store := ledger.Open(a.SDLCRunsDir(), id)
@@ -136,16 +136,16 @@ func TestSDLCHostAssignmentCannotBypassPlanApproval(t *testing.T) {
 		t.Fatalf("start: %d %q %q", code, out, errs)
 	}
 	id := strings.Fields(out)[1]
-	planner, err := a.sdlcAssignNext(t.Context(), id)
+	planner, err := a.assignNext(t.Context(), id)
 	if err != nil || planner == nil || planner.Role != "planner" {
 		t.Fatalf("planner: %+v %v", planner, err)
 	}
 	plan := []byte("Fix the behavior.")
-	revision := fmt.Sprintf("%x", sha256.Sum256(plan))
-	if err := a.sdlcRecordResult(id, adaptive.Result{InvocationID: planner.InvocationID, AgentID: planner.AgentID, Outcome: "planned", Revision: revision}, "plan.md", plan); err != nil {
+	revision := textutil.SHA256Hex(plan)
+	if err := a.recordResult(id, adaptive.Result{InvocationID: planner.InvocationID, AgentID: planner.AgentID, Outcome: "planned", Revision: revision}, "plan.md", plan); err != nil {
 		t.Fatal(err)
 	}
-	implementer, err := a.sdlcAssignNext(t.Context(), id)
+	implementer, err := a.assignNext(t.Context(), id)
 	if err == nil || implementer != nil || !strings.Contains(err.Error(), "approve the saved plan") {
 		t.Fatalf("unapproved assignment: %+v %v", implementer, err)
 	}
@@ -173,11 +173,11 @@ func TestSDLCInteractivePlanReviewRevisesAndContinues(t *testing.T) {
 	var display bytes.Buffer
 	a.Stdout = &display
 	a.Stdin = strings.NewReader("")
-	a.sdlcInputBytes = make(chan byte, 128)
+	a.inputBytes = make(chan byte, 128)
 	for _, b := range []byte("\x1b[B\rAdd tests for the change.\r\r") {
-		a.sdlcInputBytes <- b
+		a.inputBytes <- b
 	}
-	if err := a.sdlcInteractiveDrive(context.Background(), id, func() error { return nil }, false); err != nil {
+	if err := a.interactiveDrive(context.Background(), id, func() error { return nil }, false); err != nil {
 		t.Fatalf("interactive review: %v\n%s", err, display.String())
 	}
 	if !strings.Contains(display.String(), "First plan.") || !strings.Contains(display.String(), "Revised plan with tests.") || !strings.Contains(display.String(), "DONE (approved)") || !strings.Contains(display.String(), "↑/↓ to move") || !strings.Contains(display.String(), "┌ Change request ") || strings.Contains(display.String(), "Choice:") {
@@ -205,11 +205,11 @@ func TestSDLCInteractivePlanReviewCanLeavePaused(t *testing.T) {
 	var display bytes.Buffer
 	a.Stdout = &display
 	a.Stdin = strings.NewReader("")
-	a.sdlcInputBytes = make(chan byte, 128)
+	a.inputBytes = make(chan byte, 128)
 	for _, b := range []byte("\x1b[B\rDraft feedback\x1b\x1b[B\r") {
-		a.sdlcInputBytes <- b
+		a.inputBytes <- b
 	}
-	if err := a.sdlcInteractiveDrive(context.Background(), id, func() error { return nil }, false); err != nil {
+	if err := a.interactiveDrive(context.Background(), id, func() error { return nil }, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(display.String(), "Plan to review.") || len(executor.requests) != 1 {
@@ -255,20 +255,20 @@ stages:
 		t.Fatalf("run: %d %q %q", code, out, errs)
 	}
 	id := strings.Fields(out)[1]
-	if err := a.sdlcRequestPlanChanges(id, "Add a regression test."); err != nil {
+	if err := a.requestPlanChanges(id, "Add a regression test."); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcDriveUntilDone(context.Background(), id); err != nil {
+	if err := a.driveUntilDone(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	if err != nil || saved.Adaptive.Outcome != "plan-approval-required" || len(executor.requests) != 2 || executor.requests[1].Plan != "Initial plan." {
 		t.Fatalf("replanned custom workflow: %+v requests=%+v err=%v", saved, executor.requests, err)
 	}
-	if err := a.sdlcApprovePlan(id); err != nil {
+	if err := a.approvePlan(id); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcDriveUntilDone(context.Background(), id); err != nil {
+	if err := a.driveUntilDone(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	saved, err = ledger.Open(a.SDLCRunsDir(), id).ReadRun()
@@ -293,20 +293,20 @@ func TestSDLCNestedRunCanReviseChildPlan(t *testing.T) {
 		t.Fatalf("run: %d %q %q", code, out, errs)
 	}
 	id := strings.Fields(out)[1]
-	if err := a.sdlcRequestPlanChanges(id, "Add a compatibility check."); err != nil {
+	if err := a.requestPlanChanges(id, "Add a compatibility check."); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcDriveUntilDone(context.Background(), id); err != nil {
+	if err := a.driveUntilDone(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	parent, err := ledger.Open(a.SDLCRunsDir(), id).ReadRun()
 	if err != nil || parent.Adaptive.Outcome != "child-plan-approval-required" || len(executor.requests) != 2 || executor.requests[1].Plan != "Initial child plan." {
 		t.Fatalf("nested replan: %+v requests=%+v err=%v", parent, executor.requests, err)
 	}
-	if err := a.sdlcApprovePlan(id); err != nil {
+	if err := a.approvePlan(id); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.sdlcDriveUntilDone(context.Background(), id); err != nil {
+	if err := a.driveUntilDone(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	parent, err = ledger.Open(a.SDLCRunsDir(), id).ReadRun()
@@ -347,7 +347,7 @@ func TestSDLCPlanApprovalShowsChecksAndGraph(t *testing.T) {
 	id := strings.Fields(out)[1]
 	var display bytes.Buffer
 	a.Stdout = &display
-	if err := a.sdlcShowPlan(id); err != nil {
+	if err := a.showPlan(id); err != nil {
 		t.Fatal(err)
 	}
 	shown := display.String()
@@ -400,7 +400,7 @@ func TestSDLCApprovalInvalidatesAfterApprovedArtifactEdit(t *testing.T) {
 		t.Fatalf("run: %d %q %q", code, out, errs)
 	}
 	id := strings.Fields(out)[1]
-	if err := a.sdlcApprovePlan(id); err != nil {
+	if err := a.approvePlan(id); err != nil {
 		t.Fatal(err)
 	}
 	store := ledger.Open(a.SDLCRunsDir(), id)
@@ -573,7 +573,7 @@ func TestSDLCVerificationEnvironmentFailureEscalatesWithoutSpendingRevision(t *t
 	if !strings.Contains(saved.Adaptive.PendingReason, "jevkit-missing-verification-tool") || !strings.Contains(saved.Adaptive.PendingReason, "no revision was spent") {
 		t.Fatalf("cause does not name the missing command: %q", saved.Adaptive.PendingReason)
 	}
-	if got := sdlcRetryAction(saved); !strings.Contains(got, "re-run verification") {
+	if got := retryAction(saved); !strings.Contains(got, "re-run verification") {
 		t.Fatalf("retry action: %q", got)
 	}
 	revisions := saved.Adaptive.RevisionCount

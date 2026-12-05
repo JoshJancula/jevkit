@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JoshJancula/jevkit/internal/textutil"
+
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
 	"github.com/JoshJancula/jevkit/internal/sdlc/enrollment"
 )
@@ -43,7 +45,7 @@ func TestInvocationLogRetainsBoundedTailAndMarksTruncation(t *testing.T) {
 	}
 	wantMarker := "[earlier output truncated: 10 bytes omitted]\n"
 	if !strings.HasPrefix(string(got), wantMarker) || !strings.HasSuffix(string(got), "last line\n") || len(got) > MaxLogTail+len(wantMarker) {
-		t.Fatalf("invalid bounded tail: len=%d body=%q", len(got), truncate(string(got), 80))
+		t.Fatalf("invalid bounded tail: len=%d body=%q", len(got), textutil.Truncate(string(got), 80))
 	}
 	if info, err := os.Stat(filepath.Join(dir, "inv-1.stderr")); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("private log: %v %v", info, err)
@@ -57,7 +59,7 @@ func TestInvocationLogAccumulatesOmittedByteCountAcrossMultipleRollovers(t *test
 	// Three writes of 60 bytes each against a 100-byte tail: the first stays
 	// under bound, the second and third each roll the tail over once more,
 	// so the omitted count must keep growing rather than reset per write.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if _, err := log.Write([]byte(strings.Repeat("b", 60))); err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +70,7 @@ func TestInvocationLogAccumulatesOmittedByteCountAcrossMultipleRollovers(t *test
 	}
 	wantMarker := "[earlier output truncated: 80 bytes omitted]\n"
 	if !strings.HasPrefix(string(got), wantMarker) {
-		t.Fatalf("expected cumulative omitted count in marker, got %q", truncate(string(got), 80))
+		t.Fatalf("expected cumulative omitted count in marker, got %q", textutil.Truncate(string(got), 80))
 	}
 	if got2, _ := os.ReadFile(filepath.Join(dir, "inv-2.stdout")); len(got2)-len(wantMarker) != 100 {
 		t.Fatalf("retained tail should stay at the configured bound: got %d bytes of body", len(got2)-len(wantMarker))
@@ -87,7 +89,7 @@ func TestInvocationLogRespectsConfigurableTailBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(string(got), "[earlier output truncated: 150 bytes omitted]\n") {
-		t.Fatalf("custom LogTailBytes was not honored: %q", truncate(string(got), 80))
+		t.Fatalf("custom LogTailBytes was not honored: %q", textutil.Truncate(string(got), 80))
 	}
 }
 
@@ -95,8 +97,8 @@ func TestInvocationLogLinesJSONLTruncationRecordsOmittedBytes(t *testing.T) {
 	dir := t.TempDir()
 	req := Request{Agent: enrollment.Agent{ID: "agent", Runtime: "codex"}, Assignment: adaptive.Assignment{InvocationID: "inv-4"}, LogDir: dir, LogTailBytes: 200}
 	out := newTestInvocationLog(t, req, "stdout")
-	for i := 0; i < 40; i++ {
-		if _, err := out.Write([]byte("a line of moderate length here\n")); err != nil {
+	for i := range 40 {
+		if _, err := out.Write([]byte("line " + strconv.Itoa(i) + " of moderate length here\n")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,6 +118,18 @@ func TestInvocationLogLinesJSONLTruncationRecordsOmittedBytes(t *testing.T) {
 	if int64(len(lines)) > 200 {
 		t.Fatalf("lines.jsonl exceeded its configured bound: %d bytes", len(lines))
 	}
+	var lastLine string
+	records := strings.Split(strings.TrimSpace(string(lines)), "\n")
+	for _, record := range records {
+		var line LogLine
+		if err := json.Unmarshal([]byte(record), &line); err != nil {
+			t.Fatalf("invalid retained log record: %v", err)
+		}
+		lastLine = line.Text
+	}
+	if lastLine != "line 39 of moderate length here" {
+		t.Fatalf("latest log line was not retained: %q", lastLine)
+	}
 }
 
 func TestInvocationLogPreservesInterleavedCompleteLines(t *testing.T) {
@@ -132,7 +146,7 @@ func TestInvocationLogPreservesInterleavedCompleteLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []LogLine
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 		var item LogLine
 		if err := json.Unmarshal([]byte(line), &item); err != nil {
 			t.Fatal(err)

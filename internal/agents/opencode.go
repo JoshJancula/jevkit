@@ -6,6 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/JoshJancula/jevkit/internal/redact"
+	redactconfig "github.com/JoshJancula/jevkit/internal/redact/config"
+
+	"github.com/JoshJancula/jevkit/internal/jev"
+
 	"github.com/JoshJancula/jevkit/internal/compact"
 )
 
@@ -19,9 +24,6 @@ const OpenCodePluginFile = "jevkit-runtime-hooks.ts"
 // staged TypeScript plugin. Installer matching is substring-based.
 const OpenCodePluginMarker = "JEVKIT_OPENCODE_PLUGIN"
 
-// OpenCodeHookMarker identifies the plugin's private runtime dispatcher call.
-const OpenCodeHookMarker = "_runtime dispatch --protocol 1 opencode"
-
 var opencodeEmptyPassthrough = []byte(`{}`)
 
 // OpenCode is the OpenCode adapter.
@@ -30,12 +32,17 @@ var opencodeEmptyPassthrough = []byte(`{}`)
 // .opencode/plugins/ that shells out to `jevkit hook opencode ...`. The Go
 // handlers below are what that plugin invokes.
 type OpenCode struct {
+	runtimeBase
+	// Redactor and NeverSend apply the user's redaction config to
+	// compaction requests; nil uses the built-in rules.
+	Redactor  *redact.Redactor
+	NeverSend *redactconfig.NeverSend
 	// Binary is the jevkit executable name/path used in rewrites and the
 	// staged plugin default. Empty means "jevkit".
 	Binary         string
 	Getenv         func(string) string
 	ThresholdBytes int
-	Asker          compact.Asker
+	Asker          jev.Asker
 	StateDir       string
 	Policy         *compact.Policy
 }
@@ -53,8 +60,7 @@ func (o *OpenCode) Name() string { return OpenCodeName }
 
 func (o *OpenCode) Capabilities() Capabilities {
 	return Capabilities{
-		PostTool:      true,
-		OutputReplace: true,
+		PostTool: true,
 	}
 }
 
@@ -76,7 +82,7 @@ func (o *OpenCode) HandlePostTool(ctx context.Context, req Request) (Response, e
 	if json.Unmarshal(req.Raw, &payload) != nil || !isShellTool(payload.Input.Tool) {
 		return pass, nil
 	}
-	pointer, _ := storeRawResult(o.StateDir, OpenCodeName, payload.Output.Output)
+	pointer, _ := StoreRawResult(o.StateDir, OpenCodeName, payload.Output.Output)
 	exit, authoritative := 0, false
 	if payload.Output.Status == "completed" {
 		authoritative = true
@@ -84,7 +90,7 @@ func (o *OpenCode) HandlePostTool(ctx context.Context, req Request) (Response, e
 	if payload.Output.Status == "error" {
 		exit, authoritative = 1, true
 	}
-	_, result := compact.JevCompact(payload.Input.Args.Command, payload.Output.Output, "", exit, o.Asker, compact.JevOptions{Enabled: true, Shadow: o.shadow(), ThresholdBytes: o.ThresholdBytes, StateDir: o.StateDir, RawPointer: pointer, AuthoritativeExit: authoritative, Policy: o.Policy, Runtime: OpenCodeName})
+	_, result := compact.JevCompact(ctx, payload.Input.Args.Command, payload.Output.Output, "", exit, o.Asker, compact.JevOptions{Enabled: true, Shadow: o.shadow(), ThresholdBytes: o.ThresholdBytes, StateDir: o.StateDir, RawPointer: pointer, AuthoritativeExit: authoritative, Policy: o.Policy, Runtime: OpenCodeName, Redactor: o.Redactor, NeverSend: o.NeverSend})
 	if !result.Compacted || result.Stdout == "" || o.shadow() {
 		return pass, nil
 	}
@@ -118,10 +124,6 @@ func isShellTool(tool string) bool {
 		return true
 	}
 	return false
-}
-
-func (o *OpenCode) HandleStop(ctx context.Context, req Request) (Response, error) {
-	return Response{Body: o.Passthrough(EventStop)}, nil
 }
 
 func (o *OpenCode) binary() string {

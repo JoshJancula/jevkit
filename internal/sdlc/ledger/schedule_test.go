@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/JoshJancula/jevkit/internal/sdlc/adaptive"
-	"github.com/JoshJancula/jevkit/internal/sdlc/engine"
 )
 
 func TestReserveFanoutSlotAtomic(t *testing.T) {
@@ -21,14 +20,14 @@ func TestReserveFanoutSlotAtomic(t *testing.T) {
 		},
 	}, 2, 5)
 	sched := adaptive.NewSchedule(g, "digest", "rev")
-	run := Run{RunID: "run-fan", Workflow: "feature", CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339), State: engine.State{Status: engine.StatusRunning}, Adaptive: &st, Fanout: &sched, TreeUsage: &TreeUsage{}}
+	run := Run{RunID: "run-fan", Workflow: "feature", CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339), Adaptive: &st, Fanout: &sched, TreeUsage: &TreeUsage{}}
 	if err := store.WriteRun(run); err != nil {
 		t.Fatal(err)
 	}
 
 	var wg sync.WaitGroup
 	wins := make(chan string, 8)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
@@ -64,7 +63,7 @@ func TestUpdateIntegrationPersistsWithRun(t *testing.T) {
 	run := Run{
 		RunID: "run-int", Workflow: "feature",
 		CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
-		State: engine.State{Status: engine.StatusRunning}, Adaptive: &st, TreeUsage: &TreeUsage{},
+		Adaptive: &st, TreeUsage: &TreeUsage{},
 	}
 	if err := store.WriteRun(run); err != nil {
 		t.Fatal(err)
@@ -76,8 +75,7 @@ func TestUpdateIntegrationPersistsWithRun(t *testing.T) {
 			Provenance: []adaptive.SubtaskProvenance{{
 				SubtaskID: "a", Artifact: "fanout/a.txt", Status: adaptive.SubtaskSucceeded,
 			}},
-			ApplyPolicy:    adaptive.ApplyPreserveDirty,
-			RollbackPolicy: adaptive.RollbackExplicit,
+			ApplyPolicy: adaptive.ApplyPreserveDirty,
 		}
 		return nil
 	})
@@ -97,7 +95,7 @@ func TestUpdateVerificationPersistsReceipts(t *testing.T) {
 	store := Open(t.TempDir(), "run-ver")
 	now := time.Date(2026, 9, 28, 0, 0, 0, 0, time.UTC)
 	st, _ := adaptive.New("feature", "lean", 1, 1, 3)
-	run := Run{RunID: "run-ver", Workflow: "feature", CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339), State: engine.State{Status: engine.StatusRunning}, Adaptive: &st}
+	run := Run{RunID: "run-ver", Workflow: "feature", CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339), Adaptive: &st}
 	if err := store.WriteRun(run); err != nil {
 		t.Fatal(err)
 	}

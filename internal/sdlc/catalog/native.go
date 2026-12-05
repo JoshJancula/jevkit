@@ -55,10 +55,10 @@ func DiscoverRuntimeAgents(runtime string, dirs ...string) []NativeAgent {
 						a.Name = entry.Name()
 					}
 				}
-			} else if strings.HasSuffix(entry.Name(), ".md") {
+			} else if before, ok := strings.CutSuffix(entry.Name(), ".md"); ok {
 				// OpenCode uses the file name as its agent name. Other runtimes
 				// commonly supply a name in frontmatter.
-				a = parseRuntimeAgentFile(path, strings.TrimSuffix(entry.Name(), ".md"))
+				a = parseRuntimeAgentFile(path, before)
 			}
 			if a.Name == "" || a.Description == "" || seen[a.Name] {
 				continue
@@ -72,16 +72,8 @@ func DiscoverRuntimeAgents(runtime string, dirs ...string) []NativeAgent {
 }
 
 func parseRuntimeAgentFile(path, fallbackName string) NativeAgent {
-	raw, err := os.ReadFile(path)
+	fm, err := readFrontmatter(path)
 	if err != nil {
-		return NativeAgent{}
-	}
-	body, ok := extractFrontmatter(raw)
-	if !ok {
-		return NativeAgent{}
-	}
-	var fm frontmatter
-	if yaml.Unmarshal(body, &fm) != nil {
 		return NativeAgent{}
 	}
 	if fm.Name == "" {
@@ -150,19 +142,9 @@ func DiscoverNative(dirs ...string) []NativeAgent {
 // Any failure (missing delimiters, invalid YAML, missing name or
 // description) yields a zero-value NativeAgent carrying a Warnings entry.
 func parseAgentFile(path string) NativeAgent {
-	raw, err := os.ReadFile(path)
+	fm, err := readFrontmatter(path)
 	if err != nil {
 		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: %v", path, err)}}
-	}
-	body, ok := extractFrontmatter(raw)
-	if !ok {
-		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: missing --- frontmatter delimiters", path)}}
-	}
-	var fm frontmatter
-	dec := yaml.NewDecoder(bytes.NewReader(body))
-	dec.KnownFields(false) // a subagent's frontmatter may carry fields jevkit doesn't use (tools, color, ...).
-	if err := dec.Decode(&fm); err != nil {
-		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: invalid frontmatter: %v", path, err)}}
 	}
 	if fm.Name == "" || fm.Description == "" {
 		return NativeAgent{Warnings: []string{fmt.Sprintf("%s: frontmatter needs both name and description", path)}}
@@ -186,4 +168,20 @@ func extractFrontmatter(raw []byte) (body []byte, ok bool) {
 		}
 	}
 	return nil, false
+}
+
+func readFrontmatter(path string) (frontmatter, error) {
+	var fm frontmatter
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fm, err
+	}
+	body, ok := extractFrontmatter(raw)
+	if !ok {
+		return fm, fmt.Errorf("missing --- frontmatter delimiters")
+	}
+	if err := yaml.Unmarshal(body, &fm); err != nil {
+		return fm, fmt.Errorf("invalid frontmatter: %w", err)
+	}
+	return fm, nil
 }
