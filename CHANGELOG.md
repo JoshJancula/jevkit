@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.3.0](https://github.com/JoshJancula/jevkit/compare/v0.2.1...v0.3.0) (2026-12-05)
+
+
+### Added
+
+* **redact:** route every Jev send through one audited gate ([f0ae6d2](https://github.com/JoshJancula/jevkit/commit/f0ae6d289abd48c4a5a5acdb86d284133f944c3d))
+* **redact:** route every Jev send through one audited gate ([1e9e62d](https://github.com/JoshJancula/jevkit/commit/1e9e62d72101653d0dd2f2d5ec3cd903dda12434))
+
+
+### Fixed
+
+* correct sdlc, compaction and installer bugs found in audit ([511f66d](https://github.com/JoshJancula/jevkit/commit/511f66dee951c7469f4f6ff3d324142801945d62))
+* preserve the default Jev breaker and cover config cache rewrites ([965dce1](https://github.com/JoshJancula/jevkit/commit/965dce10ca004cc05e614f61e7ac0a0022536c5b))
+* propagate worktree identity setup failures ([1d9dee0](https://github.com/JoshJancula/jevkit/commit/1d9dee0eb86744884412b1f514ee156c28d17d57))
+* **redact:** enforce source exclusions at the shared send gate ([0d43d1d](https://github.com/JoshJancula/jevkit/commit/0d43d1d8b840fbe0af311fe53e82d0120b3330bc))
+* **redact:** enforce source exclusions at the shared send gate ([1bfd0a0](https://github.com/JoshJancula/jevkit/commit/1bfd0a099e5d6563b1f499f9f6ba323c15287364))
+* **sdlc:** make log rollover and review tests Windows-safe ([e74225b](https://github.com/JoshJancula/jevkit/commit/e74225b61a13968edcb9894b6e62b4a7e3046147))
+
+
+### Performance
+
+* cache dashboard logs and avoid repeated inventory and Git work ([e0d2a42](https://github.com/JoshJancula/jevkit/commit/e0d2a4208d9a3ae485019f3665a0cc988f7556e7))
+* cache registry criteria and defer injection allowlist reads ([036908c](https://github.com/JoshJancula/jevkit/commit/036908c1c0a689c0b045d59e47b73becea1704d4))
+* cache validated enrollment files while detecting edited settings ([69cfafa](https://github.com/JoshJancula/jevkit/commit/69cfafa0ed4495ce592447bdc91446d7c154aa84))
+* reuse decoded runtime events for replies and measured usage ([2717b10](https://github.com/JoshJancula/jevkit/commit/2717b10e635b27c907393c7eeeb2ebc41a0d158c))
+* stop recompiling regexes and reclassifying lines on hot paths ([b813742](https://github.com/JoshJancula/jevkit/commit/b8137425ab8e26fc3b0a7e9d1216457150dd0357))
+
 ## [0.2.1](https://github.com/JoshJancula/jevkit/compare/v0.2.0...v0.2.1) (2026-10-06)
 
 
