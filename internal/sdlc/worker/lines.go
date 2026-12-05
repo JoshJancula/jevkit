@@ -39,7 +39,9 @@ func openLinesSink(path string, max int) (*linesSink, error) {
 		s.refs++
 		return s, nil
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	// Windows append handles cannot truncate. The shared sink tracks the
+	// append offset under its mutex so it can use a writable handle.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +83,7 @@ func (s *linesSink) append(stream, runtime, line string) error {
 			return nil // a single line larger than the bound is dropped whole
 		}
 	}
-	n, err := s.file.Write(entry)
+	n, err := s.file.WriteAt(entry, s.size)
 	s.size += int64(n)
 	return err
 }
@@ -116,7 +118,7 @@ func (s *linesSink) trim(incoming int64) error {
 	if err := s.file.Truncate(0); err != nil {
 		return err
 	}
-	n, err := s.file.Write(data)
+	n, err := s.file.WriteAt(data, 0)
 	s.size = int64(n)
 	return err
 }

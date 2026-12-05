@@ -395,8 +395,11 @@ agents:
 	_ = store.WriteArtifact("patch.diff", []byte("diff --git a/a b/a\n+line\n"))
 
 	gate := make(chan struct{}, 2)
+	release := make(chan struct{})
 	exec := &concurrentReviewExecutor{
-		gate: gate,
+		gate:    gate,
+		release: release,
+		blockOn: map[string]bool{"qa-agent": true, "sec-agent": true},
 		byAgent: map[string]worker.Reply{
 			"qa-agent":  {Outcome: "approved"},
 			"sec-agent": {Outcome: "approved"},
@@ -404,24 +407,28 @@ agents:
 		defaultR: worker.Reply{Outcome: "approved"},
 	}
 	a.SdlcExecutor = exec
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- a.drive(context.Background(), id) }()
+	go func() { done <- a.drive(ctx, id) }()
+	// Keep both specialists in flight until the driver has started both.
 	for range 2 {
 		select {
 		case <-gate:
 		case err := <-done:
 			t.Fatalf("drive ended early: %v started=%d", err, exec.started.Load())
-		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
 			t.Fatalf("specialists did not overlap; started=%d", exec.started.Load())
 		}
 	}
+	close(release)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("drive hung")
+	case <-ctx.Done():
+		t.Fatalf("drive did not finish after releasing specialists: %v", ctx.Err())
 	}
 	if exec.maxSeen.Load() < 2 {
 		t.Fatalf("expected concurrent specialists, max=%d reqs=%v", exec.maxSeen.Load(), agentIDs(exec))

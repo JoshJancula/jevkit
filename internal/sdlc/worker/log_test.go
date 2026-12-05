@@ -97,8 +97,8 @@ func TestInvocationLogLinesJSONLTruncationRecordsOmittedBytes(t *testing.T) {
 	dir := t.TempDir()
 	req := Request{Agent: enrollment.Agent{ID: "agent", Runtime: "codex"}, Assignment: adaptive.Assignment{InvocationID: "inv-4"}, LogDir: dir, LogTailBytes: 200}
 	out := newTestInvocationLog(t, req, "stdout")
-	for range 40 {
-		if _, err := out.Write([]byte("a line of moderate length here\n")); err != nil {
+	for i := range 40 {
+		if _, err := out.Write([]byte("line " + strconv.Itoa(i) + " of moderate length here\n")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,6 +117,18 @@ func TestInvocationLogLinesJSONLTruncationRecordsOmittedBytes(t *testing.T) {
 	}
 	if int64(len(lines)) > 200 {
 		t.Fatalf("lines.jsonl exceeded its configured bound: %d bytes", len(lines))
+	}
+	var lastLine string
+	records := strings.Split(strings.TrimSpace(string(lines)), "\n")
+	for _, record := range records {
+		var line LogLine
+		if err := json.Unmarshal([]byte(record), &line); err != nil {
+			t.Fatalf("invalid retained log record: %v", err)
+		}
+		lastLine = line.Text
+	}
+	if lastLine != "line 39 of moderate length here" {
+		t.Fatalf("latest log line was not retained: %q", lastLine)
 	}
 }
 
